@@ -31,6 +31,9 @@ export async function jobDoneAlert(inst) {
 // The same add-on can be stored under more than one key
 const addonAliases = (key) => (key === 'cert-manager' || key === 'certManager') ? ['cert-manager', 'certManager'] : [key]
 
+// Fields of a job (not of a cluster): kept out of the saved cluster record
+const JOB_FIELDS = new Set(['id', 'status', 'mode', 'logs', 'progress', 'originalClusterId', 'targetVersion', 'startedAt', 'completedAt', 'createdAt', 'cancelledAt', 'error', 'clusterInfo'])
+
 class InstallationManager {
     constructor() {
         this.installations = new Map()
@@ -257,7 +260,10 @@ class InstallationManager {
                 ? installation.targetVersion
                 : installation.k8sVersion
 
-            // Prepare data to save
+            // Prepare data to save. An upgrade hands back the whole job object —
+            // its job fields (status 'pending', mode, logs, progress…) must never
+            // reach the saved cluster (it showed "Installing" after every upgrade).
+            const info = Object.fromEntries(Object.entries(clusterInfo || {}).filter(([k]) => !JOB_FIELDS.has(k)))
             let finalCluster = {
                 id: installationId,
                 ownerId: installation.ownerId, // Save the ownerId to the cluster data
@@ -269,9 +275,12 @@ class InstallationManager {
                 masterNodes: installation.masterNodes,
                 workerNodes: installation.workerNodes,
                 addons: installation.addons,
+                ...info,
                 status: 'healthy',
-                ...clusterInfo
+                // clear job leftovers an older KubeEZ saved on the cluster
+                logs: undefined, progress: undefined, targetVersion: undefined, originalClusterId: undefined
             }
+            if (finalCluster.version) finalCluster.version = finalCluster.k8sVersion
 
             // Handle Upgrade/Addon ID Preservation
             if (installation.originalClusterId) {

@@ -156,6 +156,30 @@ class ClusterStore {
         })
     }
 
+    // One-time repair: an upgrade used to save its job object onto the cluster
+    // (status "pending", mode "upgrade", logs, progress), so the cluster showed
+    // "Installing" for good. Only records carrying those job fields are touched.
+    async repairJobLeftovers() {
+        return this.withLock(async () => {
+            const rawClusters = JSON.parse(await fs.promises.readFile(CLUSTERS_FILE, 'utf8').catch(() => '[]'))
+            let changed = 0
+            for (const c of rawClusters) {
+                if (!('logs' in c) && !('progress' in c)) continue
+                delete c.logs; delete c.progress; delete c.targetVersion
+                if (c.originalClusterId === c.id) delete c.originalClusterId
+                if (c.status === 'pending' || c.status === 'running') c.status = 'healthy'
+                if (c.mode === 'upgrade') delete c.mode
+                if (c.version && c.k8sVersion) c.version = c.k8sVersion
+                changed++
+            }
+            if (changed > 0) {
+                await this._write(JSON.stringify(rawClusters, null, 2))
+                console.log(`[ClusterStore] Cleared job leftovers on ${changed} cluster(s)`)
+            }
+            return changed
+        })
+    }
+
     // Labels (env=prod, team=payments) for cluster access rules — only the
     // labels change; the stored node credentials are not touched
     async setLabels(id, labels) {

@@ -13,8 +13,9 @@ const KUBECTL = 'sudo KUBECONFIG=/etc/kubernetes/admin.conf timeout 60 kubectl'
 const MAX_RELEASES = 40
 const MAX_LINES = 80
 const q = (s) => `'${String(s).replace(/'/g, `'\\''`)}'`
-// lines that change on every apply or are not the chart's
-const NOISE = /^[+-]\s*(generation|resourceVersion|uid|creationTimestamp|kubectl\.kubernetes\.io\/last-applied-configuration|deployment\.kubernetes\.io\/revision):/
+// lines that change on every apply or are not the chart's; managed-by only says
+// who applied last (operators such as trivy-operator re-apply their own objects)
+const NOISE = /^[+-]\s*(generation|resourceVersion|uid|creationTimestamp|kubectl\.kubernetes\.io\/last-applied-configuration|deployment\.kubernetes\.io\/revision|app\.kubernetes\.io\/managed-by):/
 
 /** The script that diffs these releases → marked sections per release. */
 export function driftScript(releases) {

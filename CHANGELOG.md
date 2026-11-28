@@ -33,6 +33,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Plan numbers live in one place (`services/plans.js`); the nightly config backup now follows the workspace plan (it read the owner's stored plan).
 
 ### Fixed
+- **A cluster showed "Installing" after every upgrade:** the upgrade saved its job (status pending, mode, logs, progress) onto the cluster, and Home counted it as not healthy. Job fields are kept out now, and existing records are repaired at start.
+- **Security said "0 vulnerabilities" when Trivy could not scan:** a scan pod that cannot be scheduled for 10 minutes now shows a warning ("0 here does not mean safe", with the scheduler's reason); older results are marked out of date, and the sidebar no longer shows an all-clear badge.
+- **Helm drift flagged trivy-operator** because the operator re-labels its own reports (); that label no longer counts as drift.
 - **Backups tab took ~50 s** when the off-site storage could not be reached: the listing retried curl 3 × 15 s on every visit. It now makes one quick try (6 s) and remembers the result (5 min after a failure, 1 min after success); Refresh checks again.
 - **Add-ons tab took ~25 s**: ~110 kubectl calls in a row for 30 add-ons. The namespaces are listed once and only add-ons that are there are looked at.
 - **Delivery settings**: the Cluster lists (environments, freezes, deploy tokens, registries) were empty — the page asked a route that does not exist.

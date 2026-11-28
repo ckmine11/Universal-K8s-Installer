@@ -18,6 +18,7 @@ fs.writeFileSync(path.join(DATA, 'clusters.json'), JSON.stringify([
 
 const sec = await import('../src/services/security.js')
 const dora = await import('../src/services/dora.js')
+const badges = await import('../src/services/clusterBadges.js')
 after(() => { sec._test.useConnect(null); dora._test.useConnect(null); process.env.KUBEEZ_MODE = prevMode; fs.rmSync(DATA, { recursive: true, force: true }) })
 
 const t = (...f) => f.join('\t')
@@ -94,6 +95,19 @@ describe('Trivy reports', () => {
         assert.deepEqual(none.tools, { vulnerabilities: { state: 'missing' }, configAudit: { state: 'missing' } })
         const denied = sec.parseSecurity('==KZSEC:VULN_ERR==\nError from server (Forbidden): vulnerabilityreports.aquasecurity.github.io is forbidden\n==KZSEC:AUDIT==\n\n==KZSEC:END==')
         assert.equal(denied.tools.vulnerabilities.state, 'forbidden'); assert.equal(denied.tools.configAudit.state, 'ok')
+    })
+
+    test('scan pods that cannot start: no results is not "safe"; old results are marked stale', () => {
+        const now = Date.parse('2026-11-28T16:30:00Z')
+        const pending = '==KZSEC:PENDING==\ntrivy-system\tscan-vulnerabilityreport-56bf657cf6-5tps2\t2026-11-28T13:26:00Z\t0/2 nodes are available: 2 Insufficient cpu.\n'
+        const none = sec.parseSecurity(`==KZSEC:VULN==\n\n==KZSEC:AUDIT==\n\n${pending}==KZSEC:END==`, now)
+        assert.equal(none.tools.vulnerabilities.state, 'stuck')
+        assert.match(none.tools.vulnerabilities.message, /1 Trivy scan pod could not start for 184 min \(0\/2 nodes are available: 2 Insufficient cpu\.\) — so there are no vulnerability results yet: 0 here does not mean safe/)
+        assert.equal(badges.securityBadge(none), null, 'no "No critical vulnerabilities" badge')
+        const old = sec.parseSecurity(SEC_OUT.replace('==KZSEC:END==', `${pending}==KZSEC:END==`), now)
+        assert.equal(old.tools.vulnerabilities.state, 'stale'); assert.ok(old.reports.length)
+        const fresh = sec.parseSecurity(`==KZSEC:VULN==\n\n${pending.replace('13:26', '16:25')}==KZSEC:END==`, now)
+        assert.equal(fresh.tools.vulnerabilities.state, 'ok', 'a scan pod pending for 5 minutes is normal')
     })
 
     test('the script reads the two report kinds only — never exposed-secret reports, never writes', () => {

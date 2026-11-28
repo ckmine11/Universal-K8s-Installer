@@ -218,6 +218,9 @@ describe('#13 Helm drift', () => {
         assert.deepEqual(r[0].lines, ['-  replicas: 5', '+  replicas: 2', '-      - image: ghcr.io/acme/web:hotfix', '+      - image: ghcr.io/acme/web:1.0'])
         // an autoscaled workload: replicas are not drift
         assert.deepEqual(drift.parseDiff(DIFF, new Set(['Deployment/web']))[0].lines, ['-      - image: ghcr.io/acme/web:hotfix', '+      - image: ghcr.io/acme/web:1.0'])
+        // an operator re-applying its own objects only changes managed-by: not drift (trivy-operator on prod)
+        const relabel = 'diff -u -N /tmp/LIVE-1/aquasecurity.github.io.v1alpha1.ClusterComplianceReport.k8s-cis-1.23 /tmp/MERGED-1/x\n--- a\n+++ b\n@@ -5,7 +5,7 @@\n-    app.kubernetes.io/managed-by: Helm\n+    app.kubernetes.io/managed-by: kubectl\n'
+        assert.deepEqual(drift.parseDiff(relabel), [])
     })
     test('the script quotes names, is valid shell and needs nothing installed beyond kubectl', { skip: !bash }, () => {
         const s = drift.driftScript([{ namespace: 'shop', name: 'web' }])

@@ -38,6 +38,7 @@ function badge(problems, seen, { tone, words }) {
 /** Critical vulnerabilities (distinct CVEs) the member may see — key: the CVE id. */
 export function securityProblems(value, match) {
     if (!value) return null
+    if (value.tools?.vulnerabilities?.state === 'stuck') return null   // no results: no "all clear" badge
     return summarizeSecurity(value, { match, maxCves: Infinity }).cves.filter(c => c.severity === 'CRITICAL').map(c => ({ key: c.id }))
 }
 /** Certificates expired, failing or expiring soon — key: namespace/name:state, so getting worse counts again. */

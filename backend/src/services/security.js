@@ -5,7 +5,7 @@
 // Only CRITICAL and HIGH vulnerabilities are listed one by one (with counts for
 // the rest), so a big cluster's reports stay small to read. Exposed-secret
 // reports are never read: their findings quote the secret.
-import { crdSection, splitSections, listError } from './kubeList.js'
+import { crdSection, splitSections, listError, KUBECTL } from './kubeList.js'
 
 const TAG = 'KZSEC'
 const T = '{"\\t"}'
@@ -17,11 +17,17 @@ const each = (path, sev, fields) => ['CRITICAL', 'HIGH'].map(s => `{range ${path
 const VULN_PATH = `jsonpath='{range .items[*]}R${T}{.metadata.namespace}${T}{.metadata.name}${T}${L('resource.kind')}${T}${L('resource.name')}${T}${L('container.name')}${T}{.report.registry.server}${T}{.report.artifact.repository}${T}{.report.artifact.tag}${T}{.report.summary.criticalCount}${T}{.report.summary.highCount}${T}{.report.summary.mediumCount}${T}{.report.summary.lowCount}${T}{.report.updateTimestamp}${N}${each('.report.vulnerabilities', 'V', ['{.severity}', '{.vulnerabilityID}', '{.resource}', '{.installedVersion}', '{.fixedVersion}', '{.score}', '{.title}'])}{end}'`
 const AUDIT_PATH = `jsonpath='{range .items[*]}C${T}{.metadata.namespace}${T}${L('resource.kind')}${T}${L('resource.name')}${T}{.report.summary.criticalCount}${T}{.report.summary.highCount}${T}{.report.summary.mediumCount}${T}{.report.summary.lowCount}${N}${each('.report.checks', 'K', ['{.severity}', '{.checkID}', '{.success}', '{.title}'])}{end}'`
 
+// Pending pods (name, since, why not scheduled): a Trivy scan pod that cannot
+// start means no results — "0 vulnerabilities" would then look safe but is not.
+const PENDING_PATH = `jsonpath='{range .items[*]}{.metadata.namespace}${T}{.metadata.name}${T}{.metadata.creationTimestamp}${T}{range .status.conditions[?(@.type=="PodScheduled")]}{.message}{end}${N}{end}'`
+
 export const SECURITY_SCRIPT = [
     crdSection(TAG, 'VULN', 'vulnerabilityreports.aquasecurity.github.io', `-o ${VULN_PATH}`, 20_000_000),
     crdSection(TAG, 'AUDIT', 'configauditreports.aquasecurity.github.io', `-o ${AUDIT_PATH}`, 8_000_000),
+    `echo '==${TAG}:PENDING=='; ${KUBECTL} get pods -A --field-selector=status.phase=Pending -o ${PENDING_PATH} --request-timeout=20s 2>/dev/null | grep -F 'scan-vulnerabilityreport-' | head -c 20000; echo`,
     `echo '==${TAG}:END=='`
 ].join('; ')
+const STUCK_AFTER_MS = 10 * 60_000
 
 const str = (v, n = 200) => v == null || v === '' ? null : String(v).replace(/[\t\r\n]+/g, ' ').trim().slice(0, n) || null
 const num = (v) => Number.isFinite(Number(v)) && v !== '' ? Number(v) : 0
@@ -46,7 +52,7 @@ export function imageName(server, repo, tag) {
 }
 
 /** The SECURITY_SCRIPT output → { reports, audits, tools } (one entry per report). */
-export function parseSecurity(out) {
+export function parseSecurity(out, now = Date.now()) {
     const s = splitSections(out, TAG)
     const tools = {}
     const reports = [], audits = []
@@ -87,6 +93,16 @@ export function parseSecurity(out) {
     }
     tools.vulnerabilities ||= { state: 'missing' }
     tools.configAudit ||= { state: 'missing' }
+    // scan pods of trivy-operator that could not start for 10 minutes
+    const stuck = String(s.PENDING || '').split('\n').map(l => l.split('\t')).filter(f => f.length >= 3 && /^scan-vulnerabilityreport-/.test(f[1]) && now - Date.parse(f[2]) > STUCK_AFTER_MS)
+    if (stuck.length && tools.vulnerabilities.state === 'ok') {
+        const mins = Math.round(Math.max(...stuck.map(f => now - Date.parse(f[2]))) / 60_000)
+        const why = str(stuck.find(f => f[3])?.[3], 200)
+        const what = `${stuck.length} Trivy scan pod${stuck.length === 1 ? '' : 's'} could not start for ${mins} min${why ? ` (${why})` : ''}`
+        tools.vulnerabilities = reports.length
+            ? { state: 'stale', message: `${what} — new images are not being scanned, so these results may be out of date. Free CPU / memory on the nodes or lower the scan job's requests.` }
+            : { state: 'stuck', message: `${what} — so there are no vulnerability results yet: 0 here does not mean safe. Free CPU / memory on the nodes or lower the scan job's requests.` }
+    }
     return { reports, audits, tools }
 }
 

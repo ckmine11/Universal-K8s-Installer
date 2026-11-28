@@ -638,6 +638,8 @@ server.listen(PORT, () => {
     // Initialize services
     clusterStore.backfillOrgIds(ownerId => authService.getUserById(ownerId)?.orgId)
         .catch(err => console.error('[ClusterStore] orgId backfill failed:', err.message))
+    clusterStore.repairJobLeftovers()
+        .catch(err => console.error('[ClusterStore] job-leftover repair failed:', err.message))
     BackupService.initialize()
     BackupService.startDailyScheduler(24)  // Daily config backups for all users
     incidentDetector.init().catch(err => console.error('[IncidentDetector] Failed to init:', err))
