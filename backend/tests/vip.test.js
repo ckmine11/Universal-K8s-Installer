@@ -21,6 +21,9 @@ test('VIP input is checked', () => {
     assert.match(vipProblem('10.0.0', masters, []), /IPv4/)
     assert.match(vipProblem('fd00::5', masters, []), /IPv4/)
     assert.match(vipProblem('127.0.0.5', masters, []), /normal LAN/)
+    // multicast / reserved 224–255 (the check once read "23d." — a literal d)
+    for (const ip of ['224.0.0.5', '235.1.1.1', '249.1.1.1', '255.255.255.255', '169.254.0.9']) assert.match(vipProblem(ip, masters, []), /normal LAN/, ip)
+    for (const ip of ['10.0.0.50', '192.168.23.5', '172.24.0.9']) assert.equal(vipProblem(ip, masters, []), null, ip)
     assert.match(vipProblem("10.0.0.5'; rm -rf /", masters, []), /IPv4/)
 })
 

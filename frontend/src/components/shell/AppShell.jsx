@@ -19,6 +19,7 @@ import ChangePasswordDialog from './ChangePasswordDialog'
 import ApprovalGate from './ApprovalGate'
 import UpgradeNotice from './UpgradeNotice'
 import TrialNotice, { usePlan } from './TrialNotice'
+import WeakPasswordNotice from './WeakPasswordNotice'
 import { whenVisible } from '../../utils/whenVisible'
 import { getTheme, setTheme } from '../../utils/theme'
 
@@ -323,6 +324,7 @@ export default function AppShell({ children }) {
                 </header>
 
                 <main className="flex-1 w-full max-w-[1500px] mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8">
+                    <WeakPasswordNotice user={user} />
                     <TrialNotice plan={plan} userId={user?.id} />
                     <div key={location.pathname} className="kz-rise">{children}</div>
                 </main>

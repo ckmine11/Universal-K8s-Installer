@@ -12,6 +12,7 @@ import dotenv from 'dotenv';
 import { DATA_DIR } from '../utils/paths.js';
 import { writeFileAtomicSync } from '../utils/atomicWrite.js'
 import { licensedPlan } from './licensePlan.js'
+import { passwordProblem } from '../utils/passwordPolicy.js'
 import { newSubscription, effectiveSubscription } from './plans.js';
 
 dotenv.config();
@@ -344,6 +345,9 @@ class AuthService {
         if (user.emailVerified === false) throw Object.assign(new Error('Confirm your email first — enter the code we emailed you.'), { code: 'EMAIL_UNVERIFIED', identifier: user.username });
 
         user.lastLoginAt = new Date().toISOString();   // inactive accounts show up in the compliance report
+        // a password from before the current rules (or set by hand) still works, but
+        // the console asks to change it until it is; never stored, only the verdict
+        if (passwordProblem(String(password))) user.weakPassword = true; else delete user.weakPassword;
         this.saveUsers();
         return this.generateToken(user);
     }
@@ -360,6 +364,7 @@ class AuthService {
     // (a leaked password or an admin reset logs everyone else out).
     async setPassword(user, plain) {
         user.password = await bcrypt.hash(plain, 10);
+        delete user.weakPassword;   // set through the policy (passwordProblem) — no longer weak
         user.passwordChangedAt = Math.floor(Date.now() / 1000);
         user.passwordVersion = (user.passwordVersion || 0) + 1;   // every older session ends, even one from the same second
         this.saveUsers();

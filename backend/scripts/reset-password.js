@@ -46,6 +46,7 @@ if (!user) {
 }
 
 user.password = bcrypt.hashSync(password, 10);
+delete user.weakPassword;   // set through the policy above
 user.passwordChangedAt = Math.floor(Date.now() / 1000);   // older sessions end
 delete user.resetToken; delete user.resetTokenExpiry; delete user.resetAttempts; delete user.resetRequestedAt;
 

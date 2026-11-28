@@ -179,7 +179,7 @@ export function vipProblem(vip, masterNodes, workerNodes) {
     if (vip === undefined || vip === null || vip === '') return null
     if (typeof vip !== 'string' || net.isIP(vip) !== 4) return 'The virtual IP must be an IPv4 address, e.g. 192.168.1.50'
     if ([...(masterNodes || []), ...(workerNodes || [])].some(n => n?.ip === vip)) return `The virtual IP ${vip} is a node's own address — pick a free address on the same network`
-    if (/^(127.|0.|169.254.|22[4-9].|23d.|24d.|25[0-5].)/.test(vip)) return 'The virtual IP must be a normal LAN address (not loopback, link-local or multicast)'
+    if (/^(127\.|0\.|169\.254\.|22[4-9]\.|23\d\.|24\d\.|25[0-5]\.)/.test(vip)) return 'The virtual IP must be a normal LAN address (not loopback, link-local or multicast)'
     return null
 }
 

@@ -15,7 +15,7 @@ async function buildAgent() {
             bundle: true,
             outfile: 'public/agent-bundle.js',
             platform: 'node',
-            target: 'node18',
+            target: 'node22',   // the installers use Node 22+ (agent-install.sh NODE_MIN)
             format: 'cjs', // Node.js standalone executable prefers CommonJS for single files
             minify: true,
             // Keep native modules as external if any, but ws and node-ssh can usually be bundled

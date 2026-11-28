@@ -20,19 +20,28 @@ $AgentDir = Join-Path $HOME '.kubeez-agent'
 New-Item -ItemType Directory -Force -Path $AgentDir | Out-Null
 Set-Location $AgentDir
 
-# -- Node.js (system node >= 16, otherwise a portable copy) -------------------
+# -- Node.js: a supported release (system node >= 22, otherwise a portable copy)
+# Older Node lines are end-of-life (no security fixes). The portable copy is
+# pinned, checked against its official SHA-256, and replaces an older one.
+$NodeMin = 22
+$NodeVer = 'v24.22.3'
+$NodeSha = 'e612af99f626ab415ea225af6bce5c971feb448cb5cae250bb1c3fa50c5f7d9f'
 $NodeBin = $null
 $sys = Get-Command node -ErrorAction SilentlyContinue
 if ($sys) {
     $major = [int]((& $sys.Source -p "process.versions.node.split('.')[0]") 2>$null)
-    if ($major -ge 16) { $NodeBin = $sys.Source }
+    if ($major -ge $NodeMin) { $NodeBin = $sys.Source }
 }
 if (-not $NodeBin) {
     $NodeBin = Join-Path $AgentDir 'bin\node.exe'
-    if (-not (Test-Path $NodeBin)) {
-        Say 'Node.js not found - downloading a portable copy...' 'Gray'
-        $NodeVer = 'v18.20.2'
+    if (-not (Test-Path $NodeBin) -or ((& $NodeBin -v) 2>$null) -ne $NodeVer) {
+        Say "Downloading Node.js $NodeVer (portable, for the agent only)..." 'Gray'
         Invoke-WebRequest -Uri "https://nodejs.org/dist/$NodeVer/node-$NodeVer-win-x64.zip" -OutFile 'node.zip' -UseBasicParsing
+        # the official SHA-256 (nodejs.org SHASUMS256.txt) — a different file is not run
+        if ((Get-FileHash 'node.zip' -Algorithm SHA256).Hash.ToLower() -ne $NodeSha) {
+            Remove-Item 'node.zip' -Force
+            throw 'The Node.js download does not match its official checksum - not installed'
+        }
         Expand-Archive -Path 'node.zip' -DestinationPath '.' -Force
         New-Item -ItemType Directory -Force -Path 'bin' | Out-Null
         Move-Item -Path "node-$NodeVer-win-x64\node.exe" -Destination 'bin\node.exe' -Force

@@ -33,17 +33,32 @@ AGENT_DIR="$HOME/.kubeez-agent"
 SERVICE=kubeez-agent
 mkdir -p "$AGENT_DIR"; chmod 700 "$AGENT_DIR"; cd "$AGENT_DIR"
 
-# ── Node.js (system node ≥ 16, otherwise a portable copy) ────────────────────
+# ── Node.js: a supported release (system node ≥ 22, otherwise a portable copy) ─
+# Older Node lines are end-of-life and no longer get security fixes. The portable
+# copy is pinned and checked against its official SHA-256 (nodejs.org
+# SHASUMS256.txt); an older portable copy from an earlier install is replaced.
+NODE_MIN=22
+NODE_VER=v24.22.3
+node_major() { "$1" -p 'process.versions.node.split(".")[0]' 2>/dev/null || echo 0; }
 NODE_BIN="$(command -v node 2>/dev/null || true)"
-if [ -n "$NODE_BIN" ] && [ "$("$NODE_BIN" -p 'process.versions.node.split(".")[0]' 2>/dev/null || echo 0)" -lt 16 ]; then NODE_BIN=""; fi
+if [ -n "$NODE_BIN" ] && [ "$(node_major "$NODE_BIN")" -lt "$NODE_MIN" ]; then NODE_BIN=""; fi
 if [ -z "$NODE_BIN" ]; then
-  if [ ! -x "$AGENT_DIR/bin/node" ]; then
-    say "Node.js not found — downloading a portable copy..."
+  if [ ! -x "$AGENT_DIR/bin/node" ] || [ "$("$AGENT_DIR/bin/node" -v 2>/dev/null)" != "$NODE_VER" ]; then
+    say "Downloading Node.js $NODE_VER (portable, for the agent only)..."
     OS=$(uname -s | tr '[:upper:]' '[:lower:]'); ARCH=$(uname -m)
     case "$ARCH" in x86_64) ARCH=x64 ;; aarch64|arm64) ARCH=arm64 ;; esac
-    NODE_VER=v18.20.2; NODE_DIR="node-$NODE_VER-$OS-$ARCH"
+    case "$OS-$ARCH" in
+      linux-x64)    NODE_SHA=061ec3e3062115705b56b51fa9cc330ab50d34b6969387d4e4b1a50c6809acc2 ;;
+      linux-arm64)  NODE_SHA=261af2af250dfd7e9f25cf151d1b2713a0adf8f10a9ad116c4947f68627affe8 ;;
+      darwin-x64)   NODE_SHA=977614af0504c81045e7fd85596dbca0e5f951b96681516dadafedcca8c447f7 ;;
+      darwin-arm64) NODE_SHA=ff6e17d4874b76d272212b908cc020d6e815fba5a6c7eaaa06add725840307fd ;;
+      *) echo "ERROR: no Node.js for $OS-$ARCH — install Node.js $NODE_MIN or newer, then run this again"; exit 1 ;;
+    esac
+    NODE_DIR="node-$NODE_VER-$OS-$ARCH"
     curl -sfL -o node.tar.gz "https://nodejs.org/dist/$NODE_VER/$NODE_DIR.tar.gz" || { echo "ERROR: could not download Node.js for $OS-$ARCH"; exit 1; }
-    tar -xzf node.tar.gz && mkdir -p bin && mv "$NODE_DIR/bin/node" bin/node && rm -rf "$NODE_DIR" node.tar.gz
+    GOT=$( (sha256sum node.tar.gz 2>/dev/null || shasum -a 256 node.tar.gz) | awk '{print $1}')
+    [ "$GOT" = "$NODE_SHA" ] || { rm -f node.tar.gz; echo "ERROR: the Node.js download does not match its official checksum — not installed"; exit 1; }
+    tar -xzf node.tar.gz && mkdir -p bin && mv -f "$NODE_DIR/bin/node" bin/node && rm -rf "$NODE_DIR" node.tar.gz
   fi
   NODE_BIN="$AGENT_DIR/bin/node"
 fi
