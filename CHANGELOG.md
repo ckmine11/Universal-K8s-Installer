@@ -10,10 +10,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Security
+- **Vendor Portal is for the vendor only.** It is shown, and `POST /api/license/generate` answers, only for a Super Admin listed in `KUBEEZ_VENDOR_ACCOUNTS` (empty = nobody, so a self-hosted customer's Super Admin never sees it; anyone else gets 404). The signing key is read from the data volume (`<data>/vendor-keys/private.pem` or `KUBEEZ_VENDOR_KEY_FILE`) and `scripts/vendor-keys` is excluded from the Docker image. Every key made is in the audit log.
 - **Gateway Agent ran on Node.js 18** (end of life since April 2025, no more security fixes). The installers now use **Node.js 24.22.3 LTS**, check the download against its official SHA-256 before running it, replace an older portable Node of an earlier install, and use a system Node only when it is 22 or newer. The agent bundle targets Node 22.
 - **Weak old passwords are flagged:** a password that does not meet the current rules (set before them) still signs in, but the console shows a red "Your password is too weak — change it now" banner on every page until it is changed.
 - `qs` 6.16.0 → 6.16.2 (moderate DoS, via Express). `npm audit`: 0 vulnerabilities in backend and frontend.
 - The control-plane virtual IP check refused 224–229 and 25x but not 230–249 (the pattern read `23d.` — a literal d).
+
+### Removed — workspace feature switches
+- The workspace **Features** page is gone: the server decides which features exist (`KUBEEZ_FEATURES`, or the Super Admin's new **Platform → Server features** page) and the plan decides who may use them. Switches saved earlier per workspace are ignored, so everything a workspace turned off is back on.
+- `/installation/:id` now redirects to `/dashboard/:id` (one install page).
+- **Fleet** moved to the Home group of the sidebar; the Gateway agents and Connection agents pages say how they differ.
+- `deploy.sh` reads the domain from `KUBEEZ_DOMAIN` or `KUBEEZ_PUBLIC_URL` in `.env` instead of a fixed one.
 
 ### Changed — sidebar badges
 - Security and Certificates badges count only what you have not seen yet: opening the tab clears them; a new critical CVE, or a certificate getting worse, brings them back. Per person, kept on the server.

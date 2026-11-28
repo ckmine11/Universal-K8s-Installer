@@ -266,7 +266,7 @@ A live scan of each cluster mapped to **CERT-In 2022**, the **DPDP Act 2023 & Ru
 - **On Free**, a Pro section shows a **Pro** card with what it does and **Upgrade to Pro**, instead of its content; a Pro button (Assess risk, a deploy token…) explains the upgrade when clicked. The server checks every one of them too.
 - **Pro and Enterprise include every feature** — Enterprise differs only in quantities and support.
 
-Admins can turn newer features off for the workspace under **Features**.
+Which features exist is decided for the whole server (by whoever runs it); your plan decides which you may use.
 
 ---
 
@@ -282,6 +282,6 @@ Admins can turn newer features off for the workspace under **Features**.
 | 423 change freeze | Wait, or an admin overrides with a reason. |
 | 428 needs approval | A second person approves on **Approvals**. |
 | Deploy blocked by CVE / signature policy | Fix or sign the image, add the signing key, or an admin overrides. |
-| "turned off" / "part of the Pro plan" | Features page, or upgrade the plan. |
+| "turned off" / "part of the Pro plan" | Turned off on the server (ask whoever runs it), or upgrade the plan. |
 
 More: [TROUBLESHOOTING.md](TROUBLESHOOTING.md) and **Help → Docs → Troubleshooting**.

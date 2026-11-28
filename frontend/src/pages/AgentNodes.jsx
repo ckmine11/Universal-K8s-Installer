@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { Link, useNavigate } from 'react-router-dom'
 import { useAuth, apiFetch } from '../context/AuthContext'
 import { can } from '../config/permissions'
 import { useToast } from '../components/ToastProvider'
@@ -468,7 +468,7 @@ export default function AgentNodes() {
             {/* Header */}
             <div className="flex flex-wrap items-end justify-between gap-4 mb-8">
                 <PageTitle icon={Shield} eyebrow="Add & connect" title="Gateway agents"
-                    description={<>Reach servers in private networks through an outbound tunnel — no inbound firewall ports.</>} />
+                    description={<>Reach servers in private networks through an outbound tunnel — no inbound firewall ports. For servers KubeEZ installs or manages over SSH; an existing cluster uses a <Link to="/connect/agents" className="underline">connection agent</Link> instead.</>} />
                 <div className="flex items-center gap-3">
                     {onlineCount > 0 && (
                         <div className="flex items-center gap-2 px-4 py-2 bg-emerald-500/10 border border-emerald-500/20 rounded-2xl">

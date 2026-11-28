@@ -20,13 +20,13 @@ Every page appears in the sidebar once:
 
 | Sidebar group | Pages |
 |---|---|
-| Home | Clusters, Incidents, Compliance |
+| Home | Clusters, Incidents, Compliance, Fleet |
 | Cluster · *name* | The open (or last opened) cluster's sections — Overview, Explorer, Apps, GitOps, Security, Certificates, Delivery metrics, Add-ons, Backups; "Choose a cluster" until one was opened. The heading is a cluster switcher that keeps the section. Security and Certificates carry count badges of what the person has not seen yet (`GET /api/clusters/:id/badges`, built from the last read of each report and refreshed in the background when older than 15 minutes, so polling never loads the cluster). Opening the tab posts `/badges/seen`, which records the problems there now per person (`services/badgeSeen.js`); a new one counts again. |
 | Add & connect | Deploy new cluster, Existing clusters (its page has tabs: list, Add existing cluster, Connection agents, Setup guides), Gateway agents |
-| AI | Ask AI, Fleet, Create YAML, Advisor, What changed, AI settings |
-| Workspace | Delivery settings, Team & Roles, Approvals (with a badge of waiting requests), Alerts, Settings, Features |
+| AI | Ask AI, Create YAML, Advisor, What changed, AI settings |
+| Workspace | Delivery settings, Team & Roles, Approvals (with a badge of waiting requests), Alerts, Settings |
 | Help | Docs, Plans |
-| Platform | Admin Console (platform owner only) |
+| Platform | Admin Console and Server features (platform owner only); Vendor Portal only for an account in `KUBEEZ_VENDOR_ACCOUNTS` |
 
 Items a member may not use are not shown. Each group folds with the arrow by its heading (kept per browser in `kz.sidebar.folded`); a folded group still shows the active page. On phones the sidebar opens from the ☰ button.
 

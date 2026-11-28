@@ -62,6 +62,7 @@ const wss = new WebSocketServer({
 })
 
 import { authService } from './services/authService.js'
+import { licenseService } from './services/licenseService.js'
 import { mailConfigured } from './utils/mailer.js'
 import { requireCaptcha, captchaSiteKey } from './utils/captcha.js'
 import { signupOpen } from './utils/signup.js'
@@ -316,7 +317,7 @@ app.post('/api/auth/login', async (req, res) => {
             sameSite: 'strict',
             maxAge: 24 * 60 * 60 * 1000
         })
-        res.json({ token, user: { id: decoded?.id, username: decoded?.username, email: decoded?.email, role: decoded?.role, orgId: decoded?.orgId, weakPassword: !!authService.getUserById(decoded?.id)?.weakPassword } })
+        res.json({ token, user: { id: decoded?.id, username: decoded?.username, email: decoded?.email, role: decoded?.role, orgId: decoded?.orgId, weakPassword: !!authService.getUserById(decoded?.id)?.weakPassword, vendor: licenseService.isVendor(authService.getUserById(decoded?.id)) } })
     } catch (e) {
         // failed sign-ins of a known account land in its workspace's trail
         const known = authService.findByLogin(req.body?.username)
@@ -369,7 +370,8 @@ app.post('/api/auth/logout', (req, res) => {
 
 app.get('/api/auth/me', requireAuth, (req, res) => {
     // weakPassword: the password does not meet the current rules — the console asks to change it
-    res.json({ id: req.user.id, username: req.user.username, email: req.user.email, role: req.user.role, orgId: req.user.orgId, weakPassword: !!authService.getUserById(req.user.id)?.weakPassword })
+    // vendor: may open the Vendor Portal (KUBEEZ_VENDOR_ACCOUNTS)
+    res.json({ id: req.user.id, username: req.user.username, email: req.user.email, role: req.user.role, orgId: req.user.orgId, weakPassword: !!authService.getUserById(req.user.id)?.weakPassword, vendor: licenseService.isVendor(authService.getUserById(req.user.id)) })
 })
 
 // Protected Routes

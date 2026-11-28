@@ -23,7 +23,7 @@ const fail = (res, e) => res.status(e.status || 500).json({ error: e.message, ..
 async function tokenOf(req, res) {
     const t = apiTokens.verify(String(req.get('authorization') || '').replace(/^Bearer\s+/i, ''))
     if (!t) { res.status(401).json({ error: 'Unknown, expired or revoked deploy token' }); return null }
-    if (!features.isOn(t.orgId, 'deployTokens')) { res.status(403).json({ error: 'Deploy tokens are turned off for this workspace', code: 'FEATURE_OFF', feature: 'deployTokens' }); return null }
+    if (!features.isOn(t.orgId, 'deployTokens')) { res.status(403).json({ error: 'Deploy tokens are turned off on this server', code: 'FEATURE_OFF', feature: 'deployTokens' }); return null }
     if (!features.planOk(t.orgId, 'deployTokens')) { res.status(402).json(upgradeBody('deployTokens')); return null }
     const cluster = (await clusterStore.getClusters().catch(() => [])).find(c => c.id === t.clusterId && c.orgId === t.orgId)
     if (!cluster) { res.status(404).json({ error: 'The cluster of this token is gone' }); return null }
@@ -65,7 +65,7 @@ async function previewToken(req, res) {
     const ctx = await tokenOf(req, res)
     if (!ctx) return null
     if (!ctx.t.previews) { res.status(403).json({ error: 'This token may not make preview environments — create one with "previews" on' }); return null }
-    if (!features.isOn(ctx.t.orgId, 'previews')) { res.status(403).json({ error: 'Preview environments are turned off for this workspace', code: 'FEATURE_OFF', feature: 'previews' }); return null }
+    if (!features.isOn(ctx.t.orgId, 'previews')) { res.status(403).json({ error: 'Preview environments are turned off on this server', code: 'FEATURE_OFF', feature: 'previews' }); return null }
     if (!features.planOk(ctx.t.orgId, 'previews')) { res.status(402).json(upgradeBody('previews')); return null }
     return ctx
 }

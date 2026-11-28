@@ -163,10 +163,8 @@ function AuthenticatedApp() {
                         path="/dashboard/:id"
                         element={<DashboardWrapper onGoHome={navigateToHome} onScaleCluster={startScaling} />}
                     />
-                    <Route
-                        path="/installation/:id"
-                        element={<DashboardWrapper onGoHome={navigateToHome} onScaleCluster={startScaling} />}
-                    />
+                    {/* older links: one install page, at /dashboard/:id */}
+                    <Route path="/installation/:id" element={<ToDashboard />} />
                     <Route
                         path="/cluster/:id"
                         element={<ClusterDetails onScaleCluster={startScaling} />}
@@ -249,6 +247,11 @@ function ScaleWrapper({ onStartInstallation, onCancel }) {
             initialData={clusterData}
         />
     )
+}
+
+function ToDashboard() {
+    const { id } = useParams()
+    return <Navigate to={`/dashboard/${id}`} replace />
 }
 
 function DashboardWrapper({ onGoHome, onScaleCluster }) {

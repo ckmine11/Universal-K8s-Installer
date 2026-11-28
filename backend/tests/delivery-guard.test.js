@@ -371,12 +371,12 @@ describe('API: signing keys, risk, drift, certificates — who may do what', () 
 
     test('features off: 403 on each', async () => {
         const { features } = await import('../src/services/features.js')
-        features.setWorkspace('org-s', { certManager: false, helmDrift: false, deployRisk: false, signGate: false })
+        features.setPlatform({ certManager: false, helmDrift: false, deployRisk: false, signGate: false })
         try {
             assert.equal((await call('admin', 'GET', '/api/clusters/s1/certificates')).status, 403)
             assert.equal((await call('admin', 'GET', '/api/clusters/s1/apps/drift')).status, 403)
             assert.equal((await call('admin', 'POST', '/api/clusters/s1/apps/risk', {})).status, 403)
             assert.equal((await call('admin', 'GET', '/api/delivery/signing-keys')).status, 403)
-        } finally { features.setWorkspace('org-s', { certManager: true, helmDrift: true, deployRisk: true, signGate: true }) }
+        } finally { features.setPlatform({ certManager: null, helmDrift: null, deployRisk: null, signGate: null }) }
     })
 })

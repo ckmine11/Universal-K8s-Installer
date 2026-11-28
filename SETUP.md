@@ -48,6 +48,7 @@ openssl rand -hex 32        # paste the result as APP_SECRET in .env
 | `OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET`, `OIDC_ROLE_MAP`, `OIDC_DEFAULT_ROLE`, `OIDC_WORKSPACE`, `OIDC_NAME`, `OIDC_SCOPES`, `OIDC_GROUPS_CLAIM` | optional | Single sign-on with any OpenID Connect provider. Groups map to roles (`kubeez-admins=admin,dev=viewer`); unmapped people get `OIDC_DEFAULT_ROLE` (`none` by default). Callback: `…/api/auth/oauth/oidc/callback`. |
 | `KUBEEZ_OPEN_SIGNUP` | optional | `true` lets anyone create a workspace on a self-hosted server. |
 | `KUBEEZ_FEATURES`, `KUBEEZ_FEATURES_DEFAULT` | optional | Which features the server offers: `KUBEEZ_FEATURES="gitops=on,previews=off"`; `KUBEEZ_FEATURES_DEFAULT=off` starts with everything off. |
+| `KUBEEZ_VENDOR_ACCOUNTS` | vendor only | Super Admin email(s)/username(s) that see the Vendor Portal; empty = nobody. Never set it on a customer's server. |
 | `TURNSTILE_SITE_KEY`, `TURNSTILE_SECRET_KEY` | optional | Cloudflare Turnstile on sign-up and forgot password. |
 | `STRIPE_*` | hosted edition | Billing. |
 | `ALERT_EMAILS_PER_DAY_FREE`, `ALERT_EMAILS_PER_DAY_PAID` | optional | Daily alert-email allowance per workspace (default 20 / 200). |
@@ -113,7 +114,6 @@ Data in the `kubeez-data` volume is kept. Check [CHANGELOG.md](CHANGELOG.md) for
 4. **Team & Roles** — invite your team.
 5. **AI settings** — connect an AI engine if you want KubeEZ AI (OpenRouter sign-in, a cloud API key, or an offline model).
 6. **Delivery** — add environments and chart repositories if you will ship apps with KubeEZ.
-7. **Features** — turn off what your team will not use.
 
 ---
 

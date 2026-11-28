@@ -142,7 +142,7 @@ Both apply on every path: the UI, CI, previews, promotions and chat. Only an adm
 ---
 
 ## 10. Features on / off
-An admin can turn any newer feature off for the workspace on the **Features** page; whoever runs the server uses `KUBEEZ_FEATURES`. A feature that is off disappears from the UI and its background checks stop.
+Whoever runs the server decides which features exist: `KUBEEZ_FEATURES`, or the Super Admin's **Platform → Server features** page. The plan decides who may use them. A feature that is off disappears from the UI and its background checks stop.
 
 ---
 

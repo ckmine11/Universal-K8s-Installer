@@ -159,7 +159,8 @@ export const AuthProvider = ({ children }) => {
             username: data.user?.username || username,
             role: data.user?.role || 'admin',
             orgId: data.user?.orgId,
-            weakPassword: !!data.user?.weakPassword   // components/shell/WeakPasswordNotice.jsx
+            weakPassword: !!data.user?.weakPassword,  // components/shell/WeakPasswordNotice.jsx
+            vendor: !!data.user?.vendor               // may open the Vendor Portal (server decides)
         };
         localStorage.setItem('user', JSON.stringify(userInfo));
         setUser(userInfo);

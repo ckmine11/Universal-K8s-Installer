@@ -7,3 +7,5 @@ npm-debug.log
 *.md
 logs/*.log
 .DS_Store
+scripts/vendor-keys
+data

@@ -78,7 +78,7 @@ test('add-on uninstall needs a known add-on and an explicit confirmation', async
 
 test('tenant admins cannot activate or generate licenses', async () => {
     assert.equal((await api('POST', '/api/license/activate', alice.token, { licenseKey: 'x' })).status, 403)
-    assert.equal((await api('POST', '/api/license/generate', alice.token, {})).status, 403)
+    assert.equal((await api('POST', '/api/license/generate', alice.token, {})).status, 404, 'the Vendor Portal does not exist for them')
 })
 
 test('unreachable master fails the install (no fake "completed" cluster)', async () => {

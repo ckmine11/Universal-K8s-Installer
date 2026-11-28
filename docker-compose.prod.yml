@@ -82,6 +82,9 @@ services:
       - KUBEEZ_FEATURES=${KUBEEZ_FEATURES:-}
       - KUBEEZ_FEATURES_DEFAULT=${KUBEEZ_FEATURES_DEFAULT:-}
       - KUBEEZ_TRIAL_DAYS=${KUBEEZ_TRIAL_DAYS:-}
+      # Vendor Portal (making license keys): only these Super Admin emails/usernames; empty = nobody.
+      # The signing key lives in the data volume: /app/data/vendor-keys/private.pem
+      - KUBEEZ_VENDOR_ACCOUNTS=${KUBEEZ_VENDOR_ACCOUNTS:-}
     volumes:
       - kubeez-data:/app/data
       - kubeez-logs:/app/logs

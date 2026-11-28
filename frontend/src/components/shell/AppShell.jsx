@@ -59,6 +59,7 @@ export function navSections(user, approvalsWaiting = 0, { cluster = null, featur
                 { to: '/', label: 'Clusters', icon: LayoutDashboard, end: true },
                 { to: '/incidents', label: 'Incidents', icon: ShieldAlert },
                 { to: '/compliance', label: 'Compliance', icon: ShieldCheck },
+                { to: '/fleet', label: 'Fleet', icon: Globe2 },
             ]
         },
         // one cluster's work: Explorer, Apps, GitOps, Security…
@@ -76,7 +77,6 @@ export function navSections(user, approvalsWaiting = 0, { cluster = null, featur
         {
             id: 'ai', title: 'AI', items: [
                 canAi && { to: '/ai', label: 'Ask AI', icon: Sparkles, end: true },
-                { to: '/fleet', label: 'Fleet', icon: Globe2 },
                 canAi && { to: '/ai/create', label: 'Create YAML', icon: Wand2 },
                 { to: '/ai/advisor', label: 'Advisor', icon: Coins },
                 { to: '/ai/changes', label: 'What changed', icon: History },
@@ -90,7 +90,6 @@ export function navSections(user, approvalsWaiting = 0, { cluster = null, featur
                 { to: '/approvals', label: 'Approvals', icon: UserCheck, badge: approvalsWaiting },
                 (isAdmin || can(role, 'alerts:manage')) && { to: '/alerts', label: 'Alerts', icon: Bell },
                 isAdmin && { to: '/settings', label: 'Settings', icon: Settings },
-                isAdmin && { to: '/features', label: 'Features', icon: ToggleLeft },
             ].filter(Boolean)
         },
         {
@@ -99,7 +98,12 @@ export function navSections(user, approvalsWaiting = 0, { cluster = null, featur
                 { to: '/pricing', label: 'Plan & usage', icon: Zap },
             ]
         },
-        role === 'superadmin' && { id: 'platform', title: 'Platform', items: [{ to: '/admin', label: 'Admin Console', icon: Crown }] },
+        // the platform owner: what the server offers; the Vendor Portal only for the vendor (KUBEEZ_VENDOR_ACCOUNTS)
+        role === 'superadmin' && { id: 'platform', title: 'Platform', items: [
+            { to: '/admin', label: 'Admin Console', icon: Crown },
+            { to: '/features', label: 'Server features', icon: ToggleLeft },
+            user?.vendor && { to: '/vendor-portal', label: 'Vendor Portal', icon: KeyRound },
+        ].filter(Boolean) },
     ].filter(s => s && s.items.length)
 }
 

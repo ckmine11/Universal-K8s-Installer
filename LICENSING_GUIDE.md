@@ -74,7 +74,12 @@ docker run --rm -v "$(pwd)/backend:/app" -w /app node:22-alpine \
 
 ### From the vendor portal (bound to a server)
 
-On a KubeEZ server that has `backend/scripts/vendor-keys/private.pem`, the platform owner opens **`/vendor-portal`**, enters the plan, clusters, nodes, **team seats per workspace** (empty = no limit), validity and the customer's **System ID**, and generates the key. The license works only on that server. (The same fields go to `POST /api/license/generate`; `maxMembers` is optional.)
+The Vendor Portal exists only for you, the vendor. On your own KubeEZ server:
+
+1. set `KUBEEZ_VENDOR_ACCOUNTS` to your Super Admin's email or username (comma-separated for several; empty = nobody — customers never set it);
+2. put the private key in the data volume, at `<data>/vendor-keys/private.pem` (Docker: `/app/data/vendor-keys/private.pem`), or point `KUBEEZ_VENDOR_KEY_FILE` at it. `scripts/vendor-keys/` is never copied into the Docker image.
+
+Then **Platform → Vendor Portal** appears in your sidebar. Anyone else — including a customer's Super Admin — does not see it, and `POST /api/license/generate` answers 404 for them. Enter the plan, clusters, nodes, **team seats per workspace** (empty = no limit), validity and the customer's **System ID**, and generates the key. The license works only on that server. (The same fields go to `POST /api/license/generate`; `maxMembers` is optional.)
 
 The output is a long string starting with `eyJhbGciOiJSUzI1Ni…` — send it to the customer.
 

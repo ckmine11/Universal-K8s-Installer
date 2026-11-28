@@ -3,9 +3,12 @@ set -e
 
 # ============================================
 # KubeEZ Production Deploy Script
-# Domain: k8scluster.space
+# Domain: KUBEEZ_DOMAIN, else KUBEEZ_PUBLIC_URL from .env
 # Method: Cloudflare Tunnel (no host Nginx needed)
 # ============================================
+
+DOMAIN="${KUBEEZ_DOMAIN:-$(sed -n 's#^KUBEEZ_PUBLIC_URL=https*://##p' .env 2>/dev/null | head -1)}"
+DOMAIN="${DOMAIN:-your-domain.example}"
 
 CYAN='\033[0;36m'
 GREEN='\033[0;32m'
@@ -17,7 +20,7 @@ printf "${CYAN}\n"
 printf "╔═══════════════════════════════════════════════════════╗\n"
 printf "║                                                       ║\n"
 printf "║   🚀 KubeEZ Production Deployment                    ║\n"
-printf "║   Domain: k8scluster.space                           ║\n"
+printf "║   Domain: %-44s║\n" "$DOMAIN"
 printf "║   Method: Cloudflare Tunnel                          ║\n"
 printf "║                                                       ║\n"
 printf "╚═══════════════════════════════════════════════════════╝\n"
@@ -112,7 +115,7 @@ printf "║   Go to Cloudflare Dashboard:                         ║"
 printf "║   → Zero Trust → Networks → Tunnels                  ║"
 printf "║   → Your tunnel → Public Hostname → Add              ║"
 printf "║                                                       ║"
-printf "║   Hostname: k8scluster.space                         ║"
+printf "║   Hostname: %-42s║\n" "$DOMAIN"
 printf "║   Service:  HTTP → localhost:8090                     ║"
 printf "║                                                       ║"
 printf "║   📊 View logs:                                       ║"

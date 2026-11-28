@@ -191,11 +191,31 @@ class LicenseService {
         }
     }
 
+    /**
+     * The Vendor Portal (making license keys) is for the vendor only: a Super Admin
+     * whose email or username is listed in KUBEEZ_VENDOR_ACCOUNTS. Nobody else —
+     * not a self-hosted customer's Super Admin — ever sees it (unset = nobody).
+     */
+    isVendor(user) {
+        if (!user || user.role !== 'superadmin') return false
+        const allowed = String(process.env.KUBEEZ_VENDOR_ACCOUNTS || '').split(',').map(s => s.trim().toLowerCase()).filter(Boolean)
+        return [user.email, user.username].some(v => v && allowed.includes(String(v).toLowerCase()))
+    }
+
+    /**
+     * The signing key: KUBEEZ_VENDOR_KEY_FILE, else <data>/vendor-keys/private.pem
+     * (the data volume — never inside the image), else scripts/vendor-keys/ when
+     * run from the source tree (excluded from Docker builds by .dockerignore).
+     */
+    vendorKeyPath() {
+        const options = [process.env.KUBEEZ_VENDOR_KEY_FILE, path.join(DATA_DIR, 'vendor-keys', 'private.pem'), path.join(__dirname, '../../scripts/vendor-keys/private.pem')]
+        return options.find(p => p && fs.existsSync(p)) || null
+    }
+
     generateLicense(plan, maxClusters, maxNodes, validityDays, systemId, maxMembers = null) {
-        const privateKeyPath = path.join(__dirname, '../../scripts/vendor-keys/private.pem')
-        
-        if (!fs.existsSync(privateKeyPath)) {
-            throw new Error('Vendor Private Key not found on this instance. You cannot generate licenses here.')
+        const privateKeyPath = this.vendorKeyPath()
+        if (!privateKeyPath) {
+            throw new Error('The vendor private key is not on this server — put it at <data>/vendor-keys/private.pem (or set KUBEEZ_VENDOR_KEY_FILE).')
         }
 
         const privateKey = fs.readFileSync(privateKeyPath, 'utf8')

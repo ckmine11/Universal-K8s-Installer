@@ -406,12 +406,12 @@ describe('API: previews, chat deploy, Git providers, Flux — who may do what', 
 
     test('features off or not paid: chat deploy and previews answer so', async () => {
         const { features } = await import('../src/services/features.js')
-        features.setWorkspace('org-n', { previews: false, chatDeploy: false })
+        features.setPlatform({ previews: false, chatDeploy: false })
         try {
             assert.equal((await call('admin', 'GET', '/api/delivery/previews')).status, 403)
             assert.equal((await call('admin', 'GET', '/api/delivery/chat-deploy')).status, 403)
             const r = await cd.handleDeployChat({ orgId: 'org-n', channelId: slackId, chatKey: 'k', who: 'opsy', source: 'Slack', text: 'deploy web 1 to staging' })
             assert.match(r.reply, /not available/)
-        } finally { features.setWorkspace('org-n', { previews: true, chatDeploy: true }) }
+        } finally { features.setPlatform({ previews: null, chatDeploy: null }) }
     })
 })

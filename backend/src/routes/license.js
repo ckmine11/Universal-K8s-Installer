@@ -3,6 +3,7 @@ import { licenseService } from '../services/licenseService.js'
 import { clusterStore } from '../services/clusterStore.js'
 import { requireAuth } from '../middleware/authMiddleware.js'
 import { canAccessResource } from '../utils/access.js'
+import { authService } from '../services/authService.js'
 
 const router = express.Router()
 
@@ -101,11 +102,12 @@ router.post('/license/activate', requireAuth, async (req, res) => {
     }
 })
 
-// Generate new license key (Vendor Only)
+// Generate new license key — the vendor only (licenseService.isVendor); for
+// anyone else the endpoint does not exist
 router.post('/license/generate', requireAuth, async (req, res) => {
     try {
-        if (req.user.role !== 'superadmin') {
-            return res.status(403).json({ error: 'Vendor access required to generate licenses.' })
+        if (!licenseService.isVendor(authService.getUserById(req.user.id) || req.user)) {
+            return res.status(404).json({ error: 'Not found' })
         }
 
         const { plan, maxClusters, maxNodes, validityDays, systemId, maxMembers } = req.body
@@ -124,6 +126,7 @@ router.post('/license/generate', requireAuth, async (req, res) => {
             Number.isInteger(parseInt(maxMembers)) && parseInt(maxMembers) > 0 ? parseInt(maxMembers) : null
         )
 
+        req.auditDetail = `${plan} for system ${String(systemId).slice(0, 64)}, ${parseInt(validityDays)} days`
         res.json({
             success: true,
             token

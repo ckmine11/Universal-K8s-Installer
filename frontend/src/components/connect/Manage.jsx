@@ -205,7 +205,7 @@ export function Agents() {
     return (
         <div className="space-y-4">
             <div className="kz-card p-4 text-xs text-slate-400 leading-relaxed">
-                The KubeEZ agent runs inside a connected cluster (namespace <code>kubeez-system</code>) and connects <b className="text-slate-200">out</b> to KubeEZ — no inbound port, and it only reaches that cluster's API and Services. It downloads its newest version each time it starts, so <b className="text-slate-200">updating it is a restart</b>:
+                The KubeEZ agent runs inside a connected cluster (namespace <code>kubeez-system</code>) and connects <b className="text-slate-200">out</b> to KubeEZ — no inbound port, and it only reaches that cluster's API and Services. (Servers that KubeEZ installs over SSH use a <Link to="/agents" className="underline">Gateway agent</Link> instead.) It downloads its newest version each time it starts, so <b className="text-slate-200">updating it is a restart</b>:
                 <div className="mt-2"><CopyBlock text="kubectl -n kubeez-system rollout restart deploy/kubeez-agent" /></div>
             </div>
             {!list.length ? <p className="kz-card p-6 text-sm text-slate-400">No agents yet — they appear when a cluster is connected with the KubeEZ agent method.</p> : (

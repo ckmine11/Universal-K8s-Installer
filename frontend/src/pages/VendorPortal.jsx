@@ -1,36 +1,22 @@
 import { useState } from 'react'
 import { useToast } from '../components/ToastProvider'
 import { useAuth, apiFetch } from '../context/AuthContext'
-import { Lock, Key, Loader2, ShieldAlert } from 'lucide-react'
-import { useNavigate } from 'react-router-dom'
+import { Lock, Key, Loader2 } from 'lucide-react'
+import { Navigate } from 'react-router-dom'
 import { PageTitle } from '../components/ui/PageHeader'
 
 export default function VendorPortal() {
     const { toast } = useToast()
     const { user } = useAuth()
-    const navigate = useNavigate()
 
     // members: team seats per workspace ('' = no limit)
     const [vendorForm, setVendorForm] = useState({ plan: 'ENTERPRISE', clusters: 50, nodes: 500, members: '', validityDays: 365, systemId: '' })
     const [vendorToken, setVendorToken] = useState('')
     const [vendorGenerating, setVendorGenerating] = useState(false)
 
-    // Security check
-    if (user?.role !== 'superadmin') {
-        return (
-            <div className="flex flex-col items-center justify-center min-h-[60vh] text-center">
-                <ShieldAlert className="w-16 h-16 text-rose-500 mb-6" />
-                <h1 className="text-3xl font-black text-white mb-2 uppercase">Access Denied</h1>
-                <p className="text-slate-400 mb-8 max-w-md">This area is highly restricted. Only authorized vendor administrators can access the licensing portal.</p>
-                <button
-                    onClick={() => navigate('/')}
-                    className="px-6 py-3 bg-white/5 hover:bg-white/10 border border-white/10 text-white rounded-xl font-bold transition-all"
-                >
-                    Return Home
-                </button>
-            </div>
-        )
-    }
+    // The vendor only (KUBEEZ_VENDOR_ACCOUNTS on the server, sent as user.vendor);
+    // for anyone else — a customer's Super Admin too — the page does not exist
+    if (!user?.vendor) return <Navigate to="/" replace />
 
     const handleGenerateLicense = async () => {
         if (!vendorForm.systemId) {

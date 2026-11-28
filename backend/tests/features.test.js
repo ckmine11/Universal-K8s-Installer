@@ -1,5 +1,5 @@
-// Feature flags: platform (env / superadmin) × workspace (admin); routes
-// answer 403 FEATURE_OFF, the GitOps poller and the deploy webhook stop.
+// Feature flags: the server decides (env / superadmin), the plan decides who may
+// use them; routes answer 403 FEATURE_OFF, the GitOps poller and the webhook stop.
 import { test, before, after, describe } from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
@@ -18,7 +18,7 @@ const { features, parseFeatureEnv, FEATURE_KEYS } = await import('../src/service
 const reset = () => fs.rmSync(path.join(DATA, 'features.json'), { force: true })
 after(() => { process.env.KUBEEZ_MODE = prev.mode; if (prev.f !== undefined) process.env.KUBEEZ_FEATURES = prev.f; if (prev.d !== undefined) process.env.KUBEEZ_FEATURES_DEFAULT = prev.d; fs.rmSync(DATA, { recursive: true, force: true }) })
 
-describe('platform and workspace', () => {
+describe('platform', () => {
     test('on by default; KUBEEZ_FEATURES_DEFAULT=off turns everything off; KUBEEZ_FEATURES picks some', () => {
         reset()
         assert.ok(FEATURE_KEYS.every(k => features.isOn('org-a', k)))
@@ -40,18 +40,16 @@ describe('platform and workspace', () => {
             features.setPlatform({ helmApps: null }); assert.equal(features.isOn('org-a', 'helmApps'), false)
         } finally { delete process.env.KUBEEZ_FEATURES }
     })
-    test('a workspace turns features off for itself only; it cannot turn on what the server has off', () => {
+    test('workspaces do not switch features: switches saved by the old Features page are ignored', () => {
         reset()
-        features.setWorkspace('org-a', { hibernate: false, bogus: false, dora: 'no' })
-        assert.equal(features.isOn('org-a', 'hibernate'), false); assert.equal(features.isOn('org-b', 'hibernate'), true)
-        assert.equal(features.isOn('org-a', 'dora'), true, 'only booleans count')
+        fs.writeFileSync(path.join(DATA, 'features.json'), JSON.stringify({ orgs: { 'org-a': { hibernate: false, security: false } } }))
+        assert.equal(features.isOn('org-a', 'hibernate'), true); assert.equal(features.isOn('org-a', 'security'), true)
+        assert.equal(features.setWorkspace, undefined)
         features.setPlatform({ debug: false })
-        features.setWorkspace('org-a', { debug: true })
-        assert.equal(features.isOn('org-a', 'debug'), false)
         const v = features.view('org-a').find(f => f.key === 'debug')
-        assert.deepEqual([v.available, v.workspace, v.on], [false, true, false])
+        assert.deepEqual([v.available, v.on, 'workspace' in v], [false, false, false])
         assert.equal(features.isOn('org-a', 'nope'), false)
-        assert.throws(() => features.setWorkspace(null, {}), /workspace/)
+        features.setPlatform({ debug: null })
     })
 })
 
@@ -77,34 +75,33 @@ describe('enforcement', () => {
     })
     after(() => server?.close())
 
-    test('admins switch workspace features; viewers read them; only the superadmin changes the server', async () => {
+    test('everyone reads the features; only the superadmin changes them (for the whole server)', async () => {
         const v = await call('viewer', 'GET', '/api/features')
-        assert.equal(v.status, 200); assert.equal(v.data.canManage, false); assert.equal(v.data.enabled.security, true)
-        assert.equal((await call('viewer', 'PUT', '/api/features', { security: false })).status, 403)
-        const a = await call('admin', 'PUT', '/api/features', { security: false, helmApps: false })
-        assert.equal(a.status, 200); assert.equal(a.data.enabled.security, false)
+        assert.equal(v.status, 200); assert.equal(v.data.canManagePlatform, false); assert.equal(v.data.enabled.security, true)
+        assert.equal((await call('admin', 'PUT', '/api/features', { security: false })).status, 404, 'no workspace switches')
+        assert.equal((await call('admin', 'GET', '/api/features/platform')).status, 403)
         assert.equal((await call('admin', 'PUT', '/api/features/platform', { dora: false })).status, 403)
-        assert.equal((await call('root', 'PUT', '/api/features/platform', { dora: false })).status, 200)
+        assert.equal((await call('root', 'PUT', '/api/features/platform', { dora: false, security: false, helmApps: false })).status, 200)
     })
 
     test('a feature that is off answers 403 FEATURE_OFF before anything else', async () => {
         const s = await call('viewer', 'GET', '/api/clusters/f1/security')
-        assert.equal(s.status, 403); assert.equal(s.data.code, 'FEATURE_OFF'); assert.match(s.data.error, /Settings → Features/)
+        assert.equal(s.status, 403); assert.equal(s.data.code, 'FEATURE_OFF'); assert.match(s.data.error, /on this server/)
         const d = await call('viewer', 'GET', '/api/clusters/f1/dora')
         assert.equal(d.status, 403); assert.match(d.data.error, /on this server/)
         assert.equal((await call('admin', 'GET', '/api/clusters/f1/apps')).data.code, 'FEATURE_OFF')
-        await call('admin', 'PUT', '/api/features', { security: true })
+        await call('root', 'PUT', '/api/features/platform', { security: null, helmApps: null })
         assert.notEqual((await call('viewer', 'GET', '/api/clusters/f1/security')).data?.code, 'FEATURE_OFF', 'back on')
         await call('root', 'PUT', '/api/features/platform', { dora: null })
     })
 
-    test('the deploy webhook stops when its workspace turns deploy tokens off', async () => {
+    test('the deploy webhook stops when the server turns deploy tokens off', async () => {
         const { apiTokens } = await import('../src/services/apiTokens.js')
         const { token } = apiTokens.create('org-f', { name: 'ci test', clusterId: 'f1', namespace: 'dev', release: 'web', repoId: 'r', chart: 'web' }, { clusterIds: ['f1'], repoIds: ['r'] })
-        await call('admin', 'PUT', '/api/features', { deployTokens: false })
+        await call('root', 'PUT', '/api/features/platform', { deployTokens: false })
         const r = await call(null, 'POST', '/api/hooks/deploy', {}, { authorization: `Bearer ${token}` })
         assert.equal(r.status, 403); assert.equal(r.data.code, 'FEATURE_OFF')
-        await call('admin', 'PUT', '/api/features', { deployTokens: true })
+        await call('root', 'PUT', '/api/features/platform', { deployTokens: null })
     })
 
     test('plans: a Free workspace sees the feature but gets 402 with an upgrade message; Pro features are in Pro; Enterprise only in Enterprise', async () => {
@@ -124,7 +121,7 @@ describe('enforcement', () => {
             assert.equal(features.planOk('org-pro', key), true, `Pro: ${key}`)
             assert.equal(features.planOk('org-f', key), true, `Enterprise: ${key}`)
         }
-        assert.ok(features.view('org-pro').every(f => f.included), 'the Features page shows everything included for Pro')
+        assert.ok(features.view('org-pro').every(f => f.included), 'everything is included for Pro')
     })
 
     test('GitOps alerts off: the poller does not touch the cluster', async () => {
@@ -133,10 +130,10 @@ describe('enforcement', () => {
         const cluster = { id: 'f1', orgId: 'org-f', clusterName: 'prod' }
         incidentDetector.watched.set('f1', cluster)
         incidentDetector.streams.set('f1', { ssh: { execCommand: async () => { calls++; return { code: 0, stdout: '' } } }, timers: [], failCount: 0, cluster })
-        await call('admin', 'PUT', '/api/features', { gitopsAlerts: false })
+        await call('root', 'PUT', '/api/features/platform', { gitopsAlerts: false })
         await incidentDetector._pollGitops('f1')
         assert.equal(calls, 0)
-        await call('admin', 'PUT', '/api/features', { gitopsAlerts: true })
+        await call('root', 'PUT', '/api/features/platform', { gitopsAlerts: null })
         await incidentDetector._pollGitops('f1')
         assert.equal(calls, 1)
         incidentDetector.stopWatching('f1')

@@ -68,11 +68,13 @@ class Features {
         if (key in env) return env[key]
         return String(process.env.KUBEEZ_FEATURES_DEFAULT || 'on').toLowerCase() !== 'off'
     }
-    /** On for this workspace? (available and not turned off by its admin) */
+    /**
+     * On for this workspace? Only the server decides (the Super Admin or the
+     * environment); the plan decides who may use it. Workspaces no longer switch
+     * features themselves — switches saved earlier (features.json "orgs") are ignored.
+     */
     isOn(orgId, key) {
-        if (!FEATURES[key] || !this.platform(key)) return false
-        const w = orgId ? this._read().orgs?.[orgId]?.[key] : undefined
-        return w !== false
+        return !!FEATURES[key] && this.platform(key)
     }
     /** Does the workspace's plan include it? (the platform owner always) */
     planOk(orgId, key, role = null) {
@@ -81,20 +83,12 @@ class Features {
     }
     /** On and paid for — what background work and gates use. */
     usable(orgId, key) { return this.isOn(orgId, key) && this.planOk(orgId, key) }
-    /** Everything for the settings page and the UI. */
+    /** Everything for the UI (labels, plan, on, included). */
     view(orgId, role = null) {
-        const orgs = orgId ? this._read().orgs?.[orgId] || {} : {}
-        return FEATURE_KEYS.map(key => ({ key, ...FEATURES[key], plan: FEATURES[key].plan || 'free', available: this.platform(key), workspace: orgs[key] !== false, on: this.isOn(orgId, key), included: this.planOk(orgId, key, role) }))
+        return FEATURE_KEYS.map(key => ({ key, ...FEATURES[key], plan: FEATURES[key].plan || 'free', available: this.platform(key), on: this.isOn(orgId, key), included: this.planOk(orgId, key, role) }))
     }
     enabled(orgId) { return Object.fromEntries(FEATURE_KEYS.map(k => [k, this.isOn(orgId, k)])) }
 
-    setWorkspace(orgId, changes) {
-        if (!orgId) throw Object.assign(new Error('Features belong to a workspace'), { status: 400 })
-        const all = this._read(); const o = (all.orgs ||= {})[orgId] ||= {}
-        for (const [k, v] of Object.entries(changes || {})) if (FEATURES[k] && typeof v === 'boolean') { if (v) delete o[k]; else o[k] = false }
-        this._write(all)
-        return this.view(orgId)
-    }
     /** superadmin: on / off for the whole server, or null to follow the environment variables again. */
     setPlatform(changes) {
         const all = this._read(); const p = all.platform ||= {}
@@ -106,12 +100,12 @@ class Features {
 export const features = new Features()
 
 /**
- * Middleware: the feature must be on for the member's workspace (403 FEATURE_OFF)
+ * Middleware: the feature must be on on this server (403 FEATURE_OFF)
  * and in its plan (402 UPGRADE_REQUIRED — the page offers the upgrade).
  */
 export const requireFeature = (key) => (req, res, next) => {
     const orgId = req.user?.orgId || null
-    if (!features.isOn(orgId, key)) return res.status(403).json({ error: `${FEATURES[key]?.label || key} is turned off${features.platform(key) ? ' for this workspace (Settings → Features)' : ' on this server'}.`, code: 'FEATURE_OFF', feature: key })
+    if (!features.isOn(orgId, key)) return res.status(403).json({ error: `${FEATURES[key]?.label || key} is turned off on this server.`, code: 'FEATURE_OFF', feature: key })
     if (!features.planOk(orgId, key, req.user?.role)) return res.status(402).json(upgradeBody(key))
     next()
 }

@@ -84,6 +84,7 @@ git pull && docker compose -f docker-compose.prod.yml up -d --build backend fron
 | `GOOGLE_CLIENT_ID/SECRET`, `GITHUB_CLIENT_ID/SECRET` | "Continue with Google / GitHub" (callback `<KUBEEZ_PUBLIC_URL>/api/auth/oauth/<provider>/callback`). |
 | `OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET`, `OIDC_ROLE_MAP`, `OIDC_DEFAULT_ROLE`, … | Single sign-on with any OpenID Connect provider; groups map to roles. |
 | `KUBEEZ_FEATURES`, `KUBEEZ_FEATURES_DEFAULT` | Which features the server offers, e.g. `gitops=on,previews=off`; `KUBEEZ_FEATURES_DEFAULT=off` to enable them one by one. |
+| `KUBEEZ_VENDOR_ACCOUNTS` | Vendor only: the Super Admin email(s) or username(s) that see the Vendor Portal (license keys). Empty = nobody. Key at `<data>/vendor-keys/private.pem`. |
 | `KUBEEZ_OPEN_SIGNUP` | `true` lets anyone create a workspace (self-hosted: off by default). |
 
 See [.env.example](.env.example) for the full list.
