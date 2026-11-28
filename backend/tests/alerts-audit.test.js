@@ -162,6 +162,13 @@ test('new add-on version available: announced once per version', async () => {
     assert.equal(await announceUpdates(), 0, 'not announced twice')
 })
 
+test('new Kubernetes version for a cluster: announced once per version', async () => {
+    const { k8sReleases } = await import('../src/services/k8sReleases.js')
+    assert.ok(await k8sReleases.announce() >= 1)                // c-upd runs 1.36.0
+    assert.ok(await arrived('k8s_update', /Kubernetes 1\.37\.0 is available for prod/))
+    assert.equal(await k8sReleases.announce(), 0, 'not announced twice')
+})
+
 test('compliance: a control that got worse since the last scan is announced', async () => {
     const { announceRegressions } = await import('../src/services/complianceService.js')
     const row = (status) => ({ id: 'TIME-1', title: 'Node clocks synchronised with NIC / NPL time servers', status })

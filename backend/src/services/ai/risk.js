@@ -3,7 +3,7 @@
 // the number is never a mystery. Facts only (no AI): open incidents and
 // predictions, whether KubeEZ can watch it, backups, Kubernetes support,
 // control-plane redundancy, compliance.
-import { LATEST_K8S_MINOR } from '../complianceScanner.js'
+import { k8sReleases } from '../k8sReleases.js'
 import { usesApi } from '../clusterAccess.js'
 import { providerById } from '../../config/clusterProviders.js'
 // a managed cloud control plane (EKS, AKS, GKE, OKE…) — not an on-prem distribution
@@ -60,8 +60,9 @@ export function riskScore(f) {
     // Kubernetes support and redundancy
     const minor = minorOf(c.k8sVersion)
     if (minor) {
-        const behind = LATEST_K8S_MINOR - minor
-        if (behind >= 3) add('unsupported', 15, `Kubernetes ${c.k8sVersion} is out of support`, `No more security fixes upstream (supported: 1.${LATEST_K8S_MINOR - 2}–1.${LATEST_K8S_MINOR}).`, api ? (isCloud(c) ? "Upgrade it in the provider's console or CLI (control plane first, then the node pools)." : 'Upgrade it with its own tooling (kubeadm, k3s, RKE2…) — or add SSH so KubeEZ can do it.') : 'Upgrade one minor version at a time — KubeEZ takes a snapshot first and rolls back on failure.', `/cluster/${c.id}`)
+        const latest = k8sReleases.latestMinor()
+        const behind = latest - minor
+        if (behind >= 3) add('unsupported', 15, `Kubernetes ${c.k8sVersion} is out of support`, `No more security fixes upstream (supported: 1.${latest - 2}–1.${latest}).`, api ? (isCloud(c) ? "Upgrade it in the provider's console or CLI (control plane first, then the node pools)." : 'Upgrade it with its own tooling (kubeadm, k3s, RKE2…) — or add SSH so KubeEZ can do it.') : 'Upgrade one minor version at a time — KubeEZ takes a snapshot first and rolls back on failure.', `/cluster/${c.id}`)
         else if (behind === 2) add('oldest-supported', 4, `Kubernetes ${c.k8sVersion} leaves support next`, 'It is the oldest supported minor version.', 'Plan the next upgrade.', `/cluster/${c.id}`)
         else good.push(`Kubernetes ${c.k8sVersion} is supported`)
     }

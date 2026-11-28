@@ -1,15 +1,18 @@
-// Supported Kubernetes versions for install & upgrade.
-// The install/upgrade scripts derive the repo path from the minor version
-// (pkgs.k8s.io/core:/stable:/v<major>.<minor>/) and the control-plane version
-// is pinned to the ACTUALLY INSTALLED kubeadm patch, so every listed version
-// works on every OS as long as that minor has been published upstream.
+import { useEffect, useState } from 'react'
+import { apiFetch } from '../context/AuthContext'
+
+// Kubernetes versions for install & upgrade. The server keeps this list current
+// (GET /api/k8s/versions, services/k8sReleases.js): every 12 hours it asks
+// upstream for new minor versions and the newest patch of each, so a new
+// Kubernetes release shows up here without a KubeEZ update. The list below is
+// what this KubeEZ shipped with — used until the server answers.
+//
+// Install scripts take the minor and install its newest patch; an upgrade
+// installs the exact version, so upgradeOptions() offers the newest patch.
 //
 // `status`: 'supported' = actively maintained upstream (gets security patches);
 //           'eol'       = End-of-Life (installable, but no more upstream fixes).
-// Reflects the upstream support window as of 2026 (1.35/1.36/1.37 supported).
-//
-// NOTE: keep this NEWEST → OLDEST. The upgrade UI offers "current minor + 1"
-// and caps at the highest minor listed here (see ClusterDetails).
+// NOTE: keep this NEWEST → OLDEST.
 
 export const K8S_VERSIONS = [
     { value: '1.37.0', label: 'v1.37', badge: 'Latest',  status: 'supported' },
@@ -25,8 +28,40 @@ export const K8S_VERSIONS = [
     { value: '1.27.0', label: 'v1.27', badge: '',        status: 'eol' }
 ];
 
-// Highest supported minor version — derived, not hardcoded. Used to cap the
-// upgrade path so we never offer an upgrade beyond what we support.
-export const MAX_K8S_MINOR = Math.max(
-    ...K8S_VERSIONS.map(v => parseInt(v.value.split('.')[1], 10))
-);
+let fetched = null
+let loading = null
+
+/** The versions the server offers now (the built-in list until it answers). */
+export function useK8sVersions() {
+    const [list, setList] = useState(fetched || K8S_VERSIONS)
+    useEffect(() => {
+        if (fetched) return
+        loading ||= apiFetch('/api/k8s/versions').then(r => r.ok ? r.json() : null).then(j => { if (j?.versions?.length) fetched = j.versions; return fetched }).catch(() => null).finally(() => { loading = null })
+        let live = true
+        loading.then(v => { if (live && v) setList(v) })
+        return () => { live = false }
+    }, [])
+    return list
+}
+
+const parse = (v) => { const m = /^v?1\.(\d+)\.(\d+)$/.exec(String(v || '').trim()); return m ? { minor: +m[1], patch: +m[2] } : null }
+
+/**
+ * Where a cluster on `current` may upgrade to — the next minor (its newest
+ * patch) and a newer patch of its own minor: [{ version, kind }], recommended
+ * first. kubeadm moves one minor at a time. (Same rule as the server's alerts.)
+ */
+export function upgradeOptions(current, versions = K8S_VERSIONS) {
+    const cur = parse(current)
+    if (!cur) return []
+    const latest = Math.max(...versions.map(v => parse(v.value)?.minor || 0))
+    const patchOf = (m) => versions.find(v => parse(v.value)?.minor === m)?.latest || null
+    const out = []
+    if (cur.minor < latest) out.push({ version: patchOf(cur.minor + 1) || `1.${cur.minor + 1}.0`, kind: 'minor' })
+    const same = parse(patchOf(cur.minor))
+    if (same && same.patch > cur.patch) out.push({ version: `1.${cur.minor}.${same.patch}`, kind: 'patch' })
+    return out
+}
+
+/** "v1.37 (1.37.3) — Latest (Supported)" for a version select */
+export const versionLabel = (v) => `${v.label}${v.latest ? ` (${v.latest})` : ''}${v.badge ? ` — ${v.badge}` : ''}${v.isNew ? ' · New' : ''} ${v.status === 'eol' ? '(EOL)' : '(Supported)'}`

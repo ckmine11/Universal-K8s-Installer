@@ -110,7 +110,7 @@ Open a cluster. The buttons at the top act on the whole cluster; the tabs hold t
 
 - **Kubeconfig:** admins get the admin kubeconfig; everyone else gets their own 24-hour kubeconfig that can do exactly what their role allows.
 - **Terminal:** a cluster terminal (kubectl, helm) and a shell per node. Access can be time-limited and is recorded.
-- **Scale:** add workers. **Upgrade:** one minor version at a time, after a safety check (removed APIs, version skew, disruption budgets) and an automatic etcd snapshot.
+- **Scale:** add workers. **Upgrade:** one minor version at a time, to its newest patch (or a newer patch of the version you run), after a safety check (removed APIs, version skew, disruption budgets) and an automatic etcd snapshot. New Kubernetes versions and patches are found upstream every 12 hours: they appear in the wizard and under Upgrade, in the top bar's ✦ menu, and as an alert once per version.
 - **Resume:** a stopped install continues; finished steps are skipped.
 - **Remove:** removes the cluster from KubeEZ only — the cluster keeps running.
 

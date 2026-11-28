@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added — new Kubernetes versions find you
+- Every 12 hours KubeEZ asks dl.k8s.io for new Kubernetes minor versions and the newest patch of each (`services/k8sReleases.js`, `GET /api/k8s/versions`). A new version is offered in the install wizard and under Upgrade once it has a final release and its pkgs.k8s.io packages — no KubeEZ update needed; it is marked **New** until KubeEZ ships with it. The support window (newest three) and the risk score follow it.
+- **Upgrades go to the newest patch:** the upgrade installs the exact version, so it used to install x.y.0 without later security fixes. Upgrade now offers the next minor at its newest patch, and a newer patch of the current minor ("fixes for your version"). The install log page no longer lists skip-level or older versions.
+- A cluster that can move up shows in the top bar's ✦ menu (`GET /api/k8s/updates`), and an alert goes out once per cluster and version (Alerts → "New Kubernetes version or patch"). Connected (imported) clusters are left out — they are upgraded with their own tooling.
+
 ### Security
 - **Vendor Portal is for the vendor only.** It is shown, and `POST /api/license/generate` answers, only for a Super Admin listed in `KUBEEZ_VENDOR_ACCOUNTS` (empty = nobody, so a self-hosted customer's Super Admin never sees it; anyone else gets 404). The signing key is read from the data volume (`<data>/vendor-keys/private.pem` or `KUBEEZ_VENDOR_KEY_FILE`) and `scripts/vendor-keys` is excluded from the Docker image. Every key made is in the audit log.
 - **Gateway Agent ran on Node.js 18** (end of life since April 2025, no more security fixes). The installers now use **Node.js 24.22.3 LTS**, check the download against its official SHA-256 before running it, replace an older portable Node of an earlier install, and use a system Node only when it is 22 or newer. The agent bundle targets Node 22.

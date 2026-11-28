@@ -99,6 +99,8 @@ import operateRoutes from './routes/operate.js'
 import hookRoutes from './routes/hooks.js'
 import scalingRoutes from './routes/scaling.js'
 import featureRoutes from './routes/features.js'
+import k8sVersionRoutes from './routes/k8sVersions.js'
+import { k8sReleases } from './services/k8sReleases.js'
 import { startAutoRollback } from './services/autoRollback.js'
 import { startHibernateSchedules } from './services/hibernateSchedule.js'
 import { startCveAlerts } from './services/cveAlerts.js'
@@ -405,6 +407,7 @@ app.use('/api/clusters', requireAuth, operateRoutes)         // hibernate / wake
 app.use('/api/clusters', requireAuth, scalingRoutes)         // Argo Rollouts, KEDA, app metrics, registry pull secrets
 app.use('/api/hooks', hookRoutes)                            // CI deploy webhook (a deploy token, no session)
 app.use('/api/features', requireAuth, featureRoutes)         // feature flags: workspace and platform
+app.use('/api/k8s', requireAuth, k8sVersionRoutes)           // Kubernetes versions offered (new releases found upstream)
 app.use('/api/clusters', requireAuth, installationRoutes)
 app.use('/api/nodes', requireAuth, nodeVerificationRoutes)
 
@@ -647,6 +650,7 @@ server.listen(PORT, () => {
     notifier.start()          // escalations + quiet-hours summaries
     telegramPoller.start()    // Acknowledge / Mute / Fix buttons in Telegram alerts
     addonVersionService.start()   // new add-on versions from their Helm repositories (every 12 h)
+    k8sReleases.start()           // new Kubernetes versions and patches from dl.k8s.io (every 12 h)
     auditLog.start()              // audit trail retention (daily)
     setInterval(() => terminalRecorder.prune(), 24 * 3600e3).unref?.()   // terminal recordings, same retention
     startComplianceSchedule()     // monthly compliance reports (Pro)

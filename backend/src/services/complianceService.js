@@ -5,7 +5,8 @@ import { randomUUID } from 'crypto'
 import { DATA_DIR } from '../utils/paths.js'
 import { writeFileAtomicSync } from '../utils/atomicWrite.js'
 import { evaluateControls, ATTESTATIONS, CONTROLS, FRAMEWORKS, gradeOf } from '../config/compliance.js'
-import { scanControlPlane, scanNodes, fixNtp, LATEST_K8S_MINOR } from './complianceScanner.js'
+import { scanControlPlane, scanNodes, fixNtp } from './complianceScanner.js'
+import { k8sReleases } from './k8sReleases.js'
 import { auditLog, AUDIT_RETENTION_DAYS } from './auditLog.js'
 
 // Compliance reports: scan → evidence → controls → score, kept per cluster
@@ -137,7 +138,7 @@ export async function runScan(cluster, { by = 'KubeEZ', cis = true, onProgress =
     const { usesApi } = await import('./clusterAccess.js')
     const { providerById } = await import('../config/clusterProviders.js')
     const imported = usesApi(cluster) ? { provider: providerById(cluster.provider)?.name || cluster.provider || 'the provider', cloud: providerById(cluster.provider)?.group === 'cloud' } : null
-    const evidence = { ...cp, nodes, kubeez: { ...kubeez, addonScan: org.addonScan || 'off' }, attestations: org.attestations, now, latestMinor: LATEST_K8S_MINOR, ...(imported ? { imported } : {}) }
+    const evidence = { ...cp, nodes, kubeez: { ...kubeez, addonScan: org.addonScan || 'off' }, attestations: org.attestations, now, latestMinor: k8sReleases.latestMinor(), ...(imported ? { imported } : {}) }
     onProgress(90, 'Scoring')
     const ev = evaluateControls(evidence)
     const prev = complianceStore.reports(cluster.id)[0] || null

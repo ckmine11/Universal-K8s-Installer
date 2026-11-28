@@ -3,7 +3,7 @@
 // several clusters (usually one bad image or setting rolled out everywhere).
 // Facts only; AI can summarise.
 import { label as reasonLabel } from '../../config/incidentCatalog.js'
-import { LATEST_K8S_MINOR } from '../complianceScanner.js'
+import { k8sReleases } from '../k8sReleases.js'
 
 const minor = (v) => Number((String(v || '').match(/^v?\d+\.(\d+)/) || [])[1]) || null
 // a pod's workload name without the ReplicaSet / pod hashes (web-7d9f8-x2k → web)
@@ -35,7 +35,7 @@ export function fleetView({ clusters, incidents, risks, addonVersion = () => nul
     for (const c of clusters) (versions[c.k8sVersion || '?'] ||= []).push(c.clusterName)
     const minors = clusters.map(c => minor(c.k8sVersion)).filter(Boolean)
     const k8s = {
-        versions: Object.entries(versions).map(([v, names]) => ({ version: v, clusters: names, supported: minor(v) ? LATEST_K8S_MINOR - minor(v) <= 2 : null })).sort((a, b) => (minor(b.version) || 0) - (minor(a.version) || 0)),
+        versions: Object.entries(versions).map(([v, names]) => ({ version: v, clusters: names, supported: minor(v) ? k8sReleases.latestMinor() - minor(v) <= 2 : null })).sort((a, b) => (minor(b.version) || 0) - (minor(a.version) || 0)),
         spread: minors.length ? Math.max(...minors) - Math.min(...minors) : 0
     }
 

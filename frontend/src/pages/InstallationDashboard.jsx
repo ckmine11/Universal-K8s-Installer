@@ -7,7 +7,7 @@ import { useInstallationTracker } from '../context/InstallationTrackerContext'
 import { HealthSkeleton } from '../components/Skeleton'
 import { ADDONS_LIST, WIZARD_ADDONS } from '../config/addons'
 import { addonIcon } from '../config/addonIcons'
-import { K8S_VERSIONS } from '../config/versions'
+import { useK8sVersions, upgradeOptions } from '../config/versions'
 import { ClusterTopology3D } from '../components/LazyHeavy'
 import AiExplain from '../components/ai/AiExplain'
 import {
@@ -86,6 +86,7 @@ export default function InstallationDashboard({ installationId, onGoHome, onScal
     const [isResuming, setIsResuming] = useState(false)
     const [isUpgradeModalOpen, setIsUpgradeModalOpen] = useState(false)
     const [targetVersion, setTargetVersion] = useState('')
+    const k8sVersions = useK8sVersions()
     const [isUpgrading, setIsUpgrading] = useState(false)
     const [viewMode, setViewMode] = useState('3d') // 'list' | '3d'
 
@@ -690,9 +691,9 @@ export default function InstallationDashboard({ installationId, onGoHome, onScal
                                             onChange={(e) => setTargetVersion(e.target.value)}
                                         >
                                             <option value="" disabled>Select Kubernetes Version</option>
-                                            {K8S_VERSIONS.map(v => (
-                                                <option key={v.value} value={v.value} disabled={v.value === (clusterInfo?.version || clusterInfo?.k8sVersion)}>
-                                                    {v.label} {v.status === 'eol' ? '(EOL)' : '(Supported)'} {v.value === (clusterInfo?.version || clusterInfo?.k8sVersion) ? '— Current' : ''}
+                                            {upgradeOptions(clusterInfo?.k8sVersion || clusterInfo?.version, k8sVersions).map((u, i) => (
+                                                <option key={u.version} value={u.version}>
+                                                    v{u.version} — {u.kind === 'minor' ? 'next version' : 'fixes for your version'}{i === 0 ? ' (Recommended)' : ''}
                                                 </option>
                                             ))}
                                         </select>

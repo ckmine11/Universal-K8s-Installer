@@ -435,13 +435,14 @@ export default function Docs() {
                     </Section>
 
                     <Section id="upgrade" Icon={ArrowUpCircle} color="text-emerald-400" title="Upgrade Kubernetes"
-                        intro="Click Upgrade on the cluster page. Kubernetes moves one version at a time (for example 1.36 → 1.37), so KubeEZ offers the next version.">
+                        intro="Click Upgrade on the cluster page. Kubernetes moves one version at a time (for example 1.36 → 1.37), so KubeEZ offers the next version — at its newest patch — and newer patches of the version you run.">
                         <Steps items={[
                             <><B>Safety check</B> (with the KubeEZ Explorer): finds what would break in the new version, such as removed APIs or settings that block draining. Blockers stop the upgrade; only an admin can continue anyway.</>,
                             'Checks: version path, packages, free disk and API health.',
                             <>An automatic <B>snapshot</B> is taken first, so you can go back.</>,
                             'The control plane is upgraded first, then every node. Known problems are fixed on the way, and short hiccups are retried.'
                         ]} />
+                        <P><B>New releases find you.</B> Every 12 hours KubeEZ asks upstream (dl.k8s.io) for new Kubernetes versions and patches. A new version appears in the install wizard and under Upgrade as soon as it is released and packaged — no KubeEZ update needed (marked <B>New</B> until KubeEZ ships with it). Each cluster that can move up shows in the <B>✦</B> menu of the top bar, and an alert goes out once per version (Alerts → "New Kubernetes version or patch"). Nothing changes until you click Upgrade.</P>
                         <Note kind="warn">If an upgrade fails, the screen says why and whether the cluster changed. Usually it still runs the old version: click <B>Retry upgrade</B>. If the cluster is broken, restore the <B>Before upgrade (automatic)</B> snapshot in the Backups tab.</Note>
                     </Section>
 
@@ -974,7 +975,7 @@ curl -fsS -X DELETE https://<your-kubeez>/api/hooks/preview -H "Authorization: B
                             ['Does removing a cluster from KubeEZ delete it?', 'No. It only removes it from KubeEZ; the cluster keeps running.'],
                             ['Do I need to open firewall ports?', 'Not with the Gateway Agent: it connects out. The servers of a cluster must still reach each other.'],
                             ['Are add-ons updated automatically?', 'No. KubeEZ tells you about new versions; you choose when to update, with a preview first.'],
-                            ['Which Kubernetes versions are supported?', '1.27 to 1.37. Upgrades go one version at a time.'],
+                            ['Which Kubernetes versions are supported?', '1.27 to 1.37, and newer versions as soon as they are released upstream (KubeEZ checks every 12 hours). Upgrades go one version at a time, to the newest patch.'],
                             ['Can I uninstall the Explorer?', 'Yes, from Add-ons → Manage & logs. The rest of KubeEZ keeps working; the upgrade safety check and health score need it.'],
                             ['Who can see passwords of add-ons?', 'Admins and operators. Viewers see addresses only.']
                         ]} />

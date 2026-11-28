@@ -6,7 +6,7 @@ import { can, kubeLevel } from '../config/permissions'
 import { useFeatures } from '../config/features'
 import ClusterLabels from '../components/ClusterLabels'
 import ElevationBar from '../components/ElevationBar'
-import { MAX_K8S_MINOR } from '../config/versions'
+import { useK8sVersions, upgradeOptions } from '../config/versions'
 import Skeleton from '../components/Skeleton'
 import {
     Activity,
@@ -104,14 +104,12 @@ export default function ClusterDetails({ onScaleCluster }) {
     useEffect(() => { if (cluster?.id) rememberCluster({ id: cluster.id, name: cluster.clusterName || cluster.id }) }, [cluster?.id, cluster?.clusterName])
     const setSection = (key) => setParams({ tab: 'addons', section: key }, { replace: true })
 
-    // Calculate next version options
-    const currentVersion = cluster?.k8sVersion || '1.28.0'
-    const minorVersion = parseInt(currentVersion.split('.')[1])
-    const availableUpgrades = []
-    // STRICT SAFETY: Only allow next minor version (n+1) to prevent skip-level failures
-    // Kubeadm cannot upgrade across multiple minor versions (e.g. 1.28 -> 1.30 is forbidden).
-    // Cap at the highest supported minor (derived from K8S_VERSIONS, not hardcoded).
-    if (minorVersion < MAX_K8S_MINOR) availableUpgrades.push(`1.${minorVersion + 1}.0`)
+    // Upgrade targets: the next minor only (kubeadm cannot skip one — 1.28 → 1.30
+    // is forbidden), at its newest patch, and a newer patch of the current minor.
+    // New releases come from the server's upstream check (config/versions.js).
+    const k8sVersions = useK8sVersions()
+    const upgrades = upgradeOptions(cluster?.k8sVersion, k8sVersions)
+    const availableUpgrades = upgrades.map(u => u.version)
 
     const handleUpgrade = () => {
         if (!targetVersion) return
@@ -661,8 +659,8 @@ export default function ClusterDetails({ onScaleCluster }) {
                                     onChange={(e) => { setTargetVersion(e.target.value); setAcceptBlockers(false) }}
                                 >
                                     <option value="" disabled>Select Version</option>
-                                    {availableUpgrades.map(v => (
-                                        <option key={v} value={v}>v{v} (Recommended)</option>
+                                    {upgrades.map((u, i) => (
+                                        <option key={u.version} value={u.version}>v{u.version} — {u.kind === 'minor' ? 'next version' : 'fixes for your version'}{i === 0 ? ' (Recommended)' : ''}</option>
                                     ))}
                                 </select>
                             </div>

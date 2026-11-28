@@ -31,6 +31,7 @@ export const EVENTS = {
     install_failed: { label: 'Cluster install, scale or add-on job failed', default: true },
     agent_offline: { label: 'Gateway Agent offline / back online', default: true },
     addon_update: { label: 'New add-on version available (once per version)', default: true },
+    k8s_update: { label: 'New Kubernetes version or patch for a cluster (once per version)', default: true },
     compliance_regression: { label: 'Compliance: a control got worse (after a scan)', default: true },
     access_request: { label: 'Terminal access requested (needs an admin)', default: true },
     approval_request: { label: 'Approval or temporary access requested (needs a second admin)', default: true }

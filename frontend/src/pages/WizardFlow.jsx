@@ -5,7 +5,7 @@ import { can } from '../config/permissions'
 import { useNavigate } from 'react-router-dom'
 import { ADDONS_LIST, WIZARD_ADDONS } from '../config/addons'
 import { addonIcon } from '../config/addonIcons'
-import { K8S_VERSIONS } from '../config/versions'
+import { K8S_VERSIONS, useK8sVersions, versionLabel } from '../config/versions'
 import {
     ChevronRight,
     Server,
@@ -48,6 +48,7 @@ export default function WizardFlow({ onStartInstallation, onCancel, mode = 'inst
     const accessDenied = user && !can(user.role, requiredPerm)
 
     const [currentStep, setCurrentStep] = useState(mode === 'scale' ? 2 : 1)
+    const k8sVersions = useK8sVersions()
     // add-on settings chosen with "Customize" (checked by the server, used at install)
     const [addonSettings, setAddonSettings] = useState({})
     const [catalog, setCatalog] = useState(null)
@@ -461,10 +462,8 @@ export default function WizardFlow({ onStartInstallation, onCancel, mode = 'inst
                                         value={formData.k8sVersion}
                                         onChange={(e) => setFormData({ ...formData, k8sVersion: e.target.value })}
                                     >
-                                        {K8S_VERSIONS.map(v => (
-                                            <option key={v.value} value={v.value}>
-                                                {v.label}{v.badge ? ` — ${v.badge}` : ''} {v.status === 'eol' ? '(EOL)' : '(Supported)'}
-                                            </option>
+                                        {k8sVersions.map(v => (
+                                            <option key={v.value} value={v.value}>{versionLabel(v)}</option>
                                         ))}
                                     </select>
                                 </div>

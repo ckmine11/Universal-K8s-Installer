@@ -10,7 +10,6 @@ import { usesApi, connectCluster } from './clusterAccess.js'
 //   KubeEZ itself: audit trail, alert channels, incidents, backups, accounts
 // (the KubeEZ part is added by complianceService.js)
 
-export const LATEST_K8S_MINOR = 37   // upstream supports the newest three minors
 const KUBE_BENCH_IMAGE = 'docker.io/aquasec/kube-bench:v0.16.0'
 const KB = 'kubectl'   // the scripts run as root with KUBECONFIG set
 
