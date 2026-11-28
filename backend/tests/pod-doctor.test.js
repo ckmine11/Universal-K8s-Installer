@@ -49,6 +49,12 @@ describe('which pod or app the question is about', () => {
         assert.equal(k('kaunse pod fail ho rahe hain'), null, 'a list question, not a look-into')
         assert.equal(k('kubernetes version kya hai'), null, 'the "kubernetes" service is not meant')
         assert.equal(k('how many namespaces'), null)
+        // "ingress-nginx controller" for ingress-nginx-controller (prod: no logs were read)
+        assert.equal(k('is the web 6d4f9 b2 pod ok, check logs'), 'pod:shop/web-6d4f9-b2')
+        // only the namespace named, one app in it, asked to look → that app; a plain list question → nothing
+        assert.equal(k('check the payments logs'), 'statefulset:payments/pay→pay-0')
+        assert.equal(k('pods in payments'), null)
+        assert.equal(k('check shop logs'), null, 'two apps in shop: which one is not guessed')
     })
     test('asked to look into it', () => {
         for (const q of ['web-2 ka log check karo', 'why is api failing', 'web theek karo', 'pay me kya issue hai', 'fix web', 'web kya hua']) assert.equal(DIAG.test(q), true, q)

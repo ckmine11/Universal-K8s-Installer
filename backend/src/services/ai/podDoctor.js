@@ -9,7 +9,8 @@
 // Read-only: a suggested fix is only previewed (dry-run) from chat.
 import { collectIncidentData } from './doctor.js'
 
-const NAME = (n) => new RegExp(`(^|[^a-z0-9.-])${String(n).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}($|[^a-z0-9-])`)
+// a name in the question; people write "ingress-nginx controller" for ingress-nginx-controller
+const NAME = (n) => new RegExp(`(^|[^a-z0-9.-])${String(n).split('-').map(p => p.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('[-\\s]')}($|[^a-z0-9-])`)
 const healthy = (p) => (p.phase === 'Running' && p.ready === p.containers) || p.phase === 'Succeeded'
 const worst = (pods) => [...pods].sort((a, b) => (healthy(a) ? 1 : 0) - (healthy(b) ? 1 : 0) || b.restarts - a.restarts)
 const podsOf = (snap, kind, w) => snap.pods.filter(p => p.ns === w.ns && (
@@ -43,6 +44,11 @@ export function targetOf(text, snap) {
     if (pod) return { kind: 'pod', ns: pod.ns, name: pod.name, pod }
     for (const kind of ['deployment', 'statefulset', 'daemonset']) { const w = workload(kind); if (w) return w }
     for (const [kind, arr] of Object.entries(other)) { const x = pick(arr); if (x) return { kind, ns: x.ns, name: x.name } }
+    // only the namespace named ("check ingress-nginx logs") and one app in it → that app
+    if (nsNamed && DIAG.test(t)) {
+        const apps = ['deployment', 'statefulset', 'daemonset'].flatMap(kind => snap[`${kind}s`].filter(w => w.ns === nsNamed).map(w => kind))
+        if (apps.length === 1) { const kind = apps[0], w = snap[`${kind}s`].find(x => x.ns === nsNamed), pods = podsOf(snap, kind, w); return { kind, ns: w.ns, name: w.name, workload: w, pods, pod: worst(pods)[0] || null } }
+    }
     // no name: "crash wala pod check karo", "failing pod ka log dekho" → the worst unhealthy pod
     if (/\b(pods?|containers?|apps?)\b/.test(t) && UNHEALTHY.test(t) && LOOK.test(t)) {
         const bad = worst(snap.pods.filter(p => !healthy(p) && inNs(p)))

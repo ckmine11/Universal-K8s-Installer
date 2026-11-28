@@ -59,7 +59,25 @@ export async function upgradeReadiness(cluster, user, targetVersion) {
     const minor = minorOf(targetVersion)
     if (!/^\d{1,2}\.\d{1,3}$/.test(minor)) throw Object.assign(new Error('Invalid target version'), { status: 400 })
     const r = await explorerApi(cluster, user, `/api/upgrade-readiness?target=${minor}`, { timeoutMs: 90000 })
-    return summarizeReadiness(r, cluster.id)
+    return correctVersionPath(summarizeReadiness(r, cluster.id), cluster.k8sVersion, minor)
+}
+
+/**
+ * Radar reads the control plane one minor low on Kubernetes 1.34+ (the API's
+ * /version also carries minCompatibilityMinor = minor − 1), so a one-step
+ * upgrade showed "Unsupported control plane version jump". When KubeEZ's own
+ * record says the target is the next minor, that blocker is dropped — the
+ * upgrade script checks the real server version again before it changes anything.
+ */
+export function correctVersionPath(s, current, targetMinor) {
+    const cur = minorOf(current)
+    const step = Number(String(targetMinor).split('.')[1]) - Number(cur.split('.')[1])
+    if (!/^\d+\.\d+$/.test(cur) || (step !== 0 && step !== 1) || minorOf(s.currentVersion) === cur) return s
+    const isPath = (f) => f.check === 'Control plane version sequence'
+    const blockers = s.blockers.filter(f => !isPath(f))
+    const openChecks = s.openChecks.filter(c => c.id !== 'control-plane-upgrade-path')
+    const verdict = s.verdict !== 'blocked' || blockers.length ? s.verdict : s.warnings.length ? 'warning' : s.reviews ? 'review' : 'no_known_blockers'
+    return { ...s, currentVersion: cur, verdict, blockers, openChecks, summary: { ...s.summary, blocked: Math.max(0, (s.summary.blocked || 0) - (s.blockers.length - blockers.length ? 1 : 0)) } }
 }
 
 export async function clusterHealth(cluster, user) {

@@ -38,6 +38,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Plan numbers live in one place (`services/plans.js`); the nightly config backup now follows the workspace plan (it read the owner's stored plan).
 
 ### Fixed
+- **Upgrade safety check blocked a one-step upgrade** ("Unsupported control plane version jump" for 1.34 → 1.35): the Explorer reads the control plane one minor low on Kubernetes 1.34+. When KubeEZ's record says the target is the next minor, that blocker is dropped; the upgrade script still checks the real server version first. Real blockers (such as cgroup v1 nodes) stay.
+- The node list shows each node's **kubelet version**, and warns when nodes run different versions (an upgrade that did not finish everywhere).
+- **Security said nothing when Trivy never scanned an image:** trivy-operator replaces a stuck scan job every 5 minutes, so the 10-minute rule never fired. With no result at all, 2 minutes pending counts; and "configuration checks in, not one image scanned" now says so ("0 here does not mean safe"), without an all-clear badge.
+- **Ask AI did not read the logs** when a name was written with spaces ("ingress-nginx controller" for ingress-nginx-controller), or when only the namespace of a single app was named ("check the payments logs").
 - **A cluster showed "Installing" after every upgrade:** the upgrade saved its job (status pending, mode, logs, progress) onto the cluster, and Home counted it as not healthy. Job fields are kept out now, and existing records are repaired at start.
 - **Security said "0 vulnerabilities" when Trivy could not scan:** a scan pod that cannot be scheduled for 10 minutes now shows a warning ("0 here does not mean safe", with the scheduler's reason); older results are marked out of date, and the sidebar no longer shows an all-clear badge.
 - **Helm drift flagged trivy-operator** because the operator re-labels its own reports (`app.kubernetes.io/managed-by`); that label no longer counts as drift.

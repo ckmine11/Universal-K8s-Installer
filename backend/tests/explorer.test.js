@@ -28,7 +28,7 @@ const { clusterTunnel } = await import('../src/services/clusterTunnel.js')
 const { agentService } = await import('../src/services/agentService.js')
 const { requireAuth } = await import('../src/middleware/authMiddleware.js')
 const { explorerHttp, explorerUpgrade, EXPLORER_PATH, identityFor, upstreamHeaders, cspFor } = await import('../src/services/explorerProxy.js')
-const { summarizeReadiness, summarizeAudit } = await import('../src/services/explorerInsights.js')
+const { summarizeReadiness, summarizeAudit, correctVersionPath } = await import('../src/services/explorerInsights.js')
 
 // tokens → users (no user store needed)
 const USERS = {
@@ -218,4 +218,20 @@ test('Explorer pages carry KubeEZ branding (title, icon, engine links hidden) an
     assert.equal((cspFor(out).match(/'sha256-/g) || []).length, 2, 'the engine script and the branding script are both pinned')
     const r = await get('/api/clusters/c-ex/explorer/', { cookie: 'token=tok-admin', accept: 'text/html' })
     assert.match(await r.text(), /<title>KubeEZ Explorer<\/title>/)
+})
+
+test('upgrade check: Radar reading the control plane one minor low does not block a one-step upgrade', () => {
+    const path = { check: 'Control plane version sequence', level: 'blocker', title: 'Unsupported control plane version jump' }
+    const cgroup = { check: 'Node cgroup compatibility', level: 'blocker', title: 'Node still uses cgroup v1' }
+    const base = { verdict: 'blocked', currentVersion: '1.33', targetVersion: '1.35', summary: { blocked: 2 }, warnings: [], reviews: 1,
+        openChecks: [{ id: 'control-plane-upgrade-path', status: 'blocked' }, { id: 'node-cgroup-v1', status: 'blocked' }] }
+    // KubeEZ knows the cluster runs 1.34 (prod: Radar said 1.33)
+    const both = correctVersionPath({ ...base, blockers: [path, cgroup] }, '1.34.0', '1.35')
+    assert.deepEqual([both.currentVersion, both.verdict, both.blockers.map(b => b.title), both.summary.blocked], ['1.34', 'blocked', ['Node still uses cgroup v1'], 1], 'a real blocker stays')
+    const only = correctVersionPath({ ...base, blockers: [path] }, '1.34.0', '1.35')
+    assert.deepEqual([only.verdict, only.blockers.length, only.openChecks.map(c => c.id)], ['review', 0, ['node-cgroup-v1']])
+    // a real jump (1.34 → 1.36) keeps it, and Radar agreeing with KubeEZ changes nothing
+    assert.equal(correctVersionPath({ ...base, blockers: [path] }, '1.34.0', '1.36').blockers.length, 1)
+    const same = { ...base, currentVersion: '1.34', blockers: [path] }
+    assert.equal(correctVersionPath(same, '1.34.0', '1.35'), same)
 })

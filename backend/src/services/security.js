@@ -28,6 +28,7 @@ export const SECURITY_SCRIPT = [
     `echo '==${TAG}:END=='`
 ].join('; ')
 const STUCK_AFTER_MS = 10 * 60_000
+const NO_RESULT_STUCK_MS = 2 * 60_000
 
 const str = (v, n = 200) => v == null || v === '' ? null : String(v).replace(/[\t\r\n]+/g, ' ').trim().slice(0, n) || null
 const num = (v) => Number.isFinite(Number(v)) && v !== '' ? Number(v) : 0
@@ -93,8 +94,15 @@ export function parseSecurity(out, now = Date.now()) {
     }
     tools.vulnerabilities ||= { state: 'missing' }
     tools.configAudit ||= { state: 'missing' }
-    // scan pods of trivy-operator that could not start for 10 minutes
-    const stuck = String(s.PENDING || '').split('\n').map(l => l.split('\t')).filter(f => f.length >= 3 && /^scan-vulnerabilityreport-/.test(f[1]) && now - Date.parse(f[2]) > STUCK_AFTER_MS)
+    // scan pods of trivy-operator that cannot start. trivy-operator deletes a scan
+    // job after its timeout (5 min) and makes a new one, so with no result at all
+    // 2 minutes pending already counts; with older results, 10 minutes.
+    const pending = String(s.PENDING || '').split('\n').map(l => l.split('\t')).filter(f => f.length >= 3 && /^scan-vulnerabilityreport-/.test(f[1]))
+    const stuck = pending.filter(f => now - Date.parse(f[2]) > (reports.length ? STUCK_AFTER_MS : NO_RESULT_STUCK_MS))
+    if (!stuck.length && !reports.length && audits.length && tools.vulnerabilities.state === 'ok') {
+        // Trivy runs (its configuration checks are in) but not one image was scanned
+        tools.vulnerabilities = { state: 'empty', message: 'Trivy runs (its configuration checks are in), but no image has been scanned — so 0 here does not mean safe. Its scan jobs are probably failing or cannot start: look at the scan-vulnerabilityreport jobs in trivy-system (CPU / memory on the nodes, or pulling the vulnerability database from ghcr.io / mirror.gcr.io).' }
+    }
     if (stuck.length && tools.vulnerabilities.state === 'ok') {
         const mins = Math.round(Math.max(...stuck.map(f => now - Date.parse(f[2]))) / 60_000)
         const why = str(stuck.find(f => f[3])?.[3], 200)

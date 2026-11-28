@@ -230,6 +230,7 @@ export default function ClusterDetails({ onScaleCluster }) {
             return {
                 ...node,
                 status: rn ? rn.status : 'Unknown',
+                version: rn?.version,
                 // Fill IP/hostname from live cluster data if the stored config lacks it
                 ip: node.ip || rn?.ip || node.host,
                 hostname: node.hostname || rn?.name
@@ -474,6 +475,16 @@ export default function ClusterDetails({ onScaleCluster }) {
                                     </div>
                                 ) : (
                                     <div className="space-y-3">
+                                        {(() => {
+                                            // a node left on another version (an upgrade that did not finish there)
+                                            const vs = [...new Set(allNodes.map(n => n.version).filter(Boolean))]
+                                            return vs.length > 1 && (
+                                                <p className="flex items-start gap-1.5 rounded-xl border border-amber-400/25 bg-amber-500/10 p-3 text-xs text-amber-200">
+                                                    <AlertTriangle className="w-3.5 h-3.5 mt-px shrink-0" />
+                                                    The nodes run different Kubernetes versions ({vs.join(', ')}) — the last upgrade did not finish everywhere. Run Upgrade again to the version the control plane runs; finished nodes are skipped.
+                                                </p>
+                                            )
+                                        })()}
                                         {allNodes.map((node, i) => (
                                             <div key={i} className="flex items-center justify-between p-4 bg-white/5 rounded-2xl border border-white/5 hover:border-white/10 transition-colors group">
                                                 <div className="flex items-center space-x-4">
@@ -482,7 +493,7 @@ export default function ClusterDetails({ onScaleCluster }) {
                                                     </div>
                                                     <div>
                                                         <p className="font-bold text-white">{node.hostname || `${node.role.charAt(0).toUpperCase() + node.role.slice(1)} Node`}</p>
-                                                        <p className="text-xs text-slate-500 font-mono">{node.ip || 'IP pending...'}</p>
+                                                        <p className="text-xs text-slate-500 font-mono">{node.ip || 'IP pending...'}{node.version && <span className="ml-2 text-slate-400">v{node.version}</span>}</p>
                                                     </div>
                                                 </div>
                                                 <div className="flex items-center space-x-6">

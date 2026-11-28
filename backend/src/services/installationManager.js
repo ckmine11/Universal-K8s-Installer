@@ -722,8 +722,8 @@ users:
                 run("free -m | awk 'NR==2{printf \"%.2f\", $3*100/$2 }'"),
                 // Disk Usage (root partition)
                 run("df -h / | awk 'NR==2 {print $5}' | sed 's/%//'"),
-                // Node Status (kubectl -o wide) - Name, Status, Roles, and INTERNAL-IP (col 6)
-                run(`${KUBECTL} get nodes -o wide --no-headers | awk '{print $1,$2,$3,$6}'`),
+                // Node Status (kubectl -o wide) - Name, Status, Roles, INTERNAL-IP (col 6), kubelet VERSION (col 5)
+                run(`${KUBECTL} get nodes -o wide --no-headers | awk '{print $1,$2,$3,$6,$5}'`),
                 // Pods Running count
                 run(`${KUBECTL} get pods -A --field-selector=status.phase=Running --no-headers | wc -l`)
             ])
@@ -743,13 +743,14 @@ users:
 
             // Parse Nodes (name, status, roles, internal-ip)
             const nodesList = nodesResult.stdout.split('\n').filter(Boolean).map(line => {
-                const [name, status, rawRole, ip] = line.split(/\s+/)
+                const [name, status, rawRole, ip, version] = line.split(/\s+/)
                 const isMaster = rawRole && (rawRole.includes('master') || rawRole.includes('control-plane'))
                 return {
                     name,
                     status,
                     role: isMaster ? 'master' : 'worker',
-                    ip: ip && ip !== '<none>' ? ip : undefined
+                    ip: ip && ip !== '<none>' ? ip : undefined,
+                    version: /^v\d+\.\d+\.\d+/.test(version || '') ? version.replace(/^v/, '') : undefined
                 }
             })
 

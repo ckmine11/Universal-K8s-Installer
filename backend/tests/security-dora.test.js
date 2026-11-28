@@ -106,8 +106,16 @@ describe('Trivy reports', () => {
         assert.equal(badges.securityBadge(none), null, 'no "No critical vulnerabilities" badge')
         const old = sec.parseSecurity(SEC_OUT.replace('==KZSEC:END==', `${pending}==KZSEC:END==`), now)
         assert.equal(old.tools.vulnerabilities.state, 'stale'); assert.ok(old.reports.length)
-        const fresh = sec.parseSecurity(`==KZSEC:VULN==\n\n${pending.replace('13:26', '16:25')}==KZSEC:END==`, now)
-        assert.equal(fresh.tools.vulnerabilities.state, 'ok', 'a scan pod pending for 5 minutes is normal')
+        const fresh = sec.parseSecurity(`==KZSEC:VULN==\n\n${pending.replace('13:26', '16:29')}==KZSEC:END==`, now)
+        assert.equal(fresh.tools.vulnerabilities.state, 'ok', 'a scan pod pending for a minute is normal')
+        // trivy-operator replaces a scan job after 5 minutes: with no result, 3 minutes pending is enough
+        assert.equal(sec.parseSecurity(`==KZSEC:VULN==\n\n${pending.replace('13:26', '16:27')}==KZSEC:END==`, now).tools.vulnerabilities.state, 'stuck')
+        const olderOk = sec.parseSecurity(SEC_OUT.replace('==KZSEC:END==', `${pending.replace('13:26', '16:25')}==KZSEC:END==`), now)
+        assert.equal(olderOk.tools.vulnerabilities.state, 'ok', 'with results, 5 minutes pending is normal')
+        // configuration checks in, not one image scanned, nothing pending right now (prod): not "0 = safe"
+        const empty = sec.parseSecurity(SEC_OUT.replace(/==KZSEC:VULN==\n[\s\S]*?==KZSEC:AUDIT==/, '==KZSEC:VULN==\n\n==KZSEC:AUDIT=='), now)
+        assert.equal(empty.tools.vulnerabilities.state, 'empty'); assert.match(empty.tools.vulnerabilities.message, /no image has been scanned — so 0 here does not mean safe/)
+        assert.equal(badges.securityBadge(empty), null)
     })
 
     test('the script reads the two report kinds only — never exposed-secret reports, never writes', () => {
