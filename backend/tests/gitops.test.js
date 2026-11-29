@@ -88,6 +88,14 @@ describe('reading Argo CD and Flux', () => {
         const [y] = parseGitops(output({ ARGO: [{ ...app, status: { sync: { status: 'Unknown' }, health: { status: 'Healthy' } } }], KS: [], HR: [] })).apps
         assert.equal(y.sync, 'Unknown'); assert.equal(g.problemOf(y), null)
     })
+    test('Argo CD: a failed sync being retried is Failed with its message (prod: repo root with skaffold.yaml)', () => {
+        const msg = 'one or more synchronization tasks are not valid: failed to discover server resources for group version skaffold/v3: the server could not find the requested resource. Retrying attempt #5 at 11:58AM.'
+        const [x] = parseGitops(output({ ARGO: [argo('root', { sync: 'OutOfSync', health: 'Missing', op: { phase: 'Running', startedAt: '2026-11-29T11:54:33Z', message: msg } })], KS: [], HR: [] })).apps
+        assert.equal(x.sync, 'Failed'); assert.match(x.message, /skaffold\/v3/); assert.equal(g.problemOf(x), 'GitOpsSyncFailed')
+        // an ordinary sync in progress is not
+        const [y] = parseGitops(output({ ARGO: [argo('busy2', { sync: 'OutOfSync', op: { phase: 'Running', message: 'waiting for healthy state of apps/Deployment/web' } })], KS: [], HR: [] })).apps
+        assert.equal(y.sync, 'OutOfSync'); assert.equal(y.message, null)
+    })
 
     test('Flux: Ready condition, suspended, reconciling, inventory namespaces, repo of the source', () => {
         assert.equal(a.podinfo.sync, 'Synced'); assert.equal(a.podinfo.revision, `main@${SHA.slice(0, 7)}`)

@@ -58,7 +58,8 @@ function argoApp(a) {
     const op = st.operationState || {}
     const resources = Array.isArray(st.resources) ? st.resources : []
     const drift = resources.filter(r => r.status === 'OutOfSync' || ['Degraded', 'Missing'].includes(r.health?.status))
-    const failed = ['Failed', 'Error'].includes(op.phase)
+    // a sync that failed and is being retried stays "Running" (prod: "… skaffold/v3 … Retrying attempt #5")
+    const failed = ['Failed', 'Error'].includes(op.phase) || (op.phase === 'Running' && /Retrying attempt #\d+/.test(op.message || ''))
     const cond = (st.conditions || []).find(c => /Error$/.test(c.type || ''))
     let sync = ['Synced', 'OutOfSync'].includes(st.sync?.status) ? st.sync.status : 'Unknown'
     // an error condition with no comparison (prod: "app path does not exist" → sync Unknown,
