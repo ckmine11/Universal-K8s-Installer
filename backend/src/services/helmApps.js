@@ -121,7 +121,10 @@ export function cleanDeploy(body, repo) {
     if (!repo) throw bad('Pick one of the workspace\'s chart repositories')
     if (!CHART.test(String(b.chart || ''))) throw bad('Chart name is not valid')
     if (b.version != null && b.version !== '' && !VERSION.test(String(b.version))) throw bad('Chart version is not valid')
-    return { release: b.release, namespace: b.namespace, chart: b.chart, version: b.version || null, repo, valuesText: b.values ?? '' }
+    // how long Helm waits for the pods (minutes): 10 by default, 1–30
+    const timeout = b.timeout == null || b.timeout === '' ? 10 : Number(b.timeout)
+    if (!Number.isInteger(timeout) || timeout < 1 || timeout > 30) throw bad('Wait time: 1 to 30 minutes')
+    return { release: b.release, namespace: b.namespace, chart: b.chart, version: b.version || null, repo, valuesText: b.values ?? '', timeout }
 }
 function chartArgs({ chart, version, repo }) {
     const oci = repo.url.startsWith('oci://')
@@ -230,7 +233,7 @@ async function previewWith(cluster, d, values, connect) {
 const jobs = new Map()   // id → job
 const JOB_TTL = 60 * 60e3
 function sweep() { for (const [k, j] of jobs) if (j.status !== 'running' && Date.now() - Date.parse(j.finishedAt) > JOB_TTL) jobs.delete(k) }
-export const jobView = (j) => j && ({ id: j.id, clusterId: j.clusterId, action: j.action, release: j.release, namespace: j.namespace, status: j.status, by: j.by, startedAt: j.startedAt, finishedAt: j.finishedAt || null, error: j.error || null, output: j.output || null, warnings: j.warnings || [], cve: j.cve || null, signatures: j.signatures || null })
+export const jobView = (j) => j && ({ id: j.id, clusterId: j.clusterId, action: j.action, release: j.release, namespace: j.namespace, status: j.status, by: j.by, startedAt: j.startedAt, finishedAt: j.finishedAt || null, error: j.error || null, output: j.output || null, warnings: j.warnings || [], cve: j.cve || null, signatures: j.signatures || null, diagnosis: j.diagnosis || null })
 export const findJob = (jobId) => jobs.get(jobId) || null
 export const runningFor = (clusterId, namespace, release) => [...jobs.values()].find(j => j.status === 'running' && j.clusterId === clusterId && j.namespace === namespace && j.release === release) || null
 
@@ -246,6 +249,100 @@ function startJob(cluster, { action, release, namespace, by }, work) {
     return j
 }
 const must = (r, what) => { if (r?.code) throw helmError(r, what); return r }
+
+/**
+ * Install / upgrade the way Helm's --atomic does — but when the pods do not get
+ * ready, their state, last log lines and warning events are read FIRST, then the
+ * previous revision is put back (a new install is removed). --atomic undid it
+ * itself and left only "context deadline exceeded": the pods that knew why were gone.
+ */
+export function deployScript(d) {
+    const R = q(d.release), N = q(d.namespace), only = q(`^${d.release}$`)
+    const sel = q(`app.kubernetes.io/instance=${d.release}`)
+    const T = '{"\\t"}', NL = '{"\\n"}'
+    const podPath = `jsonpath='{range .items[*]}POD${T}{.metadata.name}${T}{.status.phase}${T}{range .status.containerStatuses[*]}{.name}={.ready}/{.state.waiting.reason}/{.state.terminated.reason}/{.lastState.terminated.reason};{end}${T}{range .status.conditions[?(@.type=="PodScheduled")]}{.message}{end}${T}{range .status.containerStatuses[*]}{.state.waiting.message} {end}${NL}{end}'`
+    return [
+        'K() { sudo KUBECONFIG=/etc/kubernetes/admin.conf kubectl "$@"; }',
+        `EXISTED=$(HELM list -n ${N} --filter ${only} $ALL -q 2>/dev/null)`,
+        `WAS=$(HELM list -n ${N} --filter ${only} --deployed -q 2>/dev/null)`,
+        `if ${upgradeCmd(d, `--wait --timeout ${d.timeout || 10}m -o json`)}; then exit 0; fi`,
+        "echo '==KZDIAG=='",
+        `K -n ${N} get pods -l ${sel} -o ${podPath} 2>/dev/null | head -c 6000`,
+        // up to two pods that are not ready: their last log lines (and the crashed container's)
+        `for p in $(K -n ${N} get pods -l ${sel} -o jsonpath='{range .items[*]}{.metadata.name}{" "}{range .status.containerStatuses[*]}{.ready}{end}${NL}{end}' 2>/dev/null | grep -v 'true$' | awk '{print $1}' | head -2); do`,
+        '  echo "LOG	$p"; K -n ' + N + ' logs "$p" --all-containers --tail 12 2>&1 | head -c 2500 | sed "s/^/L	/"',
+        '  K -n ' + N + ' logs "$p" --all-containers --previous --tail 8 2>/dev/null | head -c 1500 | sed "s/^/L	(before the restart) /"',
+        'done',
+        `K -n ${N} get events --field-selector type=Warning --sort-by=.lastTimestamp -o jsonpath='{range .items[*]}EV${T}{.involvedObject.kind}/{.involvedObject.name}${T}{.reason}${T}{.message}${NL}{end}' 2>/dev/null | tail -8`,
+        // undo like --atomic: back to the last working revision; a failed new install is removed
+        `if [ -n "$WAS" ]; then HELM rollback ${R} -n ${N} --wait --timeout 5m >/dev/null 2>&1 && echo 'KZUNDO	rolled-back' || echo 'KZUNDO	failed'`,
+        `elif [ -z "$EXISTED" ]; then HELM uninstall ${R} -n ${N} --wait --timeout 5m >/dev/null 2>&1 && echo 'KZUNDO	removed' || echo 'KZUNDO	failed'`,
+        "else echo 'KZUNDO	kept'; fi",
+        'exit 1'
+    ].join('\n')
+}
+
+/** The ==KZDIAG== part of a failed deploy → { pods, logs, events, undo, reason } */
+export function parseDiagnosis(stdout) {
+    const text = String(stdout || '').split('==KZDIAG==')[1]
+    if (text == null) return null
+    const pods = [], logs = [], events = []
+    let undo = null, cur = null
+    for (const line of text.split('\n')) {
+        const f = line.split('\t')
+        if (f[0] === 'POD' && f.length >= 4) {
+            const containers = String(f[3] || '').split(';').filter(Boolean).map(c => {
+                const [name, rest = ''] = c.split('=')
+                const [ready, waiting, terminated, last] = rest.split('/')
+                return { name, ready: ready === 'true', waiting: waiting || null, terminated: terminated || null, lastTerminated: last || null }
+            })
+            pods.push({ name: f[1], phase: f[2], containers, scheduling: (f[4] || '').trim() || null, message: (f[5] || '').trim().slice(0, 300) || null })
+        } else if (f[0] === 'LOG') { cur = { pod: f[1], lines: [] }; logs.push(cur) }
+        else if (f[0] === 'L' && cur) { const l = f.slice(1).join(' ').trimEnd(); if (l) cur.lines.push(l.slice(0, 300)) }
+        else if (f[0] === 'EV' && f.length >= 4) events.push({ object: f[1], reason: f[2], message: f.slice(3).join(' ').slice(0, 300) })
+        else if (f[0] === 'KZUNDO') undo = f[1]
+    }
+    return { pods, logs, events, undo, reason: diagnosisReason({ pods, logs, events }) }
+}
+
+// one sentence: why the pods did not get ready
+function diagnosisReason({ pods, logs, events }) {
+    const lastLog = (pod) => (logs.find(l => l.pod === pod)?.lines || []).filter(l => !l.startsWith('(before')).slice(-1)[0] || (logs.find(l => l.pod === pod)?.lines || []).slice(-1)[0]
+    for (const p of pods) {
+        const c = p.containers.find(x => x.waiting && x.waiting !== 'ContainerCreating') || p.containers.find(x => !x.ready && (x.terminated || x.lastTerminated))
+        if (c?.waiting === 'CrashLoopBackOff' || (c && !c.waiting)) {
+            const why = c.lastTerminated || c.terminated
+            const log = lastLog(p.name)
+            return `${p.name} (${c.name}) keeps crashing${why ? ` (${why})` : ''}${log ? `: ${log}` : ''}`
+        }
+        if (c) return `${p.name} (${c.name}): ${c.waiting}${p.message ? ` — ${p.message}` : ''}`
+        if (p.phase === 'Pending' && p.scheduling) return `${p.name} cannot be scheduled: ${p.scheduling}`
+    }
+    const notReady = pods.find(p => p.containers.some(x => !x.ready))
+    if (notReady) {
+        const log = lastLog(notReady.name)
+        const ev = events.find(e => e.object.endsWith(`/${notReady.name}`))
+        if (ev) return `${notReady.name} is not ready: ${ev.reason} — ${ev.message}`
+        if (log) return `${notReady.name} is running but not ready; its log ends with: ${log}`
+        return `${notReady.name} is running but not ready (its readiness check fails)`
+    }
+    if (events.length) return `${events[events.length - 1].object}: ${events[events.length - 1].reason} — ${events[events.length - 1].message}`
+    return null
+}
+/** Helm's JSON answer of a deploy → "Revision 3 deployed (web-1.5.0, app 2.1)." + the chart's notes */
+export function deploySummary(stdout) {
+    let rel
+    try { rel = JSON.parse(String(stdout || '').trim()) } catch { return String(stdout || '').slice(-1500) }
+    const m = rel?.chart?.metadata || {}
+    const notes = String(rel?.info?.notes || '').trim()
+    return `Revision ${rel?.version ?? '?'} ${rel?.info?.status || 'deployed'}${m.name ? ` (${m.name}-${m.version}${m.appVersion ? `, app ${m.appVersion}` : ''})` : ''}.${notes ? `\n\n${notes.slice(0, 2000)}` : ''}`
+}
+const UNDO = {
+    'rolled-back': 'The previous revision was put back.',
+    removed: 'The new install was removed again.',
+    kept: 'The release was already failed before this deploy, so it was left as it is.',
+    failed: 'Putting the previous state back failed too — check the release (history, Roll back).'
+}
 
 // the images of a deploy come from a server-side dry run of exactly what will be applied
 async function dryRunManifest(cluster, d, values, connect) {
@@ -291,7 +388,16 @@ export async function deploy(cluster, d, { by, connect = defaultConnect, values 
             if (s.blocked && !sign.override) throw bad(`Blocked by the image signature policy of this environment: ${signText(s)}. Sign the images with cosign, or an admin deploys it anyway with a reason.`, 409)
             if (s.failing.length) (j.warnings ||= []).push(`${s.blocked ? 'Signature policy overridden' : 'Images without a trusted signature'}: ${signText(s)}`)
         }
-        return must(await run(connect, cluster, upgradeCmd(d, '--wait --timeout 10m $RB -o json'), { stdin: JSON.stringify(final), timeoutMs: 12 * 60e3 }), `${d.release} was not deployed`)
+        const minutes = d.timeout || 10
+        const r = await run(connect, cluster, deployScript(d), { stdin: JSON.stringify(final), timeoutMs: (minutes + 7) * 60e3 })
+        if (r?.code) {
+            const diag = parseDiagnosis(r.stdout)
+            if (!diag) throw helmError(r, `${d.release} was not deployed`)
+            j.diagnosis = diag
+            const helmLine = String(r.stderr || '').split('\n').map(l => l.trim()).filter(l => /^Error:/.test(l)).slice(-1)[0]?.replace(/^Error:\s*/, '') || `the pods did not get ready within ${minutes} minutes`
+            throw Object.assign(new Error(`${d.release} was not deployed: ${helmLine.slice(0, 300)}${diag.reason ? ` — the pod says: ${diag.reason}` : ''}. ${UNDO[diag.undo] || ''}`.trim()), { status: 502 })
+        }
+        return { stdout: deploySummary(r.stdout) }
     })
     return j
 }

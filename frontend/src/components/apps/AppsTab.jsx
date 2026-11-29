@@ -44,14 +44,37 @@ function useJob(clusterId, onDone) {
     return [job, follow, () => setJob(null)]
 }
 
+// what the pods said when a deploy did not get ready (read before it was undone)
+function Diagnosis({ d }) {
+    if (!d || !(d.pods?.length || d.logs?.length || d.events?.length)) return null
+    return (
+        <details className="mt-2 text-[11px] text-slate-300" open>
+            <summary className="cursor-pointer text-slate-400">What the pods said</summary>
+            <div className="mt-1.5 space-y-2">
+                {d.pods?.length > 0 && <ul className="space-y-0.5">{d.pods.map(p => (
+                    <li key={p.name} className="font-mono break-all"><span className="text-slate-200">{p.name}</span> {p.phase}{p.containers.map(c => ` · ${c.name}: ${c.ready ? 'ready' : c.waiting || c.terminated || (c.lastTerminated ? `restarted (${c.lastTerminated})` : 'not ready')}`).join('')}{p.scheduling ? ` · ${p.scheduling}` : ''}{p.message ? ` · ${p.message}` : ''}</li>
+                ))}</ul>}
+                {d.logs?.map(l => (
+                    <div key={l.pod}><p className="text-slate-400">Last log lines of {l.pod}</p>
+                        <pre className="mt-0.5 max-h-40 overflow-auto rounded-lg bg-black/30 p-2 font-mono leading-snug whitespace-pre-wrap">{l.lines.join('\n') || '(empty)'}</pre></div>
+                ))}
+                {d.events?.length > 0 && <div><p className="text-slate-400">Warning events</p><ul className="space-y-0.5">{d.events.map((e, i) => <li key={i}><span className="font-mono text-slate-200">{e.object}</span> {e.reason}: {e.message}</li>)}</ul></div>}
+            </div>
+        </details>
+    )
+}
+
 function JobBar({ job, onClose }) {
     if (!job) return null
     const run = job.status === 'running', ok = job.status === 'done'
     return (
         <div className={`flex items-start gap-2 rounded-xl border p-3 text-xs ${run ? 'border-blue-400/25 text-blue-100' : ok ? 'border-emerald-400/25 text-emerald-100' : 'border-red-400/25 text-red-200'}`}>
             {run ? <Loader2 className="w-4 h-4 animate-spin shrink-0" /> : ok ? <CheckCircle2 className="w-4 h-4 shrink-0" /> : <XCircle className="w-4 h-4 shrink-0" />}
-            <span className="flex-1 break-words">{job.action} {job.namespace}/{job.release} — {run ? 'running (Helm waits until the pods are ready)…' : ok ? 'done' : job.error}
-                {(job.warnings || []).map((w, i) => <span key={i} className="block text-amber-200">⚠ {w}</span>)}</span>
+            <div className="flex-1 min-w-0 break-words">{job.action} {job.namespace}/{job.release} — {run ? 'running (Helm waits until the pods are ready)…' : ok ? (job.output?.split('\n')[0] || 'done') : job.error}
+                {(job.warnings || []).map((w, i) => <span key={i} className="block text-amber-200">⚠ {w}</span>)}
+                {ok && job.output?.includes('\n') && <details className="mt-1.5 text-[11px] text-slate-300"><summary className="cursor-pointer text-slate-400">Notes from the chart</summary><pre className="mt-1 max-h-48 overflow-auto rounded-lg bg-black/30 p-2 font-mono whitespace-pre-wrap">{job.output.split('\n').slice(1).join('\n').trim()}</pre></details>}
+                {!run && !ok && <Diagnosis d={job.diagnosis} />}
+            </div>
             {!run && <button onClick={onClose} aria-label="Close"><X className="w-3.5 h-3.5" /></button>}
         </div>
     )
@@ -66,7 +89,7 @@ function DeployDialog({ clusterId, start, environments, isAdmin, freeze, onClose
     const [repoId, setRepoId] = useState(start?.repoId || '')
     const [charts, setCharts] = useState(null)
     const [q, setQ] = useState('')
-    const [form, setForm] = useState({ release: start?.release || '', namespace: start?.namespace || '', chart: start?.chart || '', version: start?.version || '', values: start?.values || '' })
+    const [form, setForm] = useState({ release: start?.release || '', namespace: start?.namespace || '', chart: start?.chart || '', version: start?.version || '', values: start?.values || '', timeout: 10 })
     const [preview, setPreview] = useState(null)
     const [busy, setBusy] = useState(false)
     const [override, setOverride] = useState('')
@@ -76,7 +99,20 @@ function DeployDialog({ clusterId, start, environments, isAdmin, freeze, onClose
     const set = (k) => (e) => { setForm(f => ({ ...f, [k]: e.target.value })); setPreview(null); setAssessment(null) }
     const repo = repos.find(r => r.id === repoId)
 
-    useEffect(() => { apiFetch('/api/delivery/repos').then(json).then(d => { setRepos(d.repos); if (!repoId && d.repos[0]) setRepoId(d.repos[0].id) }).catch(e => toast({ title: 'Repositories', message: e.message, type: 'error' })) }, [])   // eslint-disable-line react-hooks/exhaustive-deps
+    useEffect(() => {
+        apiFetch('/api/delivery/repos').then(json).then(async d => {
+            setRepos(d.repos)
+            if (repoId || !d.repos[0]) return
+            // an upgrade: the repository that has the release's chart (not just the first one)
+            if (start?.chart && d.repos.length > 1) {
+                for (const r of d.repos) {
+                    const c = await apiFetch(`/api/delivery/repos/${r.id}/charts?q=${encodeURIComponent(start.chart)}`).then(json).catch(() => null)
+                    if (c?.oci || c?.charts?.some(x => x.name === start.chart)) { setRepoId(r.id); return }
+                }
+            }
+            setRepoId(d.repos[0].id)
+        }).catch(e => toast({ title: 'Repositories', message: e.message, type: 'error' }))
+    }, [])   // eslint-disable-line react-hooks/exhaustive-deps
     useEffect(() => {
         if (!repoId) return
         setCharts(null)
@@ -147,6 +183,10 @@ function DeployDialog({ clusterId, start, environments, isAdmin, freeze, onClose
                 <label className="block text-xs text-slate-400 space-y-1">Values (YAML) <span className="text-slate-500">— secrets show as ••••••; leave them so to keep the current value</span>
                     <textarea className="kz-input font-mono !text-xs min-h-[160px]" value={form.values} onChange={set('values')} spellCheck={false} placeholder="replicaCount: 2" />
                 </label>
+                <label className="flex flex-wrap items-center gap-2 text-xs text-slate-400">Wait up to
+                    <input type="number" min={1} max={30} className="kz-input !w-20 !py-1" value={form.timeout} onChange={e => setForm(f => ({ ...f, timeout: e.target.value === '' ? '' : Number(e.target.value) }))} aria-label="Minutes to wait for the pods" />
+                    minutes for the pods to get ready <span className="text-slate-500">— if they do not, KubeEZ shows what the pods said and puts the previous revision back (a new install is removed)</span>
+                </label>
                 {freeze && (
                     <div className="rounded-xl border border-sky-400/25 bg-sky-500/[0.05] p-3 text-xs text-sky-100 space-y-2">
                         <p className="flex items-center gap-1.5"><Snowflake className="w-3.5 h-3.5" />Change freeze until {new Date(freeze.until).toLocaleString()}: {freeze.reason}</p>
@@ -215,8 +255,12 @@ function DeployDialog({ clusterId, start, environments, isAdmin, freeze, onClose
     )
 }
 
-function ReleaseRow({ clusterId, r, can, isAdmin, freeze, drift, onJob, onUpgrade }) {
+function ReleaseRow({ clusterId, r, can: canAll, isAdmin, freeze, drift, onJob, onUpgrade }) {
     const { toast } = useToast()
+    // a KubeEZ add-on: changed under Add-ons (its settings, logins and updates), never here
+    const can = r.addon ? { ...canAll, deploy: false, delete: false } : canAll
+    // a Helm operation that was cut off leaves the release "pending-…": Helm refuses the next one
+    const stuck = /^pending-/.test(r.status)
     const [open, setOpen] = useState(false)
     const [detail, setDetail] = useState(null)
     const [busy, setBusy] = useState(null)
@@ -241,6 +285,7 @@ function ReleaseRow({ clusterId, r, can, isAdmin, freeze, drift, onJob, onUpgrad
                 <div className="flex-1 min-w-[200px]">
                     <p className="text-sm font-semibold text-white break-all">{r.name} <span className="text-[10px] font-medium text-slate-500">{r.namespace}</span>
                         {r.environment && <span className={`ml-2 rounded-md border px-1.5 py-0.5 text-[10px] ${r.environment.protected ? 'border-amber-400/30 text-amber-200' : 'border-white/10 text-slate-300'}`}>{r.environment.protected && <Lock className="inline w-2.5 h-2.5 mr-0.5" />}{r.environment.name}</span>}
+                        {r.addon && <span className="ml-2 rounded-md border border-fuchsia-400/30 px-1.5 py-0.5 text-[10px] text-fuchsia-200" title="Change it under Add-ons → Manage & logs: Settings, Update, Repair, Uninstall">add-on: {r.addon.label}</span>}
                     </p>
                     <p className="text-[11px] text-slate-400 font-mono">{r.chart}{r.version ? ` ${r.version}` : ''}{r.appVersion ? ` · app ${r.appVersion}` : ''} · revision {r.revision}{r.updated ? ` · ${String(r.updated).slice(0, 16)}` : ''}</p>
                 </div>
@@ -250,6 +295,9 @@ function ReleaseRow({ clusterId, r, can, isAdmin, freeze, drift, onJob, onUpgrad
                 {can.deploy && <button onClick={() => onUpgrade(r, detail)} className="kz-btn-ghost !py-1 !px-2 !text-[11px]"><ArrowUpCircle className="w-3 h-3" /> Upgrade</button>}
                 {can.delete && <button onClick={() => act('uninstall')} disabled={!!busy} className="kz-btn-ghost !py-1 !px-2 !text-[11px] text-red-300"><Trash2 className="w-3 h-3" /> Uninstall</button>}
             </div>
+            {r.addon && <p className="mt-1.5 ml-7 text-[11px] text-slate-500">Installed by KubeEZ as an add-on — change it under <b className="text-slate-300">Add-ons → Manage & logs</b> (Settings, Update, Repair, Uninstall), so its settings, logins and updates stay right.</p>}
+            {stuck && !r.addon && <p className="mt-1.5 ml-7 text-[11px] text-amber-200">A Helm operation on this release was cut off ({r.status}), so Helm refuses the next upgrade. Open the history and <b>Roll back</b> to the last good revision to unlock it.</p>}
+            {r.status === 'failed' && !r.addon && <p className="mt-1.5 ml-7 text-[11px] text-red-200">The last deploy of this release failed. Upgrade again with fixed values, or roll back to a revision that worked (history).</p>}
             {open && (
                 <div className="mt-3 ml-7 space-y-3">
                     {drift?.drifted && (

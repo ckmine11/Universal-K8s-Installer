@@ -284,7 +284,8 @@ describe('the helm commands', () => {
         await helm._test.jobs.get(j.id).promise
         assert.equal(helm.findJob(j.id).status, 'done')
         const up = f.calls.find(c => /upgrade --install/.test(c.cmd) && /--wait/.test(c.cmd))
-        assert.match(up.cmd, /upgrade --install 'web' 'oci:\/\/ghcr\.io\/acme\/charts\/web' --version '1\.5\.0' --username 'bot' --password 'pw' -n 'shop' --create-namespace -f - --wait --timeout 10m \$RB -o json/)
+        assert.match(up.cmd, /upgrade --install 'web' 'oci:\/\/ghcr\.io\/acme\/charts\/web' --version '1\.5\.0' --username 'bot' --password 'pw' -n 'shop' --create-namespace -f - --wait --timeout 10m -o json/)
+        assert.equal(/\$RB|--atomic|--rollback-on-failure/.test(up.cmd.split('\n').find(l => /upgrade --install/.test(l))), false, 'KubeEZ undoes a failed deploy itself, after reading why')
         assert.equal(/--repo/.test(up.cmd), false, 'OCI charts have no --repo')
         const rb = helm.rollback(cluster, 'shop', 'web', 2, { connect: f.connect }); await helm._test.jobs.get(rb.id).promise
         assert.ok(f.calls.some(c => /HELM rollback 'web' 2 -n 'shop' --wait --timeout 10m/.test(c.cmd)))
@@ -312,14 +313,73 @@ describe('the helm commands', () => {
             await helm._test.jobs.get(j.id).promise
             assert.equal(helm.findJob(j.id).status, 'done', helm.findJob(j.id).error || '')
             const log = fs.readFileSync(path.join(dir, 'log'), 'utf8')
-            assert.match(log, /ARGS:get values web -n shop -o json|ARGS:upgrade --install web web --repo https:\/\/charts\.acme\.io -n shop --create-namespace -f - --wait --timeout 10m --rollback-on-failure -o json/)
-            assert.match(log, /--rollback-on-failure/, 'Helm 4 renamed --atomic')
+            assert.match(log, /ARGS:upgrade --install web web --repo https:\/\/charts\.acme\.io -n shop --create-namespace -f - --wait --timeout 10m -o json/)
+            assert.equal(/ARGS:(rollback|uninstall)/.test(log), false, 'a deploy that worked is not undone')
             assert.match(log, /KC:\/etc\/kubernetes\/admin\.conf/)
             assert.deepEqual(JSON.parse(fs.readFileSync(path.join(dir, 'stdin'), 'utf8')), { a: 1 })
             const r = spawnSync(bash, ['-n', '-c', preview.cmd]); assert.equal(r.status, 0, String(r.stderr))
             const none = spawnSync(bash, ['-c', `export PATH="/nonexistent"; ${helm._test.PRELUDE}`], { encoding: 'utf8' })
             assert.equal(none.status, 3); assert.match(none.stderr, /KZHELM\|NO_HELM\|/)
         } finally { fs.rmSync(dir, { recursive: true, force: true }) }
+    })
+
+    test('a deploy whose pods do not get ready: why (read before undoing), then the previous revision back / the new install removed', { skip: !bash && 'no bash' }, async () => {
+        const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'kz-helm-fail-'))
+        const unix = (p) => p.replace(/\\/g, '/').replace(/^([A-Za-z]):/, (_, d) => `/${d.toLowerCase()}`)
+        const U = unix(dir)
+        try {
+            fs.writeFileSync(path.join(dir, 'sudo'), '#!/bin/bash\nwhile [ "${1#*=}" != "$1" ]; do export "$1"; shift; done\nexec "$@"\n')
+            // helm: the release existed and was deployed (upgrade) unless NEW=1; the upgrade itself times out
+            fs.writeFileSync(path.join(dir, 'helm'), `#!/bin/bash
+[ "$1" = version ] && { echo v3.16.0; exit 0; }
+echo "ARGS:$*" >> '${U}/log'
+case "$1" in
+  list) [ -f '${U}/new' ] || echo web ;;
+  upgrade) cat >/dev/null; echo 'Error: UPGRADE FAILED: context deadline exceeded' >&2; exit 1 ;;
+  get) echo '{}' ;;
+esac
+exit 0
+`)
+            fs.writeFileSync(path.join(dir, 'kubectl'), `#!/bin/bash
+echo "KUBECTL:$*" >> '${U}/log'
+case "$*" in
+  *POD*) printf 'POD\\tweb-7d9f-abcde\\tRunning\\tweb=false//Error/Error;\\t\\t \\n' ;;
+  *'{" "}'*) echo 'web-7d9f-abcde false' ;;
+  *--previous*) echo 'panic: DATABASE_URL is not set' ;;
+  *logs*) echo 'starting web 2.0'; echo 'panic: DATABASE_URL is not set' ;;
+  *events*) printf 'EV\\tPod/web-7d9f-abcde\\tBackOff\\tBack-off restarting failed container web\\n' ;;
+esac
+`)
+            for (const f of ['sudo', 'helm', 'kubectl']) fs.chmodSync(path.join(dir, f), 0o755)
+            const connect = async () => ({ execCommand: async (cmd, o) => { const r = spawnSync(bash, ['-c', `export PATH="${U}:$PATH"; ${cmd}`], { input: o.stdin, encoding: 'utf8' }); return { stdout: r.stdout, stderr: r.stderr, code: r.status } }, dispose() { } })
+            const d = helm.cleanDeploy({ release: 'web', namespace: 'shop', chart: 'web', values: 'a: 1', timeout: 3 }, repo)
+            assert.equal(d.timeout, 3)
+            const j = await helm.deploy(cluster, d, { connect }); await helm._test.jobs.get(j.id).promise
+            const v = helm.jobView(helm.findJob(j.id))
+            assert.equal(v.status, 'failed')
+            assert.match(v.error, /^web was not deployed: UPGRADE FAILED: context deadline exceeded — the pod says: web-7d9f-abcde \(web\) keeps crashing \(Error\): panic: DATABASE_URL is not set\. The previous revision was put back\.$/)
+            assert.equal(v.diagnosis.undo, 'rolled-back'); assert.equal(v.diagnosis.events[0].reason, 'BackOff')
+            assert.deepEqual(v.diagnosis.logs[0].lines.slice(0, 2), ['starting web 2.0', 'panic: DATABASE_URL is not set'])
+            const log = fs.readFileSync(path.join(dir, 'log'), 'utf8')
+            assert.match(log, /ARGS:upgrade --install web web .* --wait --timeout 3m -o json/)
+            assert.ok(log.indexOf('KUBECTL:') < log.indexOf('ARGS:rollback web -n shop'), 'the pods are read before the rollback')
+            assert.equal(/ARGS:uninstall/.test(log), false)
+            // a first install that fails is removed again
+            fs.writeFileSync(path.join(dir, 'new'), ''); fs.writeFileSync(path.join(dir, 'log'), '')
+            const j2 = await helm.deploy(cluster, d, { connect }); await helm._test.jobs.get(j2.id).promise
+            assert.match(helm.findJob(j2.id).error, /The new install was removed again\.$/)
+            assert.match(fs.readFileSync(path.join(dir, 'log'), 'utf8'), /ARGS:uninstall web -n shop --wait/)
+            assert.throws(() => helm.cleanDeploy({ release: 'web', namespace: 'shop', chart: 'web', timeout: 45 }, repo), /1 to 30 minutes/)
+        } finally { fs.rmSync(dir, { recursive: true, force: true }) }
+    })
+
+    test('the answer of a deploy that worked: revision, status, chart and the notes', () => {
+        assert.equal(helm.deploySummary(JSON.stringify({ version: 3, info: { status: 'deployed', notes: 'Visit http://web' }, chart: { metadata: { name: 'web', version: '1.5.0', appVersion: '2.1' } } })), 'Revision 3 deployed (web-1.5.0, app 2.1).\n\nVisit http://web')
+        assert.equal(helm.parseDiagnosis('no marker'), null)
+        const pending = helm.parseDiagnosis('==KZDIAG==\nPOD\tweb-1\tPending\t\t0/2 nodes are available: 2 Insufficient memory.\t\nKZUNDO\tremoved')
+        assert.equal(pending.reason, 'web-1 cannot be scheduled: 0/2 nodes are available: 2 Insufficient memory.')
+        const pull = helm.parseDiagnosis('==KZDIAG==\nPOD\tweb-2\tPending\tweb=false/ImagePullBackOff//;\t\tBack-off pulling image "acme/web:9.9" \nKZUNDO\trolled-back')
+        assert.equal(pull.reason, 'web-2 (web): ImagePullBackOff — Back-off pulling image "acme/web:9.9"')
     })
 })
 
@@ -488,6 +548,19 @@ describe('API: who may deploy, where, and when', () => {
         // the workspace setting turns it on for every namespace
         approvalStore.saveSettings('org-h', { actions: { 'app:deploy': true } })
         try { assert.equal((await call('operator', 'POST', '/api/clusters/h1/apps', deployBody())).status, 428) } finally { approvalStore.saveSettings('org-h', { actions: {} }) }
+    })
+
+    test('the releases of KubeEZ add-ons are marked and changed under Add-ons, not here (409)', async () => {
+        const { addonOf } = await import('../src/routes/helmApps.js')
+        assert.deepEqual(addonOf('ingress-nginx', 'ingress-nginx'), { key: 'ingress', label: 'Nginx Ingress' })
+        assert.equal(addonOf('argocd', 'argocd').key, 'argocd'); assert.equal(addonOf('logging', 'fluent-bit').key, 'loki')
+        assert.equal(addonOf('shop', 'ingress-nginx'), null, 'your own release of the same chart elsewhere is yours')
+        const before = f.calls.length
+        for (const [m, p, b] of [['POST', '/api/clusters/h1/apps', deployBody({ namespace: 'ingress-nginx', release: 'ingress-nginx' })], ['POST', '/api/clusters/h1/apps/preview', deployBody({ namespace: 'argocd', release: 'argocd' })], ['POST', '/api/clusters/h1/apps/argocd/argocd/rollback', { revision: 1 }], ['DELETE', '/api/clusters/h1/apps/ingress-nginx/ingress-nginx']]) {
+            const r = await call('admin', m, p, b)
+            assert.equal(r.status, 409, `${m} ${p}: ${JSON.stringify(r.data)}`); assert.equal(r.data.code, 'ADDON_RELEASE'); assert.match(r.data.error, /change it under Add-ons → Manage & logs/)
+        }
+        assert.equal(f.calls.length, before, 'nothing ran on the cluster')
     })
 
     test('uninstall is admin-only; rollback checks the revision', async () => {

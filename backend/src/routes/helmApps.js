@@ -12,6 +12,23 @@ import { signGateFor } from '../services/signGate.js'
 import { scoreRisk, riskFacts, explainRisk } from '../services/deployRisk.js'
 import { checkDrift } from '../services/helmDrift.js'
 import { incidentDetector } from '../services/incidentDetector.js'
+import { HELM_ADDONS } from '../config/helmAddons.js'
+import { SAMPLE_CTX, sampleSettings } from '../config/addons/common.js'
+
+// "namespace/release" of every KubeEZ add-on → the add-on. Those releases are
+// changed under Add-ons (settings, logins, updates stay right), not here.
+const ADDON_RELEASES = (() => {
+    const out = {}
+    for (const [key, a] of Object.entries(HELM_ADDONS)) {
+        try { for (const r of a.releases(sampleSettings(a), SAMPLE_CTX, a.versions[0])) out[`${r.namespace || a.ns}/${r.name}`] = { key, label: a.label } } catch { }
+    }
+    return out
+})()
+export const addonOf = (ns, name) => ADDON_RELEASES[`${ns}/${name}`] || null
+function notAnAddon(ns, name) {
+    const a = addonOf(ns, name)
+    if (a) throw Object.assign(new Error(`${ns}/${name} is the KubeEZ add-on "${a.label}" — change it under Add-ons → Manage & logs (Settings, Update, Repair, Uninstall), so its settings, logins and updates stay right.`), { status: 409, code: 'ADDON_RELEASE' })
+}
 
 // Helm apps of one cluster (mounted at /api/clusters):
 //   GET    /:id/apps                         releases (+ environment, freeze, what you may do)
@@ -59,7 +76,7 @@ router.get('/:id/apps', requirePermission('app:view'), async (req, res) => {
         const envs = deliveryStore.environments(cluster.orgId).filter(e => e.clusterId === cluster.id)
         const releases = all.filter(r => !nss || nsMatches(nss, r.namespace)).map(r => {
             const env = envs.find(e => e.namespace === r.namespace)
-            return { ...r, environment: env ? { id: env.id, name: env.name, protected: env.protected } : null }
+            return { ...r, environment: env ? { id: env.id, name: env.name, protected: env.protected } : null, addon: addonOf(r.namespace, r.name) }
         })
         const write = capabilities(cluster).helmApps
         res.json({
@@ -97,6 +114,7 @@ function deployRequest(req, cluster) {
     const repo = deliveryStore.repoCredentials(req.user.orgId, String(req.body?.repoId || ''))
     const d = cleanDeploy(req.body, repo)
     if (!inScope(req.user, cluster, d.namespace)) throw Object.assign(new Error(`You may not deploy into namespace ${d.namespace}`), { status: 403 })
+    notAnAddon(d.namespace, d.release)
     return d
 }
 // a bad request is 400 before anyone is asked to approve it
@@ -188,6 +206,7 @@ router.post('/:id/apps/:ns/:name/rollback', requirePermission('app:deploy'), req
         if (!NAMESPACE.test(ns) || !RELEASE.test(name)) throw Object.assign(new Error('Not a valid release'), { status: 400 })
         if (!inScope(req.user, cluster, ns)) return res.status(404).json({ error: 'Release not found' })
         writable(cluster)
+        notAnAddon(ns, name)
         const override = checkFreeze(req.user, cluster, req.body)
         const revision = Number(req.body?.revision)
         req.auditDetail = `rollback ${ns}/${name} to revision ${revision}${override ? ` — ${override}` : ''}`
@@ -203,6 +222,7 @@ router.delete('/:id/apps/:ns/:name', requirePermission('app:delete'), requireApp
         if (!NAMESPACE.test(ns) || !RELEASE.test(name)) throw Object.assign(new Error('Not a valid release'), { status: 400 })
         if (!inScope(req.user, cluster, ns)) return res.status(404).json({ error: 'Release not found' })
         writable(cluster)
+        notAnAddon(ns, name)
         const override = checkFreeze(req.user, cluster, req.body)
         req.auditDetail = `uninstall ${ns}/${name}${override ? ` — ${override}` : ''}`
         res.status(202).json(jobView(uninstall(cluster, ns, name, { by: req.user.username })))

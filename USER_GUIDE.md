@@ -187,7 +187,11 @@ Connect an AI under **AI settings → Connect AI**: **Sign in with OpenRouter** 
 1. **Install an app** (or **Upgrade** on a release). Pick the repository, chart, version and values.
 2. **Preview changes** — a server-side dry run listing every resource added, changed or removed, plus the CVE and signature checks.
 3. **Assess risk** (Pro) — a 0–100 score with its reasons, and the AI's view of what could go wrong and what to check.
-4. **Install / Upgrade.** Helm waits for the pods and rolls a failed upgrade back by itself.
+4. **Install / Upgrade.** Helm waits for the pods (**Wait up to** 10 minutes by default, 1–30); when it is done you see the revision and the chart's notes.
+
+**When it fails**, KubeEZ reads the pods *before* undoing anything and says why — "the pod says: web-7d9f (web) keeps crashing: panic: DATABASE_URL is not set", "ImagePullBackOff", "cannot be scheduled: Insufficient memory" — with the pods, last log lines and warning events under **What the pods said**; then the previous revision is put back (a failed new install is removed). A release stuck in **pending-…** (an operation was cut off) is unlocked by **Roll back** to the last good revision.
+
+Releases of KubeEZ **add-ons** (ingress-nginx, argocd, flux, trivy-operator…) show an **add-on** badge and are changed under Add-ons → Manage & logs, not here.
 
 **Check drift** (Free) shows what was changed by hand since Helm deployed a release; **Restore** applies the deployed revision again.
 

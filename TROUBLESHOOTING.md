@@ -100,6 +100,9 @@
 | **402** "part of the Pro plan" | The workspace plan lacks the feature — Plans page (self-hosted: a license, see [LICENSING_GUIDE.md](LICENSING_GUIDE.md)). |
 | **403** "… is turned off" | An admin turned the feature off (Features), or the server's `KUBEEZ_FEATURES` did. |
 | "Helm is not installed on the control-plane yet" | Install any add-on once (it installs Helm), then retry. |
+| App deploy "… was not deployed — the pod says: …" | The end is the pod's own reason (crash + last log line, image pull error, not schedulable); **What the pods said** has the logs and events. Fix the values / image / resources and deploy again — the previous revision was put back. |
+| Release stuck in **pending-install / pending-upgrade** | A Helm operation was cut off. Roll back to the last good revision (history), then upgrade again. |
+| "… is the KubeEZ add-on …" (409) | That release belongs to an add-on: change it under Add-ons → Manage & logs. |
 | Deploy "Blocked by the CVE policy" | Fix the image, or an admin deploys anyway with a reason. |
 | Deploy "Blocked by the image signature policy" | Sign the image with `cosign sign --key`, add `cosign.pub` under Delivery → Signing keys; private registries need a login under Registries. With no keys at all, every image fails. |
 | CI webhook **401** / **403** | 401: the token is unknown, expired or revoked. 403: it may not set that value, the environment is protected, or it was not made for previews. |

@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed — Apps (Helm): a failed deploy says why; add-on releases protected; clearer results
+- **A failed install / upgrade says why.** Deploys used Helm's `--atomic` / `--rollback-on-failure`: Helm undid the change itself and the pods that knew why were gone, leaving "context deadline exceeded". KubeEZ now reads the release's pods first — state, the last log lines of the ones not ready (and of the crashed container), warning events — then puts the previous revision back (a failed new install is removed; a release that was already failed is left alone). The error says "… — the pod says: web-7d9f (web) keeps crashing (Error): panic: DATABASE_URL is not set. The previous revision was put back." and the job carries the details (**What the pods said** in the Apps tab; the CI webhook's job view too).
+- **Wait time** per deploy: 1–30 minutes (10 by default) instead of a fixed 10.
+- **Add-on releases** (ingress-nginx, argocd, flux, trivy-operator… — 30 add-ons) are marked "add-on" in the Apps list, and upgrade / roll back / uninstall / preview answer 409 `ADDON_RELEASE` pointing to Add-ons → Manage & logs: changing them here bypassed the add-on's settings, logins and updates (and could remove the ingress controller).
+- A deploy that worked shows "Revision 3 deployed (podinfo-6.7.1, app 6.7.1)" and the chart's notes, not the last lines of Helm's JSON.
+- **Upgrade** picks the repository that has the release's chart (it took the first repository).
+- A release stuck in `pending-…` (an operation was cut off) or `failed` says what to do (roll back to the last good revision).
+
 ### Fixed — Security advice that fits who ships the image; Kubernetes' own roles apart
 - **Fix first** said "Update registry.k8s.io/kube-scheduler" (prod). Kubernetes' own images (kube-apiserver, kube-controller-manager, kube-scheduler, kube-proxy, etcd, CoreDNS) change with a cluster upgrade, and an add-on's images with an add-on update — each image now says how it gets its fix ("Upgrade Kubernetes", "Update the ArgoCD add-on", or a newer image tag), on the page, in the PDF and in the images CSV (`how_to_fix`).
 - **RBAC**: 53 "risky roles" on prod were mostly Kubernetes' own (cluster-admin, admin, edit, system:…) — risky by design and not yours to change. They are listed apart (folded) and not counted in "Risky roles (yours)"; the CSV marks them `built_in`. A role whose name is not a valid label value (`system:…`) showed as "?" — it now shows as a system: role with the report's name.

@@ -551,7 +551,21 @@ export default function Docs() {
                             ['Roll back · Uninstall', 'History of every revision; roll back to any of them. Uninstall is for admins.'],
                             ['Check drift', <>Compares every release with what Helm deployed (<C>helm get manifest</C> against the live objects, a dry run). Shows what was changed by hand (kubectl edit / scale, a deleted Service) line by line; replicas an autoscaler (HPA / KEDA) sets are not drift. <B>Restore</B> applies the deployed revision again. An hourly check alerts when an app drifts.</>]
                         ]} />
-                        <Note>Installs and upgrades run as jobs: Helm waits until the pods are ready and rolls a failed upgrade back by itself. A <B>protected environment</B> asks a second person first, a <B>change freeze</B> stops changes (admins may override with a reason), and the environment&apos;s CVE and signature policies are checked before Helm changes anything.</Note>
+                        <H4>Install an app, step by step</H4>
+                        <Steps items={[
+                            <>An admin adds a <B>chart repository</B> once (Delivery → Chart repositories, e.g. <C>https://stefanprodan.github.io/podinfo</C> or an <C>oci://</C> registry).</>,
+                            <>Cluster → <B>Apps → Install an app</B>: pick the repository, the chart (search), the version (newest by default), a release name and a namespace (a new one is created).</>,
+                            <>Type the values you want to change (YAML) and click <B>Preview changes</B> — every resource that is added, changed or removed, line by line. Optional (Pro): <B>Assess risk</B>.</>,
+                            <><B>Install</B>. A job runs; Helm waits until the pods are ready (<B>Wait up to</B> 10 minutes by default, 1–30). When it is done you see the revision and the chart&apos;s notes (how to open the app).</>,
+                            <>Later: <B>Upgrade</B> (the current values are filled in, the repository that has the chart is picked), <B>Roll back</B> to any revision from the history, <B>Uninstall</B> (admins).</>
+                        ]} />
+                        <Table head={['If a deploy fails', 'What you see']} rows={[
+                            ['Pods do not get ready in time', <>KubeEZ reads the pods <B>before</B> undoing anything and says why — &quot;the pod says: web-7d9f (web) keeps crashing: panic: DATABASE_URL is not set&quot;, &quot;ImagePullBackOff — Back-off pulling image …&quot;, &quot;cannot be scheduled: Insufficient memory&quot; — with the pods, their last log lines and warning events under <B>What the pods said</B>. Then the previous revision is put back (a failed new install is removed).</>],
+                            ['Release stuck in pending-install / pending-upgrade', 'A Helm operation was cut off; Helm refuses the next one. Open the history and Roll back to the last good revision.'],
+                            ['Release failed', 'Upgrade again with fixed values, or roll back to a revision that worked.']
+                        ]} />
+                        <Note>Releases of KubeEZ <B>add-ons</B> (ingress-nginx, argocd, flux, trivy-operator…) are listed with an <B>add-on</B> badge but cannot be upgraded, rolled back or uninstalled here — use <B>Add-ons → Manage & logs</B>, so their settings, logins and updates stay right.</Note>
+                        <Note>Installs and upgrades run as jobs: Helm waits until the pods are ready; a failed one says why and is undone. A <B>protected environment</B> asks a second person first, a <B>change freeze</B> stops changes (admins may override with a reason), and the environment&apos;s CVE and signature policies are checked before Helm changes anything.</Note>
                     </Section>
 
                     <Section id="delivery-settings" Icon={Layers} color="text-blue-400" title="Environments & Delivery"
