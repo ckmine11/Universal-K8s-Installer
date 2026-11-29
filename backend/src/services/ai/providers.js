@@ -114,9 +114,11 @@ const toOpenAiMessages = (system, messages) => [...(system ? [{ role: 'system', 
 // settings: newer OpenAI models (o1/o3/o4, GPT-5) want max_completion_tokens
 // and no custom temperature; small local models / vLLM cap the answer length to
 // their context; some servers cannot stream or reject the JSON-mode / usage fields.
-const quirks = new Map()   // `${base}|${model}` → { completionTokens, noTemperature, maxTokens, noStream, noJson, noUsage }
+const quirks = new Map()   // `${base}|${model}` → { completionTokens, noTemperature, maxTokens, minTokens, noStream, noJson, noUsage }
 const quirksOf = (base, model) => { const k = `${base}|${model}`; let q = quirks.get(k); if (!q) { q = {}; quirks.set(k, q) } return q }
 export function _resetQuirks() { quirks.clear() }
+// a reasoning model that used the whole budget thinking gets up to this much room
+const MAX_ROOM = 8000
 // the newest OpenAI reasoning models are known to need it, before any error
 const REASONING_MODEL = /(^|\/)(o[1-9](-|$)|gpt-5)/i
 
@@ -147,7 +149,7 @@ async function openAiChat(base, key, model, req, extra = {}, via = null) {
     if (REASONING_MODEL.test(model) && q.completionTokens === undefined) { q.completionTokens = true; q.noTemperature = true }
     const headers = key ? { authorization: `Bearer ${key}` } : {}
     const body = (stream) => {
-        const tokens = Math.min(req.maxTokens || 1500, q.maxTokens || Infinity)
+        const tokens = Math.min(Math.max(req.maxTokens || 1500, q.minTokens || 0), q.maxTokens || Infinity)
         return {
             model, messages: toOpenAiMessages(req.system, req.messages),
             ...(q.completionTokens ? { max_completion_tokens: tokens } : { max_tokens: tokens }),
@@ -166,11 +168,16 @@ async function openAiChat(base, key, model, req, extra = {}, via = null) {
                 return { text: r.text, model: r.model || model, tokensIn: r.usage?.prompt_tokens ?? null, tokensOut: r.usage?.completion_tokens ?? null, streamed: true }
             }
             const r = await requestVia(via, 'POST', `${base}/chat/completions`, body(false), { headers, timeoutMs: req.timeoutMs, ...extra })
-            const text = r?.choices?.[0]?.message?.content
+            const text = r?.choices?.[0]?.message?.content, finish = r?.choices?.[0]?.finish_reason || null
+            // stopped at the token limit with no answer, or with a JSON answer cut off: a reasoning
+            // model spent the budget thinking — ask again with 3× the room, remembered for this model
+            const used = Math.min(Math.max(req.maxTokens || 1500, q.minTokens || 0), q.maxTokens || Infinity)
+            const room = Math.min(used * 3, MAX_ROOM, q.maxTokens || Infinity)
+            if (finish === 'length' && (typeof text !== 'string' || !text.trim() || req.json) && tries < 4 && room > used) { q.minTokens = room; continue }
             if (typeof text !== 'string') throw new AiHttpError('The model returned no text', { code: 'EMPTY', retryable: true })
             // an engine that cannot stream still answers in full (the page shows it at once)
             if (req.onToken && !req.json) try { req.onToken(text) } catch { }
-            return { text, model: r.model || model, tokensIn: r.usage?.prompt_tokens ?? null, tokensOut: r.usage?.completion_tokens ?? null, finishReason: r?.choices?.[0]?.finish_reason || null }
+            return { text, model: r.model || model, tokensIn: r.usage?.prompt_tokens ?? null, tokensOut: r.usage?.completion_tokens ?? null, finishReason: finish }
         } catch (e) {
             const change = tries < 4 && learnFrom(e, q, Math.min(req.maxTokens || 1500, q.maxTokens || Infinity))
             if (!change) throw e

@@ -165,8 +165,8 @@ describe('the engine', () => {
             const r = await ask(USER(org), { question: 'cause?', json: true, maxTokens: 1000, validate: (j) => j.cause ? null : 'no cause' })
             assert.deepEqual(r.json, { cause: 'hpa has no metrics' }); assert.equal(m.seen.length, 3)
             const max = (b) => b.max_tokens ?? b.max_completion_tokens
-            assert.deepEqual(m.seen.map(x => max(x.body)), [1000, 2000, 2000], 'twice the room after the cut-off answer')
-            assert.equal(r.attempts[0].finish, 'length'); assert.match(r.attempts[0].sample, /^\{"summary"/)
+            assert.deepEqual(m.seen.map(x => max(x.body)), [1000, 3000, 3000], 'the cut-off answer is asked again with 3× the room, kept for the next try')
+            assert.equal(r.attempts[0].code, 'EMPTY')
         } finally { m.close() }
     })
 

@@ -48,6 +48,12 @@ before(async () => {
                 case 'tiny-local':   // a 4K-context local model
                     if ((j.max_tokens || 0) + 900 > 4096) return bad(res, `This model's maximum context length is 4096 tokens. However, you requested ${j.max_tokens + 900} tokens (900 in the messages, ${j.max_tokens} in the completion).`)
                     return ok(res, j, 'small but fine')
+                case 'deep-thinker': {   // a free reasoning model (prod: nemotron): thinks ~1500 tokens before it answers
+                    const room = j.max_tokens ?? j.max_completion_tokens
+                    res.writeHead(200, { 'content-type': 'application/json' })
+                    if (room < 1500) return res.end(JSON.stringify({ model: j.model, choices: [{ message: { content: room < 1000 ? null : '{"summary":"cut', reasoning: '…' }, finish_reason: 'length' }] }))
+                    return res.end(JSON.stringify({ model: j.model, choices: [{ message: { content: '{"summary":"ok"}' }, finish_reason: 'stop' }] }))
+                }
                 case 'no-stream':    // a server without streaming
                     if (j.stream) return bad(res, 'stream is not supported by this server', 501)
                     return ok(res, j, 'whole answer at once')
@@ -64,6 +70,23 @@ beforeEach(() => { calls.length = 0; _resetQuirks() })
 
 const engine = (model) => ({ kind: 'openai', baseUrl: `${base}/v1`, model })
 const ask = (model, extra = {}) => chat(engine(model), 'k', { system: 's', messages: [{ role: 'user', content: 'hi' }], maxTokens: 8000, ...extra })
+
+test('a reasoning model that spends the budget thinking (no answer, or JSON cut off): more room, remembered', async () => {
+    const r = await ask('deep-thinker', { maxTokens: 700, json: true })
+    assert.equal(r.text, '{"summary":"ok"}')
+    assert.deepEqual(calls.map(c => c.body.max_tokens), [700, 2100], 'empty at 700 → 3× the room')
+    calls.length = 0
+    await ask('deep-thinker', { maxTokens: 700, json: true })
+    assert.deepEqual(calls.map(c => c.body.max_tokens), [2100], 'the next question starts with the room it needed')
+    // a JSON answer cut off is not passed on as the answer either
+    _resetQuirks(); calls.length = 0
+    assert.equal((await ask('deep-thinker', { maxTokens: 1200, json: true })).text, '{"summary":"ok"}')
+    assert.deepEqual(calls.map(c => c.body.max_tokens), [1200, 3600])
+    // never past the cap: what is still empty at 8000 is the engine's answer (EMPTY)
+    _resetQuirks(); calls.length = 0
+    assert.equal((await ask('deep-thinker', { maxTokens: 8000, json: true })).text, '{"summary":"ok"}')
+    assert.equal(calls.length, 1)
+})
 
 test('GPT-5 / o-series: max_completion_tokens and no temperature from the first request', async () => {
     const parts = []
