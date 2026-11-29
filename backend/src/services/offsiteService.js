@@ -1,5 +1,5 @@
 import { automationEngine } from './automationEngine.js'
-import { etcdBackupService, ETCD_RETENTION_DAYS } from './etcdBackupService.js'
+import { etcdBackupService, ETCD_RETENTION_DAYS, snapshotTime } from './etcdBackupService.js'
 import { PROVIDERS } from './offsiteStore.js'
 import { presign } from '../utils/s3presign.js'
 
@@ -83,11 +83,8 @@ function parseResult(r) {
 const folderOf = (target, clusterId) => [target.prefix, clusterId].filter(Boolean).join('/')
 const bundleName = (snapshot) => snapshot.replace(/\.db$/, '.tar.gz.enc')
 
-// Age from the bundle name (etcd-<kind>-YYYYmmdd-HHMMSS…), not storage metadata
-function bundleTime(name) {
-    const m = name.match(/(\d{4})(\d{2})(\d{2})-(\d{2})(\d{2})(\d{2})/)
-    return m ? Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +m[6]) : null
-}
+// Age from the bundle name (etcd-<kind>-YYYYmmdd-HHMMSS-UTC±hhmm…), not storage metadata
+const bundleTime = snapshotTime
 
 /**
  * Storage that runs ON the cluster being backed up (e.g. its own S3 add-on)

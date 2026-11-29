@@ -1,5 +1,7 @@
 // 45-day track of etcd snapshots: one marker per snapshot, colored by kind,
 // ringed when verified, hollow when it exists only offsite. Click = select.
+import { fmtSnapshotTime } from './snapshotTime'
+
 const DAY = 24 * 60 * 60 * 1000
 
 export const KIND_COLORS = {
@@ -32,8 +34,8 @@ export default function SnapshotTimeline({ snapshots, selected, onSelect, days =
                     const isSel = s.filename === selected
                     return (
                         <button key={s.filename} onClick={() => onSelect(s.filename)}
-                            title={`${new Date(s.created).toLocaleString()} — ${c.label}${s.offsiteOnly ? ' (offsite only)' : s.verified ? ' · verified' : ''}`}
-                            aria-label={`${c.label} snapshot ${new Date(s.created).toLocaleString()}`}
+                            title={`${fmtSnapshotTime(s.created)} — ${c.label}${s.offsiteOnly ? ' (offsite only)' : s.verified ? ' · verified' : ''}`}
+                            aria-label={`${c.label} snapshot ${fmtSnapshotTime(s.created)}`}
                             className={`absolute top-1/2 -translate-x-1/2 -translate-y-1/2 rounded-full transition-all duration-200 hover:scale-150 focus:outline-none
                                 ${isSel ? `w-4 h-4 ring-4 ${c.ring} z-10` : 'w-2.5 h-2.5'}
                                 ${s.offsiteOnly ? `border-2 border-sky-400 bg-slate-950` : c.dot}

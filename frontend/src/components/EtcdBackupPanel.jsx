@@ -7,6 +7,7 @@ import RecoverWizard from './backups/RecoverWizard'
 import JobProgress from './backups/JobProgress'
 import { useEtcdJob, startJob } from './backups/useEtcdJob'
 import SnapshotTimeline, { KIND_COLORS } from './backups/SnapshotTimeline'
+import { snapshotTime, fmtSnapshotTime } from './backups/snapshotTime'
 import {
     Database, RefreshCw, Loader2, ShieldCheck, HardDriveDownload,
     RotateCcw, AlertTriangle, Clock, Zap, Lock, Info, CheckCircle2,
@@ -22,11 +23,7 @@ function fmtBytes(b) {
 
 const DAY_MS = 24 * 60 * 60 * 1000
 
-function fmtWhen(iso) {
-    return new Date(iso).toLocaleString(undefined, {
-        weekday: 'short', day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit'
-    })
-}
+const fmtWhen = (iso) => fmtSnapshotTime(iso, { weekday: 'short' })
 
 function fmtAgo(iso) {
     const diff = Date.now() - new Date(iso).getTime()
@@ -48,11 +45,8 @@ const TYPES = {
 }
 const typeOf = (b) => TYPES[b.type] || (b.auto ? TYPES['pre-upgrade'] : TYPES.manual)
 const typeFromName = (n) => /pre-upgrade/.test(n) ? 'pre-upgrade' : /pre-restore/.test(n) ? 'pre-restore' : /-manual-/.test(n) ? 'manual' : 'other'
-// etcd-<kind>-YYYYmmdd-HHMMSS → Date (node local time; good enough for offsite-only entries)
-function timeFromName(n) {
-    const m = n.match(/(\d{4})(\d{2})(\d{2})-(\d{2})(\d{2})(\d{2})/)
-    return m ? new Date(Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +m[6])).toISOString() : new Date(0).toISOString()
-}
+// offsite-only entries have no file date: the time in the name
+const timeFromName = (n) => (snapshotTime(n) || new Date(0)).toISOString()
 
 // Group snapshots by age for the dropdown (list is already newest-first)
 function groupByAge(backups) {

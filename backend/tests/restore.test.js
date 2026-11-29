@@ -14,7 +14,7 @@ process.env.APP_SECRET = 'test-secret'
 
 const { computePreview, parseKey } = await import('../src/services/restorePreview.js')
 const { etcdJobs } = await import('../src/services/etcdJobs.js')
-const { snapshotType, SNAPSHOT_RE } = await import('../src/services/etcdBackupService.js')
+const { snapshotType, snapshotTime, SNAPSHOT_RE } = await import('../src/services/etcdBackupService.js')
 const { volumeBackupService, summarizeBackup } = await import('../src/services/volumeBackupService.js')
 const { volumeBackupStore } = await import('../src/services/volumeBackupStore.js')
 
@@ -76,13 +76,20 @@ test('snapshot names: types and the strict filename rule', () => {
     assert.equal(snapshotType('etcd-pre-restore-20260101-010101.db'), 'pre-restore')
     assert.equal(snapshotType('etcd-manual-20260101-010101.db'), 'manual')
     for (const bad of ['../x.db', 'a b.db', 'x.db;rm', 'x', '$(id).db', 'x/y.db']) assert.equal(SNAPSHOT_RE.test(bad), false, bad)
-    // the time in the name is read back as UTC (offsite retention, the page) — a
-    // node in another time zone must not name snapshots in its local time
+    // the name carries the node's own time AND its offset, so the moment is
+    // exact whatever time zone the node (or the viewer) is in
     for (const f of ['etcd-backup-node.sh', 'upgrade-cluster.sh']) {
         const src = fs.readFileSync(path.join(import.meta.dirname, '../src/automation', f), 'utf8')
-        assert.match(src, /etcd-[^"]*\$\(date -u \+%Y%m%d-%H%M%S\)\.db/, f)
-        assert.doesNotMatch(src, /\$\(date \+%Y%m%d-%H%M%S\)\.db/, f)
+        assert.match(src, /etcd-[^"]*\$\(date \+%Y%m%d-%H%M%S-UTC%z \| tr -d \+\)\.db/, f)
     }
+    const at = Date.UTC(2026, 10, 29, 15, 35, 40)
+    assert.equal(snapshotTime('etcd-manual-20261129-210540-UTC0530.db'), at, 'IST node')
+    assert.equal(snapshotTime('etcd-manual-20261129-073540-UTC-0800.db'), at, 'UTC-8 node')
+    assert.equal(snapshotTime('etcd-pre-upgrade-20261129-153540-UTC0000.db'), at, 'UTC node')
+    assert.equal(snapshotTime('etcd-manual-20261129-153540.tar.gz.enc'), at, 'no offset (older names) = UTC')
+    assert.equal(snapshotTime('etcd-manual-20261129-210540-UTC0530.tar.gz.enc'), at, 'offsite bundle')
+    assert.equal(snapshotTime('nothing.db'), null)
+    assert.ok(SNAPSHOT_RE.test('etcd-manual-20261129-073540-UTC-0800.db'))
 })
 
 test('jobs: one at a time per cluster, result / error / progress kept', async () => {

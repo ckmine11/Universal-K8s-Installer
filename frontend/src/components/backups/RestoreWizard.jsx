@@ -4,6 +4,7 @@ import { apiFetch } from '../../context/AuthContext'
 import JobProgress from './JobProgress'
 import { explorerResourceLink } from '../explorer/explorerLinks'
 import { useEtcdJob, startJob } from './useEtcdJob'
+import { fmtSnapshotTime } from './snapshotTime'
 import {
     X, Loader2, AlertTriangle, RotateCcw, Trash2, Undo2, PencilLine, ShieldCheck,
     ChevronDown, ChevronRight, Eye, RefreshCw, Info
@@ -12,7 +13,7 @@ import {
 const SYSTEM_NS = new Set(['kube-system', 'kube-public', 'kube-node-lease', 'kube-flannel', 'calico-system', 'tigera-operator'])
 
 function fmtWhen(iso) {
-    return iso ? new Date(iso).toLocaleString(undefined, { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : ''
+    return iso ? fmtSnapshotTime(iso) : ''
 }
 
 // One list of objects (removed / back / reverted), app objects first, system ones folded

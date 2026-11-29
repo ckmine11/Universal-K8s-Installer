@@ -38,6 +38,16 @@ async function run(ssh, cmd, opts) {
     }
 }
 
+// When a snapshot was taken (ms), from its name: etcd-<kind>-YYYYmmdd-HHMMSS-UTC±hhmm
+// is the node's own time and its offset ("-UTC0530" = +05:30, "-UTC-0800");
+// a name without an offset is UTC. null when the name has no time.
+export function snapshotTime(name) {
+    const m = String(name || '').match(/(\d{4})(\d{2})(\d{2})-(\d{2})(\d{2})(\d{2})(?:-UTC(-?)(\d{2})(\d{2}))?/)
+    if (!m) return null
+    const offset = m[8] ? (m[7] ? -1 : 1) * (+m[8] * 60 + +m[9]) : 0
+    return Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +m[6]) - offset * 60000
+}
+
 // pre-upgrade | pre-restore | manual | other — from the snapshot file name
 export function snapshotType(filename) {
     if (/pre-upgrade/.test(filename)) return 'pre-upgrade'
