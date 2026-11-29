@@ -219,7 +219,7 @@ Cluster → **GitOps** lists Argo CD Applications and Flux Kustomizations / Helm
 
 ## 12. Security, certificates and metrics
 
-- **Security** — Trivy Operator findings per workload, with the fixed versions; alerts for new fixable critical CVEs; External Secrets sync status.
+- **Security** — a dashboard of the Trivy Operator: is the scanner working (running, scans waiting / failed, newest scan), what to fix first (image updates with the package versions that remove the most critical / high CVEs), vulnerabilities by workload, image and CVE, misconfigurations and RBAC risks with the fix, secrets left in images (counts only). **Download** → CSV (vulnerabilities, images, misconfigurations, RBAC, secrets) for every plan, a PDF security report on Pro. Alerts for new fixable critical CVEs (Pro); External Secrets sync status.
 - **Certificates** — cert-manager certificates (expired, failing, expiring within 14 days first), issuers, stuck ACME challenges; **Renew now**; alerts at 14 / 7 / 3 / 1 days.
 - **Delivery** — DORA: deployment frequency, change failure rate, recovery time, lead time for changes.
 

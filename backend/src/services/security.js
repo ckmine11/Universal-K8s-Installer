@@ -1,10 +1,12 @@
 // Security view: what the Trivy Operator found in a cluster — image
 // vulnerabilities per workload (critical / high with the package and the fixed
-// version) and misconfigurations — read from its reports, never re-scanned here.
+// version), misconfigurations and RBAC risks (with Trivy's fix), secrets left
+// in images (counts only), and whether the scanner itself is working — read
+// from its reports, never re-scanned here.
 //
-// Only CRITICAL and HIGH vulnerabilities are listed one by one (with counts for
-// the rest), so a big cluster's reports stay small to read. Exposed-secret
-// reports are never read: their findings quote the secret.
+// Only CRITICAL and HIGH vulnerabilities / checks are listed one by one (with
+// counts for the rest), so a big cluster's reports stay small to read. Of the
+// exposed-secret reports only the counts are read: their findings quote the secret.
 import { crdSection, splitSections, listError, KUBECTL } from './kubeList.js'
 
 const TAG = 'KZSEC'
@@ -15,17 +17,30 @@ const L = (k) => `{.metadata.labels.trivy-operator\\.${k.replace(/\./g, '\\.')}}
 const each = (path, sev, fields) => ['CRITICAL', 'HIGH'].map(s => `{range ${path}[?(@.severity=="${s}")]}${sev}${T}${fields.join(T)}${N}{end}`).join('')
 
 const VULN_PATH = `jsonpath='{range .items[*]}R${T}{.metadata.namespace}${T}{.metadata.name}${T}${L('resource.kind')}${T}${L('resource.name')}${T}${L('container.name')}${T}{.report.registry.server}${T}{.report.artifact.repository}${T}{.report.artifact.tag}${T}{.report.summary.criticalCount}${T}{.report.summary.highCount}${T}{.report.summary.mediumCount}${T}{.report.summary.lowCount}${T}{.report.updateTimestamp}${N}${each('.report.vulnerabilities', 'V', ['{.severity}', '{.vulnerabilityID}', '{.resource}', '{.installedVersion}', '{.fixedVersion}', '{.score}', '{.title}'])}{end}'`
-const AUDIT_PATH = `jsonpath='{range .items[*]}C${T}{.metadata.namespace}${T}${L('resource.kind')}${T}${L('resource.name')}${T}{.report.summary.criticalCount}${T}{.report.summary.highCount}${T}{.report.summary.mediumCount}${T}{.report.summary.lowCount}${N}${each('.report.checks', 'K', ['{.severity}', '{.checkID}', '{.success}', '{.title}'])}{end}'`
+// a check line K, then its fix on an F line (Trivy's remediation text)
+const checks = ['CRITICAL', 'HIGH'].map(s => `{range .report.checks[?(@.severity=="${s}")]}K${T}{.severity}${T}{.checkID}${T}{.success}${T}{.title}${N}F${T}{.remediation}${N}{end}`).join('')
+// configuration (C) and RBAC (B) reports: namespace, kind, name, counts, then the failed checks
+const checkPath = (row) => `jsonpath='{range .items[*]}${row}${T}{.metadata.namespace}${T}${L('resource.kind')}${T}${L('resource.name')}${T}{.report.summary.criticalCount}${T}{.report.summary.highCount}${T}{.report.summary.mediumCount}${T}{.report.summary.lowCount}${N}${checks}{end}'`
+const AUDIT_PATH = checkPath('C')
+const RBAC_PATH = checkPath('B')
+// exposed secrets: where and how many — never the findings (they quote the secret)
+const SECRET_PATH = `jsonpath='{range .items[*]}S${T}{.metadata.namespace}${T}${L('resource.kind')}${T}${L('resource.name')}${T}${L('container.name')}${T}{.report.registry.server}${T}{.report.artifact.repository}${T}{.report.artifact.tag}${T}{.report.summary.criticalCount}${T}{.report.summary.highCount}${T}{.report.summary.mediumCount}${T}{.report.summary.lowCount}${N}{end}'`
 
 // Pending pods (name, since, why not scheduled): a Trivy scan pod that cannot
 // start means no results — "0 vulnerabilities" would then look safe but is not.
 const PENDING_PATH = `jsonpath='{range .items[*]}{.metadata.namespace}${T}{.metadata.name}${T}{.metadata.creationTimestamp}${T}{range .status.conditions[?(@.type=="PodScheduled")]}{.message}{end}${N}{end}'`
-// Deployments (namespace, name, ready, wanted) — filtered to trivy-operator
-const OPERATOR_PATH = `jsonpath='{range .items[*]}{.metadata.namespace}${T}{.metadata.name}${T}{.status.readyReplicas}${T}{.spec.replicas}${N}{end}'`
+// Deployments (namespace, name, ready, wanted, image) — filtered to trivy-operator
+const OPERATOR_PATH = `jsonpath='{range .items[*]}{.metadata.namespace}${T}{.metadata.name}${T}{.status.readyReplicas}${T}{.spec.replicas}${T}{.spec.template.spec.containers[0].image}${N}{end}'`
+// every scan pod of the operator (namespace, name, phase, started) — the scanner at work
+const SCANS_PATH = `jsonpath='{range .items[*]}{.metadata.namespace}${T}{.metadata.name}${T}{.status.phase}${T}{.metadata.creationTimestamp}${N}{end}'`
 
 export const SECURITY_SCRIPT = [
     crdSection(TAG, 'VULN', 'vulnerabilityreports.aquasecurity.github.io', `-o ${VULN_PATH}`, 20_000_000),
     crdSection(TAG, 'AUDIT', 'configauditreports.aquasecurity.github.io', `-o ${AUDIT_PATH}`, 8_000_000),
+    crdSection(TAG, 'RBAC', 'rbacassessmentreports.aquasecurity.github.io', `-o ${RBAC_PATH}`, 4_000_000),
+    crdSection(TAG, 'CRBAC', 'clusterrbacassessmentreports.aquasecurity.github.io', `-o ${RBAC_PATH}`, 4_000_000),
+    crdSection(TAG, 'SECRETS', 'exposedsecretreports.aquasecurity.github.io', `-o ${SECRET_PATH}`, 1_000_000),
+    `echo '==${TAG}:SCANS=='; ${KUBECTL} get pods -A -o ${SCANS_PATH} --request-timeout=20s 2>/dev/null | grep -F 'scan-vulnerabilityreport-' | head -c 20000; echo`,
     `echo '==${TAG}:PENDING=='; ${KUBECTL} get pods -A --field-selector=status.phase=Pending -o ${PENDING_PATH} --request-timeout=20s 2>/dev/null | grep -F 'scan-vulnerabilityreport-' | head -c 20000; echo`,
     // Is the operator itself running? Its reports stay after it is gone. Only
     // when Deployments could be listed (no section = unknown, not "stopped").
@@ -85,20 +100,30 @@ export function parseSecurity(out, now = Date.now()) {
     if (s.AUDIT_ERR != null) tools.configAudit = listError(s.AUDIT_ERR, 'configauditreports.aquasecurity.github.io')
     else if (s.AUDIT != null) {
         tools.configAudit = { state: 'ok' }
-        let cur = null
-        for (const line of s.AUDIT.split('\n')) {
-            const f = line.split('\t')
-            if (f[0] === 'C' && f.length >= 8) {
-                const w = workloadOf(f[2], f[3])
-                cur = { namespace: f[1], kind: w.kind, name: w.name, counts: { critical: num(f[4]), high: num(f[5]), medium: num(f[6]), low: num(f[7]) }, checks: [] }
-                audits.push(cur)
-            } else if (f[0] === 'K' && cur && f.length >= 5 && f[3] === 'false' && SEV_RANK[f[1]] != null) {
-                cur.checks.push({ severity: f[1], id: str(f[2], 40), title: str(f.slice(4).join(' '), 200) })
-            }
+        audits.push(...parseChecks(s.AUDIT, 'C'))
+    }
+    // RBAC risks: Roles (namespaced) and ClusterRoles (cluster-wide, namespace '')
+    const rbac = []
+    if (s.RBAC_ERR != null) tools.rbac = listError(s.RBAC_ERR, 'rbacassessmentreports.aquasecurity.github.io')
+    else if (s.RBAC != null) { tools.rbac = { state: 'ok' }; rbac.push(...parseChecks(s.RBAC, 'B', false)) }
+    if (s.CRBAC != null) { tools.rbac ||= { state: 'ok' }; rbac.push(...parseChecks(s.CRBAC, 'B', false).map(r => ({ ...r, namespace: '' }))) }
+    // secrets left in images: where and how many, never what
+    const secrets = []
+    if (s.SECRETS_ERR != null) tools.secrets = listError(s.SECRETS_ERR, 'exposedsecretreports.aquasecurity.github.io')
+    else if (s.SECRETS != null) {
+        tools.secrets = { state: 'ok' }
+        for (const f of s.SECRETS.split('\n').map(l => l.split('\t'))) {
+            if (f[0] !== 'S' || f.length < 12) continue
+            const counts = { critical: num(f[8]), high: num(f[9]), medium: num(f[10]), low: num(f[11]) }
+            if (!counts.critical && !counts.high && !counts.medium && !counts.low) continue
+            const w = workloadOf(f[2], f[3])
+            secrets.push({ namespace: f[1], kind: w.kind, name: w.name, container: str(f[4], 100) || '?', image: str(imageName(f[5], f[6], f[7]), 300), counts })
         }
     }
     tools.vulnerabilities ||= { state: 'missing' }
     tools.configAudit ||= { state: 'missing' }
+    tools.rbac ||= { state: 'missing' }
+    tools.secrets ||= { state: 'missing' }
     // scan pods of trivy-operator that cannot start. trivy-operator deletes a scan
     // job after its timeout (5 min) and makes a new one, so with no result at all
     // 2 minutes pending already counts; with older results, 10 minutes.
@@ -121,7 +146,8 @@ export function parseSecurity(out, now = Date.now()) {
     if (s.OPERATOR != null) {
         const deps = s.OPERATOR.split('\n').map(l => l.split('\t')).filter(f => f.length >= 2 && /(^|-)trivy-operator$/.test(f[1]))
         const running = deps.some(f => num(f[2]) > 0)
-        tools.operator = { running, found: deps.length > 0 }
+        const d = deps.find(f => num(f[2]) > 0) || deps[0]
+        tools.operator = { running, found: deps.length > 0, ...(d ? { namespace: d[0], ready: num(d[2]), wanted: num(d[3]) || 1, version: str((d[4] || '').split(':').pop(), 40) } : {}) }
         if (!running && (reports.length || audits.length)) {
             const why = deps.length ? `its Deployment ${deps[0][0]}/${deps[0][1]} has ${num(deps[0][2])} of ${num(deps[0][3]) || 1} pods ready` : 'it is not installed any more'
             tools.vulnerabilities = { state: 'stopped', message: `The Trivy Operator is not running (${why}). What is shown is from its last scans and is no longer updated — new images and changed workloads are not checked${reports.length ? '' : ', and no image was scanned, so 0 vulnerabilities does not mean safe'}. Repair or reinstall Trivy Operator under Add-ons.` }
@@ -129,7 +155,34 @@ export function parseSecurity(out, now = Date.now()) {
             tools.vulnerabilities = { state: 'missing' }
         }
     }
-    return { reports, audits, tools }
+    // the scanner at work: scan pods by phase (a Failed one is a scan that broke)
+    if (s.SCANS != null) {
+        const pods = s.SCANS.split('\n').map(l => l.split('\t')).filter(f => f.length >= 3 && /^scan-vulnerabilityreport-/.test(f[1]))
+        const by = (p) => pods.filter(f => f[2] === p).length
+        tools.scans = { running: by('Running'), waiting: by('Pending'), failed: by('Failed'), stuck: stuck.length }
+    }
+    return { reports, audits, rbac, secrets, tools }
+}
+
+// configuration / RBAC reports: a row line (C or B), then K (failed check) + F (its fix) lines
+function parseChecks(text, row, toWorkload = true) {
+    const out = []
+    let cur = null, last = null
+    for (const line of String(text || '').split('\n')) {
+        const f = line.split('\t')
+        if (f[0] === row && f.length >= 8) {
+            const w = toWorkload ? workloadOf(f[2], f[3]) : { kind: f[2] || 'Role', name: f[3] || '?' }
+            cur = { namespace: f[1], kind: w.kind, name: w.name, counts: { critical: num(f[4]), high: num(f[5]), medium: num(f[6]), low: num(f[7]) }, checks: [] }
+            out.push(cur); last = null
+        } else if (f[0] === 'K' && cur) {
+            last = null
+            if (f.length >= 5 && f[3] === 'false' && SEV_RANK[f[1]] != null) { last = { severity: f[1], id: str(f[2], 40), title: str(f.slice(4).join(' '), 200) }; cur.checks.push(last) }
+        } else if (f[0] === 'F' && last) {
+            const fix = str(f.slice(1).join(' '), 400)
+            if (fix) last.fix = fix
+        }
+    }
+    return out
 }
 
 const add = (a, b) => { for (const k of ['critical', 'high', 'medium', 'low']) a[k] += b[k] || 0; return a }
@@ -141,7 +194,7 @@ const vulnOrder = (a, b) => SEV_RANK[a.severity] - SEV_RANK[b.severity] || (b.sc
  * Per workload and per CVE, for the page. `match(ns)` limits it to the
  * namespaces a member may see (null = whole cluster).
  */
-export function summarizeSecurity({ reports, audits, tools }, { match = null, maxVulns = 40, maxCves = 100 } = {}) {
+export function summarizeSecurity({ reports, audits, rbac = [], secrets = [], tools }, { match = null, maxVulns = 40, maxCves = 100 } = {}) {
     const ok = (ns) => !match || match(ns)
     // newest report per workload container (old ReplicaSets keep theirs for a while)
     const latest = new Map()
@@ -190,13 +243,65 @@ export function summarizeSecurity({ reports, audits, tools }, { match = null, ma
         id: c.id, severity: c.severity, score: c.score, title: c.title,
         packages: [...c.packages].slice(0, 5), fixed: [...c.fixed].slice(0, 3), workloads: c.workloads.size, images: [...c.images].slice(0, 5)
     })).sort((a, b) => vulnOrder(a, b) || b.workloads - a.workloads)
+    const imageList = imagesOf(latest.values())
+    // RBAC: a member limited to namespaces sees their Roles, not cluster-wide ClusterRoles
+    const rbacList = (rbac || []).filter(r => r.namespace ? ok(r.namespace) : !match).filter(r => findings(r.counts))
+        .map(r => ({ ...r, checks: r.checks.sort(vulnOrder).slice(0, 20) })).sort(byRisk)
+    const secretList = (secrets || []).filter(x => ok(x.namespace)).sort(byRisk)
     return {
         tools,
         totals: { ...totals, images: images.size, workloads: list.filter(w => w.containers.length).length, cves: cveList.length, fixableCves: cveList.filter(c => c.fixed.length).length },
         misconfig: { ...misconfig, workloads: list.filter(w => w.misconfig && (w.misconfig.counts.critical || w.misconfig.counts.high)).length },
+        rbacTotals: { ...rbacList.reduce((t, r) => add(t, r.counts), zero()), roles: rbacList.length },
         workloads: list, cves: cveList.slice(0, maxCves), cveTotal: cveList.length,
+        images: imageList,
+        // what to do first: the image updates that remove the most critical / high CVEs
+        fixFirst: imageList.filter(i => i.fixableCritical || i.fixableHigh).slice(0, 10),
+        rbac: rbacList, secrets: secretList,
         newestReport: list.reduce((m, w) => (w.updatedAt || '') > (m || '') ? w.updatedAt : m, null)
     }
+}
+
+/**
+ * Per image (one image can run in many workloads): its counts, where it runs,
+ * and the package upgrades that fix its critical / high CVEs — updating the
+ * image (or rebuilding it on a newer base) fixes every workload that runs it.
+ */
+function imagesOf(reports) {
+    const by = new Map()
+    for (const r of reports) {
+        if (!r.image) continue
+        const i = by.get(r.image) || { image: r.image, counts: null, updatedAt: null, workloads: new Set(), cves: new Map() }
+        // the image's counts are the same in every report of it: keep the newest
+        if (!i.updatedAt || (r.updatedAt || '') >= i.updatedAt) { i.counts = r.counts; i.updatedAt = r.updatedAt }
+        i.workloads.add(`${r.namespace}/${r.kind}/${r.name}`)
+        for (const v of r.vulns) if (!i.cves.has(`${v.id}|${v.pkg}`)) i.cves.set(`${v.id}|${v.pkg}`, v)
+        by.set(r.image, i)
+    }
+    return [...by.values()].map(i => {
+        const vulns = [...i.cves.values()]
+        const upgrades = new Map()   // package → { installed, fixed, critical, high, cves }
+        for (const v of vulns.filter(v => v.fixed)) {
+            const u = upgrades.get(v.pkg) || { pkg: v.pkg, installed: v.installed, fixed: v.fixed, critical: 0, high: 0, cves: [] }
+            u[v.severity === 'CRITICAL' ? 'critical' : 'high']++
+            if (u.cves.length < 5) u.cves.push(v.id)
+            // the highest "fixed in" version fixes them all. "1.2.12, 1.3.1" = fixed on
+            // each branch: the first (the nearest upgrade) counts
+            const first = (x) => String(x).split(/,\s*/)[0]
+            u.fixed = first(u.fixed)
+            if (first(v.fixed).localeCompare(u.fixed, undefined, { numeric: true }) > 0) u.fixed = first(v.fixed)
+            upgrades.set(v.pkg, u)
+        }
+        const fixes = [...upgrades.values()].sort((a, b) => b.critical - a.critical || b.high - a.high || a.pkg.localeCompare(b.pkg))
+        return {
+            image: i.image, counts: i.counts, updatedAt: i.updatedAt,
+            workloads: [...i.workloads].slice(0, 20), workloadCount: i.workloads.size,
+            fixableCritical: vulns.filter(v => v.fixed && v.severity === 'CRITICAL').length,
+            fixableHigh: vulns.filter(v => v.fixed && v.severity === 'HIGH').length,
+            unfixed: vulns.filter(v => !v.fixed).length,
+            fixes: fixes.slice(0, 15), fixCount: fixes.length
+        }
+    }).sort((a, b) => b.fixableCritical - a.fixableCritical || b.counts.critical - a.counts.critical || b.fixableHigh - a.fixableHigh || b.counts.high - a.counts.high || a.image.localeCompare(b.image))
 }
 
 const cache = new Map()   // clusterId → { at, value }

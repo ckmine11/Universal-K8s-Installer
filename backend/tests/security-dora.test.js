@@ -49,7 +49,7 @@ describe('Trivy reports', () => {
     const parsed = sec.parseSecurity(SEC_OUT)
 
     test('reports per container; ReplicaSets shown as their Deployment; images readable', () => {
-        assert.deepEqual(parsed.tools, { vulnerabilities: { state: 'ok' }, configAudit: { state: 'ok' } })
+        assert.deepEqual(parsed.tools, { vulnerabilities: { state: 'ok' }, configAudit: { state: 'ok' }, rbac: { state: 'missing' }, secrets: { state: 'missing' } })
         const web = parsed.reports.find(r => r.name === 'web' && r.image === 'nginx:1.25')
         assert.equal(web.kind, 'Deployment'); assert.equal(web.container, 'web')
         assert.deepEqual(web.counts, { critical: 1, high: 1, medium: 4, low: 9 })
@@ -92,7 +92,7 @@ describe('Trivy reports', () => {
 
     test('Trivy not installed, or not readable', () => {
         const none = sec.parseSecurity('==KZSEC:VULN_ERR==\nerror: the server doesn\'t have a resource type "vulnerabilityreports"\n==KZSEC:AUDIT_ERR==\nerror: the server doesn\'t have a resource type "x"\n==KZSEC:END==')
-        assert.deepEqual(none.tools, { vulnerabilities: { state: 'missing' }, configAudit: { state: 'missing' } })
+        assert.deepEqual(none.tools, { vulnerabilities: { state: 'missing' }, configAudit: { state: 'missing' }, rbac: { state: 'missing' }, secrets: { state: 'missing' } })
         const denied = sec.parseSecurity('==KZSEC:VULN_ERR==\nError from server (Forbidden): vulnerabilityreports.aquasecurity.github.io is forbidden\n==KZSEC:AUDIT==\n\n==KZSEC:END==')
         assert.equal(denied.tools.vulnerabilities.state, 'forbidden'); assert.equal(denied.tools.configAudit.state, 'ok')
     })
@@ -146,8 +146,11 @@ describe('Trivy reports', () => {
         assert.ok(s.workloads.some(w => w.kind === 'Service' && w.name === 'lb'), 'a failed low check still shows')
     })
 
-    test('the script reads the two report kinds only — never exposed-secret reports, never writes', () => {
-        assert.equal(/exposedsecret|get secrets?\b/i.test(sec.SECURITY_SCRIPT), false)
+    test('the script never reads a secret (exposed-secret reports: counts only), never writes', () => {
+        assert.equal(/get secrets?\b/i.test(sec.SECURITY_SCRIPT), false)
+        // of an exposed-secret report only its labels, image and summary counts leave the node
+        const part = sec.SECURITY_SCRIPT.split('exposedsecretreports')[2]
+        assert.ok(part, 'exposed-secret reports are counted'); assert.equal(/\.report\.secrets|\.match\b/.test(part.split('==KZSEC:SCANS')[0]), false)
         assert.equal(/\b(patch|annotate|apply|delete|edit|create|replace)\b/.test(sec.SECURITY_SCRIPT), false)
         assert.match(sec.SECURITY_SCRIPT, /vulnerabilityreports\.aquasecurity\.github\.io/)
         assert.match(sec.SECURITY_SCRIPT, /\[\?\(@\.severity=="CRITICAL"\)\]/)
@@ -330,6 +333,36 @@ describe('API: who sees security and DORA', () => {
             assert.equal((await post('custom', '/api/clusters/s1/badges/seen', { kind: 'security' })).status, 403)
             assert.equal((await post('stranger', '/api/clusters/s1/badges/seen', { kind: 'security' })).status, 404)
         } finally { cert._test.useConnect(null) }
+    })
+
+    test('exports: CSV for every plan (only the member\'s namespaces), the PDF report on Pro', async () => {
+        const raw = async (who, p) => { const r = await fetch(base + p, { headers: { 'x-test-user': who } }); return { status: r.status, type: r.headers.get('content-type'), disp: r.headers.get('content-disposition'), buf: Buffer.from(await r.arrayBuffer()) } }
+        const v = await raw('viewer', '/api/clusters/s1/security/export.csv?kind=vulnerabilities')
+        assert.equal(v.status, 200); assert.match(v.type, /text\/csv/); assert.match(v.disp, /attachment; filename="kubeez-security-vulnerabilities-prod-\d{4}-\d\d-\d\d\.csv"/)
+        const text = v.buf.toString('utf8')
+        assert.match(text, /^﻿namespace,kind,workload,container,image,severity,cve/)
+        assert.match(text, /"shop","Deployment","web","web","nginx:1\.25","HIGH","CVE-2026-2","7\.5","libssl3","3\.0\.1","3\.0\.9"/)
+        assert.match(text, /"zlib","1\.2","no fix yet"/)
+        assert.match(text, /https:\/\/nvd\.nist\.gov\/vuln\/detail\/CVE-2026-1/)
+        const scoped = (await raw('scoped', '/api/clusters/s1/security/export.csv?kind=vulnerabilities')).buf.toString('utf8')
+        assert.equal(/"team-b"|"db"/.test(scoped), false, 'only the shop namespace'); assert.match(scoped, /"shop"/)
+        assert.match((await raw('admin', '/api/clusters/s1/security/export.csv?kind=images')).buf.toString('utf8'), /"nginx:1\.25","1","1","4","9","0","1","1","shop\/Deployment\/web","libssl3 3\.0\.1 -> 3\.0\.9"/)
+        assert.match((await raw('admin', '/api/clusters/s1/security/export.csv?kind=misconfigurations')).buf.toString('utf8'), /"shop","Deployment","web","HIGH","KSV017","Privileged container"/)
+        assert.equal((await get('admin', '/api/clusters/s1/security/export.csv?kind=passwords')).status, 400)
+        assert.equal((await get('custom', '/api/clusters/s1/security/export.csv')).status, 403)
+        assert.equal((await get('stranger', '/api/clusters/s1/security/export.csv')).status, 404)
+        // PDF: Free → 402 with the upgrade answer; Pro → a PDF
+        const free = await get('admin', '/api/clusters/s1/security/report.pdf')
+        assert.equal(free.status, 402); assert.equal(free.data.feature, 'securityReports')
+        const { authService } = await import('../src/services/authService.js')
+        const prev = authService.getOrgPlan
+        authService.getOrgPlan = (o) => o === 'org-s' ? 'PRO' : prev.call(authService, o)
+        try {
+            const pdf = await raw('admin', '/api/clusters/s1/security/report.pdf')
+            assert.equal(pdf.status, 200); assert.equal(pdf.type, 'application/pdf'); assert.equal(pdf.buf.subarray(0, 5).toString(), '%PDF-')
+            assert.match(pdf.disp, /kubeez-security-report-prod-/); assert.ok(pdf.buf.length > 3000)
+            assert.equal((await get('custom', '/api/clusters/s1/security/report.pdf')).status, 403)
+        } finally { authService.getOrgPlan = prev }
     })
 
     test('a cluster that does not answer is an error, not an empty report', async () => {

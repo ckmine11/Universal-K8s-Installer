@@ -6,6 +6,9 @@ import { canAccessResource } from '../utils/access.js'
 import { clusterStore } from '../services/clusterStore.js'
 import { incidentDetector } from '../services/incidentDetector.js'
 import { readSecurity, summarizeSecurity } from '../services/security.js'
+import { securityCsv, securityPdf, CSV_KINDS } from '../services/securityReport.js'
+import { addonSettingsStore } from '../services/addonSettings.js'
+import { auditLog } from '../services/auditLog.js'
 import { readRollouts, computeDora } from '../services/dora.js'
 import { leadTimes } from '../services/leadTime.js'
 import { readCosts, DEFAULT_RATES } from '../services/costs.js'
@@ -14,7 +17,9 @@ import { clusterBadges, currentProblemKeys } from '../services/clusterBadges.js'
 import { badgeSeen } from '../services/badgeSeen.js'
 
 // Read-only reports of one cluster (mounted at /api/clusters):
-//   GET /:id/security          Trivy: vulnerabilities and misconfigurations per workload
+//   GET /:id/security          Trivy: vulnerabilities, misconfigurations, RBAC risks, secrets in images, the scanner's state
+//   GET /:id/security/export.csv?kind=   the same as CSV (vulnerabilities | images | misconfigurations | rbac | secrets)
+//   GET /:id/security/report.pdf         the security report as PDF (Pro)
 //   GET /:id/dora?days=&platform=1   DORA delivery metrics
 //   GET /:id/badges            sidebar counts (critical CVEs, certificates needing attention) not seen yet, from the last reads
 //   POST /:id/badges/seen      { kind } — the person opened that tab: what is there now counts as seen
@@ -35,13 +40,52 @@ async function visibleCluster(req, res) {
 }
 const matcherFor = (user, cluster) => { const nss = accessOn(user, cluster).namespaces; return nss ? (ns) => nsMatches(nss, ns) : null }
 
+// the scanner's settings as KubeEZ last applied them (null: installed elsewhere)
+const scannerSettings = (cluster) => addonSettingsStore.get(cluster.id, 'trivy-operator')?.applied?.settings || null
+
 router.get('/:id/security', requirePermission('security:view'), async (req, res) => {
     const cluster = await visibleCluster(req, res)
     if (!cluster) return
     try {
         const r = await withTimeout(readSecurity(cluster, { fresh: req.query.fresh === '1' }), 160e3, 'The cluster did not answer in time')
         const match = matcherFor(req.user, cluster)
-        res.json({ ...summarizeSecurity(r, { match }), at: r.at, limited: !!match })
+        res.json({ ...summarizeSecurity(r, { match }), at: r.at, limited: !!match, scanner: { settings: scannerSettings(cluster), rescanHours: 24 } })
+    } catch (e) { fail(res, e) }
+})
+
+// Everything (not only the first 40 per workload), for a file
+async function fullSummary(req, res) {
+    const cluster = await visibleCluster(req, res)
+    if (!cluster) return null
+    const r = await withTimeout(readSecurity(cluster), 160e3, 'The cluster did not answer in time')
+    const match = matcherFor(req.user, cluster)
+    return { cluster, r, match, s: summarizeSecurity(r, { match, maxVulns: Infinity, maxCves: Infinity }) }
+}
+const fileName = (cluster, what, ext) => `kubeez-${what}-${String(cluster.clusterName || cluster.id).replace(/[^A-Za-z0-9._-]/g, '_')}-${new Date().toISOString().slice(0, 10)}.${ext}`
+
+// CSV per kind: vulnerabilities | images | misconfigurations | rbac | secrets
+router.get('/:id/security/export.csv', requirePermission('security:view'), async (req, res) => {
+    const kind = String(req.query.kind || 'vulnerabilities')
+    if (!CSV_KINDS.includes(kind)) return res.status(400).json({ error: `kind: ${CSV_KINDS.join(', ')}` })
+    try {
+        const x = await fullSummary(req, res); if (!x) return
+        const body = securityCsv(x.s, kind)
+        auditLog.record({ orgId: req.user.orgId, actor: req.user, ip: req.ip, action: 'security.exported', target: { clusterId: x.cluster.id, clusterName: x.cluster.clusterName }, detail: `${kind} (CSV)` })
+        res.setHeader('Content-Type', 'text/csv; charset=utf-8')
+        res.setHeader('Content-Disposition', `attachment; filename="${fileName(x.cluster, `security-${kind}`, 'csv')}"`)
+        res.send('﻿' + body)   // BOM: Excel opens it as UTF-8
+    } catch (e) { fail(res, e) }
+})
+
+// The PDF report (Pro)
+router.get('/:id/security/report.pdf', requireFeature('securityReports'), requirePermission('security:view'), async (req, res) => {
+    try {
+        const x = await fullSummary(req, res); if (!x) return
+        const pdf = await securityPdf({ ...x.s, cves: x.s.cves.slice(0, 300) }, { clusterName: x.cluster.clusterName || x.cluster.id, by: req.user.username, at: new Date().toISOString(), limited: !!x.match, settings: scannerSettings(x.cluster) })
+        auditLog.record({ orgId: req.user.orgId, actor: req.user, ip: req.ip, action: 'security.exported', target: { clusterId: x.cluster.id, clusterName: x.cluster.clusterName }, detail: 'report (PDF)' })
+        res.setHeader('Content-Type', 'application/pdf')
+        res.setHeader('Content-Disposition', `attachment; filename="${fileName(x.cluster, 'security-report', 'pdf')}"`)
+        res.send(pdf)
     } catch (e) { fail(res, e) }
 })
 

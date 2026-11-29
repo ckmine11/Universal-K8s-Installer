@@ -1,14 +1,16 @@
-import { useState, useEffect, useCallback } from 'react'
-import { ShieldAlert, RefreshCw, Loader2, AlertTriangle, ChevronDown, ChevronRight, Search, ExternalLink, Wrench } from 'lucide-react'
+import { useState, useEffect, useCallback, useRef } from 'react'
+import { Link } from 'react-router-dom'
+import { ShieldAlert, RefreshCw, Loader2, AlertTriangle, ChevronDown, ChevronRight, Search, ExternalLink, Wrench, Download, FileText, CheckCircle2, XCircle, Activity, Box, KeyRound, Users, Sparkles } from 'lucide-react'
 import { apiFetch } from '../../context/AuthContext'
 import ExternalSecretsCard from './ExternalSecretsCard'
 import { useFeatures, featureUsable, featureIncluded, featuresKnown } from '../../config/features'
 import ProLock from '../ui/ProLock'
 import { markSeen } from '../../utils/badgeSeen'
 
-// Security of one cluster from the Trivy Operator's reports: image
-// vulnerabilities per workload (critical / high listed, with the fixed
-// version) and failed misconfiguration checks. Read-only.
+// Security of one cluster from the Trivy Operator's reports: is the scanner
+// working, what to fix first, image vulnerabilities (per workload, image and
+// CVE, with the fixed version), misconfigurations and RBAC risks (with Trivy's
+// fix), secrets left in images (counts only) — and the same as CSV / PDF.
 const SEV = {
     CRITICAL: { label: 'Critical', chip: 'text-red-300 border-red-400/30 bg-red-500/10' },
     HIGH: { label: 'High', chip: 'text-orange-200 border-orange-400/30 bg-orange-500/10' }
@@ -20,6 +22,7 @@ const ago = (iso) => {
 }
 // public advisory page for a CVE / GHSA id
 const advisory = (id) => /^CVE-\d{4}-\d+$/i.test(id) ? `https://nvd.nist.gov/vuln/detail/${id.toUpperCase()}` : /^GHSA-/i.test(id) ? `https://github.com/advisories/${id}` : null
+const CSV_KINDS = [['vulnerabilities', 'Vulnerabilities (every CVE)'], ['images', 'Images and their fixes'], ['misconfigurations', 'Misconfigurations'], ['rbac', 'RBAC risks'], ['secrets', 'Secrets in images']]
 
 function Counts({ c }) {
     return (
@@ -29,6 +32,29 @@ function Counts({ c }) {
             <span className="rounded-md border border-white/10 px-1.5 py-0.5 text-slate-400">{c.medium} medium</span>
             <span className="rounded-md border border-white/10 px-1.5 py-0.5 text-slate-500">{c.low} low</span>
         </span>
+    )
+}
+
+// critical / high / medium / low as one bar
+function SeverityBar({ c, label }) {
+    const total = c.critical + c.high + c.medium + c.low
+    const parts = [['critical', 'bg-red-500'], ['high', 'bg-orange-400'], ['medium', 'bg-amber-300/80'], ['low', 'bg-slate-500']]
+    return (
+        <div>
+            <div className="flex items-center justify-between text-[11px] text-slate-400 mb-1"><span>{label}</span><span>{total}</span></div>
+            <div className="flex h-2.5 w-full overflow-hidden rounded-full bg-white/5" role="img" aria-label={`${label}: ${c.critical} critical, ${c.high} high, ${c.medium} medium, ${c.low} low`}>
+                {total > 0 && parts.map(([k, cls]) => c[k] > 0 && <span key={k} className={cls} style={{ width: `${(c[k] / total) * 100}%` }} title={`${c[k]} ${k}`} />)}
+            </div>
+        </div>
+    )
+}
+
+function Check({ c }) {
+    return (
+        <li className="text-[11px] text-slate-300">
+            <span className={`rounded-md border px-1.5 py-0.5 font-semibold mr-1.5 ${SEV[c.severity]?.chip}`}>{SEV[c.severity]?.label}</span><span className="font-mono text-slate-400">{c.id}</span> {c.title}
+            {c.fix && <span className="block mt-0.5 ml-1 text-emerald-200/90"><Wrench className="inline w-3 h-3 mr-1" />{c.fix}</span>}
+        </li>
     )
 }
 
@@ -49,41 +75,183 @@ function Vuln({ v }) {
     )
 }
 
-function WorkloadRow({ w }) {
+function Expandable({ head, children }) {
     const [open, setOpen] = useState(false)
-    const mis = w.misconfig?.checks?.length || 0
     return (
         <li className="rounded-xl border border-white/[0.07] bg-white/[0.02] p-3">
             <button onClick={() => setOpen(o => !o)} className="w-full flex flex-wrap items-center gap-3 text-left" aria-expanded={open}>
                 {open ? <ChevronDown className="w-4 h-4 text-slate-500" /> : <ChevronRight className="w-4 h-4 text-slate-500" />}
-                <span className="flex-1 min-w-[200px]">
-                    <span className="block text-sm font-semibold text-white break-all">{w.name} <span className="text-[10px] font-medium text-slate-500">{w.kind} · {w.namespace}</span></span>
-                    <span className="block text-[11px] text-slate-400 font-mono break-all">{w.containers.map(c => c.image).filter(Boolean).join(', ') || '—'}</span>
-                </span>
-                {w.containers.length > 0 && <Counts c={w.counts} />}
-                {w.fixable > 0 && <span className="flex items-center gap-1 text-[11px] text-emerald-300"><Wrench className="w-3 h-3" />{w.fixable} fixable</span>}
-                {mis > 0 && <span className="text-[11px] text-amber-200">{mis} misconfiguration{mis === 1 ? '' : 's'}</span>}
+                {head}
             </button>
-            {open && (
-                <div className="mt-3 ml-7 space-y-3">
-                    {w.vulns.length > 0 ? (
-                        <div>
-                            <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 mb-1.5">Critical and high vulnerabilities{w.vulnCount > w.vulns.length ? ` (first ${w.vulns.length} of ${w.vulnCount})` : ''}</p>
-                            <ul className="space-y-1.5">{w.vulns.map((v, i) => <Vuln key={i} v={v} />)}</ul>
-                        </div>
-                    ) : w.containers.length > 0 && <p className="text-[11px] text-slate-500">No critical or high vulnerabilities.</p>}
-                    {mis > 0 && (
-                        <div>
-                            <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 mb-1.5">Failed checks</p>
-                            <ul className="space-y-1">{w.misconfig.checks.map((c, i) => (
-                                <li key={i} className="text-[11px] text-slate-300"><span className={`rounded-md border px-1.5 py-0.5 font-semibold mr-1.5 ${SEV[c.severity]?.chip}`}>{SEV[c.severity]?.label}</span><span className="font-mono text-slate-400">{c.id}</span> {c.title}</li>
-                            ))}</ul>
-                        </div>
-                    )}
-                    <p className="text-[10px] text-slate-500">Scanned {w.containers.map(c => `${c.container} ${ago(c.updatedAt) || ''}`).join(' · ')}</p>
+            {open && <div className="mt-3 ml-7 space-y-3">{children}</div>}
+        </li>
+    )
+}
+
+function WorkloadRow({ w }) {
+    const mis = w.misconfig?.checks?.length || 0
+    return (
+        <Expandable head={<>
+            <span className="flex-1 min-w-[200px]">
+                <span className="block text-sm font-semibold text-white break-all">{w.name} <span className="text-[10px] font-medium text-slate-500">{w.kind} · {w.namespace}</span></span>
+                <span className="block text-[11px] text-slate-400 font-mono break-all">{w.containers.map(c => c.image).filter(Boolean).join(', ') || '—'}</span>
+            </span>
+            {w.containers.length > 0 && <Counts c={w.counts} />}
+            {w.fixable > 0 && <span className="flex items-center gap-1 text-[11px] text-emerald-300"><Wrench className="w-3 h-3" />{w.fixable} fixable</span>}
+            {mis > 0 && <span className="text-[11px] text-amber-200">{mis} misconfiguration{mis === 1 ? '' : 's'}</span>}
+        </>}>
+            {w.vulns.length > 0 ? (
+                <div>
+                    <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 mb-1.5">Critical and high vulnerabilities{w.vulnCount > w.vulns.length ? ` (first ${w.vulns.length} of ${w.vulnCount} — the CSV has all)` : ''}</p>
+                    <ul className="space-y-1.5">{w.vulns.map((v, i) => <Vuln key={i} v={v} />)}</ul>
+                </div>
+            ) : w.containers.length > 0 && <p className="text-[11px] text-slate-500">No critical or high vulnerabilities.</p>}
+            {mis > 0 && (
+                <div>
+                    <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 mb-1.5">Failed checks and how to fix them</p>
+                    <ul className="space-y-1.5">{w.misconfig.checks.map((c, i) => <Check key={i} c={c} />)}</ul>
                 </div>
             )}
-        </li>
+            {w.containers.length > 0 && <p className="text-[10px] text-slate-500">Scanned {w.containers.map(c => `${c.container} ${ago(c.updatedAt) || ''}`).join(' · ')}</p>}
+        </Expandable>
+    )
+}
+
+function ImageRow({ i }) {
+    return (
+        <Expandable head={<>
+            <span className="flex-1 min-w-[200px]">
+                <span className="block text-sm font-semibold text-white font-mono break-all">{i.image}</span>
+                <span className="block text-[11px] text-slate-500">runs in {i.workloadCount} workload{i.workloadCount === 1 ? '' : 's'}{i.updatedAt ? ` · scanned ${ago(i.updatedAt)}` : ''}</span>
+            </span>
+            <Counts c={i.counts} />
+            {(i.fixableCritical + i.fixableHigh) > 0 && <span className="flex items-center gap-1 text-[11px] text-emerald-300"><Wrench className="w-3 h-3" />{i.fixableCritical + i.fixableHigh} fixable</span>}
+        </>}>
+            {i.fixes.length > 0 ? (
+                <div>
+                    <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 mb-1.5">Package upgrades that fix its critical / high CVEs</p>
+                    <ul className="space-y-1">{i.fixes.map(f => (
+                        <li key={f.pkg} className="text-[11px] text-slate-300"><span className="font-mono">{f.pkg}</span> <span className="font-mono text-slate-500">{f.installed}</span> → <span className="font-mono text-emerald-300">{f.fixed}</span> <span className="text-slate-500">· {f.critical ? `${f.critical} critical ` : ''}{f.high ? `${f.high} high ` : ''}({f.cves.join(', ')})</span></li>
+                    ))}</ul>
+                    {i.fixCount > i.fixes.length && <p className="text-[11px] text-slate-500 mt-1">…and {i.fixCount - i.fixes.length} more (CSV "Images").</p>}
+                    <p className="mt-2 text-[11px] text-slate-400">Fix: use a newer tag of this image that has these versions, or rebuild it on an updated base image — every workload below gets the fix.</p>
+                </div>
+            ) : <p className="text-[11px] text-slate-500">{i.unfixed ? `${i.unfixed} critical / high vulnerabilit${i.unfixed === 1 ? 'y has' : 'ies have'} no fix yet — check again after the next scan.` : 'No critical or high vulnerabilities.'}</p>}
+            <p className="text-[11px] text-slate-500 break-all">Workloads: {i.workloads.join(', ')}{i.workloadCount > i.workloads.length ? ' …' : ''}</p>
+        </Expandable>
+    )
+}
+
+function RoleRow({ r }) {
+    return (
+        <Expandable head={<>
+            <span className="flex-1 min-w-[200px]">
+                <span className="block text-sm font-semibold text-white break-all">{r.name} <span className="text-[10px] font-medium text-slate-500">{r.kind} · {r.namespace || 'cluster-wide'}</span></span>
+            </span>
+            <Counts c={r.counts} />
+        </>}>
+            {r.checks.length ? <ul className="space-y-1.5">{r.checks.map((c, i) => <Check key={i} c={c} />)}</ul> : <p className="text-[11px] text-slate-500">Only medium / low findings.</p>}
+        </Expandable>
+    )
+}
+
+// the scanner itself: running? scanning? when last? what is switched on?
+function ScannerHealth({ data, canInstall, onOpenAddons }) {
+    const tools = data.tools || {}
+    const vt = tools.vulnerabilities || {}, op = tools.operator, sc = tools.scans
+    const st = data.scanner?.settings
+    const bad = ['missing', 'stopped', 'stuck', 'empty', 'forbidden', 'error'].includes(vt.state)
+    const warn = vt.state === 'stale' || sc?.failed > 0
+    const tone = bad ? 'border-red-400/30 bg-red-500/[0.06]' : warn ? 'border-amber-400/30 bg-amber-500/[0.06]' : 'border-emerald-400/25 bg-emerald-500/[0.05]'
+    const Icon = bad ? XCircle : warn ? AlertTriangle : CheckCircle2
+    const on = (k) => st ? st[k] !== false : null
+    const scanners = [['Image vulnerabilities', on('vulnerabilities'), vt.state], ['Misconfigurations', on('configAudit'), tools.configAudit?.state], ['RBAC risks', on('rbac'), tools.rbac?.state], ['Secrets in images', on('secrets'), tools.secrets?.state]]
+    return (
+        <div className={`rounded-xl border p-4 ${tone}`}>
+            <div className="flex flex-wrap items-start gap-3">
+                <Icon className={`w-5 h-5 shrink-0 mt-0.5 ${bad ? 'text-red-300' : warn ? 'text-amber-200' : 'text-emerald-300'}`} />
+                <div className="flex-1 min-w-[220px]">
+                    <p className="text-sm font-semibold text-white">
+                        {vt.state === 'missing' ? 'Scanner not installed' : bad ? 'Scanner is not working' : warn ? 'Scanner needs attention' : 'Scanner is working'}
+                    </p>
+                    <p className="text-[11px] text-slate-300 mt-0.5">
+                        {vt.message || (vt.state === 'missing' ? 'The Trivy Operator is not installed on this cluster, so nothing is scanned.' : `Trivy Operator${op?.version ? ` ${op.version}` : ''}${op ? ` · ${op.ready}/${op.wanted} ready` : ''} — new images are scanned within minutes, every image again every ${data.scanner?.rescanHours || 24} hours.`)}
+                    </p>
+                </div>
+                {(bad || warn) && canInstall && <button onClick={onOpenAddons} className="kz-btn-ghost !py-1.5 !text-xs">Open Add-ons <ExternalLink className="w-3 h-3" /></button>}
+            </div>
+            <div className="mt-3 grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11px]">
+                <div className="rounded-lg bg-black/20 px-2.5 py-2"><p className="text-slate-500">Scans running</p><p className="text-white font-semibold">{sc ? sc.running : '—'}</p></div>
+                <div className="rounded-lg bg-black/20 px-2.5 py-2"><p className="text-slate-500">Waiting to start</p><p className={`font-semibold ${sc?.stuck ? 'text-amber-200' : 'text-white'}`}>{sc ? sc.waiting : '—'}{sc?.stuck ? ` (${sc.stuck} stuck)` : ''}</p></div>
+                <div className="rounded-lg bg-black/20 px-2.5 py-2"><p className="text-slate-500">Failed scans</p><p className={`font-semibold ${sc?.failed ? 'text-red-300' : 'text-white'}`}>{sc ? sc.failed : '—'}</p></div>
+                <div className="rounded-lg bg-black/20 px-2.5 py-2"><p className="text-slate-500">Newest image scan</p><p className="text-white font-semibold">{ago(data.newestReport) || 'none yet'}</p></div>
+            </div>
+            <div className="mt-2 flex flex-wrap gap-1.5 text-[11px]">
+                {scanners.map(([label, enabled, state]) => (
+                    <span key={label} className={`rounded-md border px-2 py-0.5 ${enabled === false ? 'border-white/10 text-slate-500' : state === 'ok' ? 'border-emerald-400/25 text-emerald-200' : 'border-white/10 text-slate-400'}`}
+                        title={enabled === false ? 'switched off in the Trivy Operator settings' : state === 'ok' ? 'reports found' : 'no reports'}>
+                        {enabled === false ? '○' : state === 'ok' ? '●' : '◌'} {label}{enabled === false ? ' (off)' : ''}
+                    </span>
+                ))}
+                {st?.severity && <span className="rounded-md border border-white/10 px-2 py-0.5 text-slate-400">reports {st.severity === 'ALL' ? 'every severity' : `${st.severity.toLowerCase()} and up`}{st.ignoreUnfixed ? ', only with a fix' : ''}</span>}
+            </div>
+        </div>
+    )
+}
+
+// download a file from the API (cookies go along), with the server's file name
+async function download(url, fallback) {
+    const res = await apiFetch(url)
+    if (!res.ok) { const d = await res.json().catch(() => ({})); throw new Error(d.error || `Download failed (${res.status})`) }
+    const blob = await res.blob()
+    const name = /filename="([^"]+)"/.exec(res.headers.get('content-disposition') || '')?.[1] || fallback
+    const href = URL.createObjectURL(blob)
+    const a = document.createElement('a'); a.href = href; a.download = name; a.click()
+    setTimeout(() => URL.revokeObjectURL(href), 5000)
+}
+
+function ExportMenu({ clusterId, disabled }) {
+    const [open, setOpen] = useState(false)
+    const [busy, setBusy] = useState(null)
+    const [err, setErr] = useState(null)
+    const ref = useRef(null)
+    useEffect(() => {
+        if (!open) return
+        const close = (e) => { if (!ref.current?.contains(e.target)) setOpen(false) }
+        document.addEventListener('mousedown', close)
+        return () => document.removeEventListener('mousedown', close)
+    }, [open])
+    const pdfOk = featureUsable('securityReports')
+    const get = async (key, url, name) => {
+        setBusy(key); setErr(null)
+        try { await download(url, name); setOpen(false) } catch (e) { setErr(e.message) } finally { setBusy(null) }
+    }
+    return (
+        <div className="relative" ref={ref}>
+            <button onClick={() => setOpen(o => !o)} disabled={disabled} className="kz-btn-ghost !py-1.5 !text-xs" aria-expanded={open}><Download className="w-3.5 h-3.5" /> Download</button>
+            {open && (
+                <div className="absolute right-0 z-20 mt-1 w-72 rounded-xl border border-white/10 bg-slate-900 p-1.5 shadow-xl">
+                    {pdfOk ? (
+                        <button onClick={() => get('pdf', `/api/clusters/${clusterId}/security/report.pdf`, 'security-report.pdf')} className="w-full flex items-start gap-2 rounded-lg px-2.5 py-2 text-left hover:bg-white/5">
+                            {busy === 'pdf' ? <Loader2 className="w-4 h-4 animate-spin text-blue-300 mt-0.5" /> : <FileText className="w-4 h-4 text-blue-300 mt-0.5" />}
+                            <span><span className="block text-xs font-semibold text-white">Security report (PDF)</span><span className="block text-[11px] text-slate-400">Scanner status, what to fix first, every critical / high finding with its fix</span></span>
+                        </button>
+                    ) : (
+                        <Link to="/pricing" className="w-full flex items-start gap-2 rounded-lg px-2.5 py-2 text-left hover:bg-white/5">
+                            <Sparkles className="w-4 h-4 text-amber-200 mt-0.5" />
+                            <span><span className="block text-xs font-semibold text-white">Security report (PDF) <span className="ml-1 rounded bg-amber-500/15 px-1 py-0.5 text-[9px] font-bold uppercase text-amber-200">Pro</span></span><span className="block text-[11px] text-slate-400">A report to share with your team or auditor — upgrade to Pro</span></span>
+                        </Link>
+                    )}
+                    <p className="px-2.5 pt-2 pb-1 text-[10px] font-semibold uppercase tracking-wider text-slate-500">CSV (Excel, tickets)</p>
+                    {CSV_KINDS.map(([k, label]) => (
+                        <button key={k} onClick={() => get(k, `/api/clusters/${clusterId}/security/export.csv?kind=${k}`, `security-${k}.csv`)} className="w-full flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs text-slate-200 hover:bg-white/5">
+                            {busy === k ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Download className="w-3.5 h-3.5 text-slate-400" />}{label}
+                        </button>
+                    ))}
+                    {err && <p className="px-2.5 py-1.5 text-[11px] text-red-300">{err}</p>}
+                </div>
+            )}
+        </div>
     )
 }
 
@@ -92,7 +260,7 @@ export default function SecurityTab({ clusterId, canInstall, onOpenAddons }) {
     const [data, setData] = useState(null)
     const [loading, setLoading] = useState(false)
     const [error, setError] = useState(null)
-    const [view, setView] = useState('workloads')
+    const [view, setView] = useState('fix')
     const [q, setQ] = useState('')
     const [fixable, setFixable] = useState(false)
 
@@ -111,10 +279,34 @@ export default function SecurityTab({ clusterId, canInstall, onOpenAddons }) {
     const needle = q.trim().toLowerCase()
     const has = (...vals) => !needle || vals.some(v => v && String(v).toLowerCase().includes(needle))
     const workloads = (data?.workloads || []).filter(w => (!fixable || w.fixable > 0) && has(w.name, w.namespace, ...w.containers.map(c => c.image), ...w.vulns.map(v => v.id), ...w.vulns.map(v => v.pkg)))
+    const images = (data?.images || []).filter(i => (!fixable || i.fixableCritical + i.fixableHigh > 0) && has(i.image, ...i.workloads, ...i.fixes.map(f => f.pkg)))
     const cves = (data?.cves || []).filter(c => (!fixable || c.fixed.length) && has(c.id, c.title, ...c.packages, ...c.images))
+    const misconf = (data?.workloads || []).filter(w => w.misconfig?.checks?.length && has(w.name, w.namespace, ...w.misconfig.checks.map(c => c.id), ...w.misconfig.checks.map(c => c.title)))
+    const roles = (data?.rbac || []).filter(r => has(r.name, r.namespace, r.kind, ...r.checks.map(c => c.id), ...r.checks.map(c => c.title)))
+    const secrets = (data?.secrets || []).filter(x => has(x.name, x.namespace, x.image))
     const vt = data?.tools?.vulnerabilities
-    const missing = vt?.state === 'missing'
+    const missing = vt?.state === 'missing' && !data?.workloads?.length
     const t = data?.totals
+
+    const VIEWS = data ? [
+        ['fix', `Fix first ${data.fixFirst?.length || 0}`],
+        ['workloads', `Workloads ${data.workloads.length}`],
+        ['images', `Images ${data.images?.length || 0}`],
+        ['cves', `CVEs ${data.cveTotal}`],
+        ['misconfig', `Misconfigurations ${misconf.length}`],
+        ['rbac', `RBAC ${data.rbac?.length || 0}`],
+        ['secrets', `Secrets ${data.secrets?.length || 0}`]
+    ] : []
+    const cards = t ? [
+        ['Critical CVEs', t.critical, t.critical ? 'text-red-300' : 'text-white', 'cves', ShieldAlert],
+        ['High CVEs', t.high, t.high ? 'text-orange-200' : 'text-white', 'cves', ShieldAlert],
+        ['CVEs with a fix', `${t.fixableCves} / ${t.cves}`, 'text-emerald-300', 'fix', Wrench],
+        ['Images scanned', t.images, 'text-white', 'images', Box],
+        ['Misconfigured workloads', data.misconfig.workloads, data.misconfig.workloads ? 'text-amber-200' : 'text-white', 'misconfig', Activity],
+        ['Risky roles (RBAC)', data.rbacTotals?.roles ?? 0, data.rbacTotals?.roles ? 'text-amber-200' : 'text-white', 'rbac', Users],
+        ['Images with secrets', data.secrets?.length || 0, data.secrets?.length ? 'text-red-300' : 'text-white', 'secrets', KeyRound]
+    ] : []
+    const empty = (txt) => <p className="text-sm text-slate-500 py-2">{needle ? 'Nothing matches.' : txt}</p>
 
     return (
         <div className="space-y-5">
@@ -123,54 +315,84 @@ export default function SecurityTab({ clusterId, canInstall, onOpenAddons }) {
                     <ShieldAlert className="w-5 h-5 text-blue-300" />
                     <div className="flex-1 min-w-[200px]">
                         <h3 className="text-base font-semibold text-white">Security</h3>
-                        <p className="text-xs text-slate-400">What the Trivy Operator found in the images that run here, and in how they are configured — worst first, with the version that fixes it.</p>
+                        <p className="text-xs text-slate-400">What the Trivy Operator finds in the images that run here, in how workloads and roles are configured — worst first, with the fix for each.</p>
                     </div>
-                    {data?.newestReport && <span className="text-[11px] text-slate-500">newest scan {ago(data.newestReport)}</span>}
+                    {data?.at && <span className="text-[11px] text-slate-500">read {ago(data.at)}</span>}
+                    <ExportMenu clusterId={clusterId} disabled={!data || missing} />
                     <button onClick={() => load(true)} disabled={loading} className="kz-btn-ghost !py-1.5 !text-xs" aria-label="Read again"><RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} /></button>
                 </div>
 
                 {error && <p className="flex items-center gap-1.5 text-xs text-red-300"><AlertTriangle className="w-3.5 h-3.5" />{error}</p>}
                 {loading && !data && <div className="flex justify-center py-8"><Loader2 className="w-5 h-5 animate-spin text-blue-400" /></div>}
-                {vt && !['ok', 'missing'].includes(vt.state) && (
-                    <p className="flex items-start gap-1.5 text-[11px] text-amber-200"><AlertTriangle className="w-3.5 h-3.5 mt-px shrink-0" />
-                        <span>{vt.message}{vt.state === 'stopped' && canInstall && <button onClick={onOpenAddons} className="ml-1.5 inline-flex items-center gap-1 text-blue-300 hover:underline">Open Add-ons <ExternalLink className="w-3 h-3" /></button>}</span>
-                    </p>
-                )}
                 {data?.limited && <p className="text-[11px] text-slate-500">Showing your namespaces only.</p>}
+
+                {data && <ScannerHealth data={data} canInstall={canInstall} onOpenAddons={onOpenAddons} />}
 
                 {missing && (
                     <div className="rounded-xl border border-white/[0.07] bg-white/[0.02] p-4 text-sm text-slate-300">
-                        The Trivy Operator is not installed on this cluster. It scans every image that runs here and checks how workloads are configured — install it and the results appear here after the first scans (a few minutes).
+                        Install the Trivy Operator (Add-ons → Security). It scans every image that runs here, checks how workloads and roles are configured and looks for secrets left in images — results appear here after the first scans (a few minutes), and again every day.
                         {canInstall && <button onClick={onOpenAddons} className="ml-2 inline-flex items-center gap-1 text-blue-300 hover:underline">Open Add-ons <ExternalLink className="w-3 h-3" /></button>}
                     </div>
                 )}
 
                 {t && !missing && (
-                    <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
-                        {[['Critical', t.critical, 'text-red-300'], ['High', t.high, 'text-orange-200'], ['CVEs with a fix', `${t.fixableCves} / ${t.cves}`, 'text-emerald-300'], ['Images scanned', t.images, 'text-white'], ['Misconfigured workloads', data.misconfig.workloads, 'text-amber-200']].map(([l, n, tone]) => (
-                            <div key={l} className="rounded-xl border border-white/[0.07] bg-white/[0.02] p-3">
-                                <p className={`text-xl font-bold ${tone}`}>{n}</p>
-                                <p className="text-[11px] text-slate-500">{l}</p>
-                            </div>
-                        ))}
-                    </div>
+                    <>
+                        <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2">
+                            {cards.map(([l, n, tone, v, Icon]) => (
+                                <button key={l} onClick={() => setView(v)} className={`rounded-xl border p-3 text-left transition-colors ${view === v ? 'border-blue-400/40 bg-blue-500/10' : 'border-white/[0.07] bg-white/[0.02] hover:bg-white/[0.05]'}`}>
+                                    <Icon className="w-3.5 h-3.5 text-slate-500 mb-1" />
+                                    <p className={`text-xl font-bold ${tone}`}>{n}</p>
+                                    <p className="text-[11px] text-slate-500">{l}</p>
+                                </button>
+                            ))}
+                        </div>
+                        <div className="grid sm:grid-cols-3 gap-4">
+                            <SeverityBar c={t} label="Image vulnerabilities" />
+                            <SeverityBar c={data.misconfig} label="Failed configuration checks" />
+                            <SeverityBar c={data.rbacTotals || { critical: 0, high: 0, medium: 0, low: 0 }} label="RBAC findings" />
+                        </div>
+                    </>
                 )}
 
-                {data && !missing && (data.workloads.length > 0 ? (
+                {data && !missing && (
                     <>
-                        <div className="flex flex-wrap items-center gap-2">
-                            {[['workloads', `By workload ${data.workloads.length}`], ['cves', `By CVE ${data.cveTotal}`]].map(([k, l]) => (
+                        <div className="flex flex-wrap items-center gap-2 border-t border-white/[0.06] pt-3">
+                            {VIEWS.map(([k, l]) => (
                                 <button key={k} onClick={() => setView(k)} className={`rounded-lg px-2.5 py-1 text-[11px] font-semibold ${view === k ? 'bg-blue-500/20 text-white' : 'text-slate-400 hover:bg-white/5'}`}>{l}</button>
                             ))}
-                            <label className="flex items-center gap-1.5 text-[11px] text-slate-400 ml-2"><input type="checkbox" checked={fixable} onChange={e => setFixable(e.target.checked)} /> Only with a fix</label>
+                            {['workloads', 'images', 'cves'].includes(view) && <label className="flex items-center gap-1.5 text-[11px] text-slate-400 ml-2"><input type="checkbox" checked={fixable} onChange={e => setFixable(e.target.checked)} /> Only with a fix</label>}
                             <div className="relative ml-auto">
                                 <Search className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-500" />
-                                <input value={q} onChange={e => setQ(e.target.value)} placeholder="Search workloads, images, CVEs" className="kz-input !py-1.5 !pl-8 !text-xs !w-56" aria-label="Search" />
+                                <input value={q} onChange={e => setQ(e.target.value)} placeholder="Search workloads, images, CVEs, checks" className="kz-input !py-1.5 !pl-8 !text-xs !w-60" aria-label="Search" />
                             </div>
                         </div>
-                        {view === 'workloads' ? (
-                            workloads.length ? <ul className="space-y-2">{workloads.map(w => <WorkloadRow key={w.id} w={w} />)}</ul> : <p className="text-sm text-slate-500 py-2">Nothing matches.</p>
-                        ) : (
+
+                        {view === 'fix' && (
+                            data.fixFirst?.length ? (
+                                <div className="space-y-2">
+                                    <p className="text-[11px] text-slate-400">The image updates that remove the most critical and high vulnerabilities. One updated image fixes every workload that runs it.</p>
+                                    <ol className="space-y-2">{data.fixFirst.filter(i => has(i.image, ...i.workloads)).map((i, n) => (
+                                        <li key={i.image} className="rounded-xl border border-white/[0.07] bg-white/[0.02] p-3">
+                                            <p className="text-sm text-white"><span className="text-slate-500 mr-1.5">{n + 1}.</span>Update <span className="font-mono font-semibold break-all">{i.image}</span></p>
+                                            <p className="text-[11px] text-slate-400 mt-0.5">removes <span className="text-red-300 font-semibold">{i.fixableCritical} critical</span> and <span className="text-orange-200 font-semibold">{i.fixableHigh} high</span>{i.unfixed ? ` · ${i.unfixed} more have no fix yet` : ''} · in {i.workloadCount} workload{i.workloadCount === 1 ? '' : 's'}: {i.workloads.slice(0, 4).join(', ')}{i.workloadCount > 4 ? ' …' : ''}</p>
+                                            <ul className="mt-1.5 space-y-0.5">{i.fixes.slice(0, 5).map(f => (
+                                                <li key={f.pkg} className="text-[11px] text-slate-300"><Wrench className="inline w-3 h-3 mr-1 text-emerald-300" /><span className="font-mono">{f.pkg}</span> <span className="font-mono text-slate-500">{f.installed}</span> → <span className="font-mono text-emerald-300">{f.fixed}</span> <span className="text-slate-500">({f.cves.join(', ')})</span></li>
+                                            ))}</ul>
+                                            {i.fixCount > 5 && <p className="text-[11px] text-slate-500 mt-0.5">…and {i.fixCount - 5} more packages (Images tab)</p>}
+                                        </li>
+                                    ))}</ol>
+                                    {(data.misconfig.workloads > 0 || data.rbac?.length > 0 || data.secrets?.length > 0) && (
+                                        <p className="text-[11px] text-slate-400">Also: {[data.misconfig.workloads && `${data.misconfig.workloads} misconfigured workload${data.misconfig.workloads === 1 ? '' : 's'}`, data.rbac?.length && `${data.rbac.length} risky role${data.rbac.length === 1 ? '' : 's'}`, data.secrets?.length && `secrets in ${data.secrets.length} image${data.secrets.length === 1 ? '' : 's'}`].filter(Boolean).join(' · ')} — each tab shows the fix.</p>
+                                    )}
+                                </div>
+                            ) : empty(t?.cves ? 'No critical or high vulnerability has a fix yet — check again after the next scans.' : vt?.state === 'ok' ? 'No critical or high vulnerabilities to fix.' : 'No vulnerability results — see the scanner status above.')
+                        )}
+
+                        {view === 'workloads' && (workloads.length ? <ul className="space-y-2">{workloads.map(w => <WorkloadRow key={w.id} w={w} />)}</ul> : empty(vt?.state === 'ok' ? 'No scan results yet — the first scans take a few minutes after the Trivy Operator starts.' : 'No results.'))}
+
+                        {view === 'images' && (images.length ? <ul className="space-y-2">{images.map(i => <ImageRow key={i.image} i={i} />)}</ul> : empty('No image has been scanned.'))}
+
+                        {view === 'cves' && (
                             cves.length ? (
                                 <div className="overflow-x-auto">
                                     <table className="w-full text-[11px]">
@@ -188,12 +410,30 @@ export default function SecurityTab({ clusterId, canInstall, onOpenAddons }) {
                                             </tr>
                                         ))}</tbody>
                                     </table>
-                                    {data.cveTotal > data.cves.length && <p className="mt-2 text-[11px] text-slate-500">Showing the {data.cves.length} most severe of {data.cveTotal}.</p>}
+                                    {data.cveTotal > data.cves.length && <p className="mt-2 text-[11px] text-slate-500">Showing the {data.cves.length} most severe of {data.cveTotal} — Download → CSV has all of them.</p>}
                                 </div>
-                            ) : <p className="text-sm text-slate-500 py-2">Nothing matches.</p>
+                            ) : empty('No critical or high CVEs.')
+                        )}
+
+                        {view === 'misconfig' && (misconf.length ? <ul className="space-y-2">{misconf.map(w => <WorkloadRow key={w.id} w={{ ...w, vulns: [], containers: [], fixable: 0 }} />)}</ul> : empty(data.tools?.configAudit?.state === 'ok' ? 'No critical or high misconfigurations.' : 'Configuration checks are off or not available.'))}
+
+                        {view === 'rbac' && (roles.length ? <ul className="space-y-2">{roles.map(r => <RoleRow key={`${r.namespace}/${r.kind}/${r.name}`} r={r} />)}</ul> : empty(data.tools?.rbac?.state === 'ok' ? 'No risky roles found.' : 'RBAC checks are off or not available on this cluster.'))}
+
+                        {view === 'secrets' && (
+                            secrets.length ? (
+                                <div className="space-y-2">
+                                    <p className="text-[11px] text-slate-400">Passwords, keys or tokens were found inside these images. Remove them from the image, rotate them, and pass them as Kubernetes Secrets instead. KubeEZ shows where and how many — never the secrets themselves.</p>
+                                    <ul className="space-y-2">{secrets.map(x => (
+                                        <li key={`${x.namespace}/${x.name}/${x.container}`} className="rounded-xl border border-white/[0.07] bg-white/[0.02] p-3 flex flex-wrap items-center gap-3">
+                                            <span className="flex-1 min-w-[200px]"><span className="block text-sm font-semibold text-white">{x.name} <span className="text-[10px] font-medium text-slate-500">{x.kind} · {x.namespace} · {x.container}</span></span><span className="block text-[11px] text-slate-400 font-mono break-all">{x.image}</span></span>
+                                            <Counts c={x.counts} />
+                                        </li>
+                                    ))}</ul>
+                                </div>
+                            ) : empty(data.tools?.secrets?.state === 'ok' ? 'No secrets found in images.' : 'Secret scanning is off or not available.')
                         )}
                     </>
-                ) : !error && vt?.state === 'ok' && <p className="text-sm text-slate-500 py-2">No scan results yet — the first scans take a few minutes after the Trivy Operator starts.</p>)}
+                )}
             </div>
             {featureUsable('externalSecrets') && <ExternalSecretsCard clusterId={clusterId} />}
             {featuresKnown() && featureOn('externalSecrets') && !featureIncluded('externalSecrets') && <ProLock feature="externalSecrets">Whether External Secrets (Vault, AWS, GCP, Azure) are synced into the cluster, and refreshing them.</ProLock>}
