@@ -103,7 +103,7 @@ Open a cluster. The buttons at the top act on the whole cluster; the tabs hold t
 | Explorer | Every resource, YAML, logs, events, topology, timeline |
 | Apps | Helm releases and day-2 operations (see [Shipping apps](#10-shipping-apps)) |
 | GitOps | Argo CD and Flux apps |
-| Security · Certificates | Trivy findings; cert-manager certificates |
+| Security · Certificates | Trivy scanner status, what to fix first, vulnerabilities, misconfigurations, RBAC, secrets — with fixes and CSV / PDF download; cert-manager certificates |
 | Delivery | DORA metrics |
 | Add-ons | Logins, health, logs, settings, updates |
 | Backups | Snapshots, offsite, volumes, recovery |
@@ -124,18 +124,28 @@ Open a cluster. The buttons at the top act on the whole cluster; the tabs hold t
 - **Manage & logs**: health, logs, repair, reinstall, uninstall.
 - **Settings**: a form for each add-on (and advanced Helm values on Pro), with a preview, history and automatic rollback.
 - **Updates**: new versions are found every 12 hours and announced; nothing updates until you choose.
+- **When an add-on does not become ready**, KubeEZ reads why from its pods (log lines of the pods that are not ready, warning events) and puts it in the error — "… the pod says: …" — before it puts the previous version back, so the reason is not lost.
+- **Metrics Server**: keep **Verify kubelet certificates** off on kubeadm clusters (KubeEZ's own included) — their kubelets use self-signed certificates. KubeEZ checks this before installing and tells you.
 
 ---
 
 ## 7. Backups and recovery
 
+All in the cluster's **Backups** tab (Pro).
+
 | | |
 |---|---|
-| **Cluster snapshots** | etcd snapshots, verified; a restore first shows what it changes, rolls back by itself if it fails, and can be undone (HA clusters too). |
-| **Volume backups** | Velero backups of your app data. |
-| **Offsite backups** | Encrypted copies to any S3 (AWS, R2, B2, Wasabi, MinIO) with a key you hold. |
+| **Cluster snapshots** | etcd snapshots: **Backup Now**, plus automatically before every upgrade and every restore. Verified when taken (etcd check + checksum); **Verify** again any time. Kept 45 days, the newest always. A restore first previews what it changes, takes a safety snapshot, rolls back by itself if the cluster does not come back, and can be undone (HA clusters too). |
+| **Volume backups** | Velero backups of the data inside volumes (databases, uploads) with the namespace's objects, on demand or daily; restore what is missing, as a copy, or replace. |
+| **Offsite backups** | Encrypted copies (AES-256, a recovery key you hold) of every snapshot to any S3 (AWS, R2, B2, Wasabi, MinIO). |
 | **Disaster recovery** | Rebuild a lost control-plane from the offsite backup on a new server with the same IP. |
 | **Config backups** | KubeEZ's own data, daily. |
+
+**A good routine:** connect offsite storage first (Backups → Offsite Backup → **Test & Connect**, then download the recovery key), take a **Backup Now** before risky changes, and set up Volume Backups for apps that keep data.
+
+**Snapshot names** carry the time they were taken in the control-plane server's own time zone with its UTC offset: `etcd-manual-20261129-210540-UTC0530.db` (IST), `…-073540-UTC-0800.db` (UTC-8). The page shows every time in your own time zone, with the zone named.
+
+**Offsite uploads run from the control-plane server**, so that server must reach the storage. If it cannot, the Backups tab says "This node cannot reach …" and Backup Now warns "Offsite upload failed" — the snapshot is still kept on the control-plane. Fix the address / firewall and **Test** again.
 
 ---
 
@@ -215,11 +225,55 @@ Cluster → **GitOps** lists Argo CD Applications and Flux Kustomizations / Helm
 - **Remove** (admins): deletes the app **and everything it deployed** from the cluster — Argo CD / Flux clean up first, the namespace stays. Decline the first question to remove only the app and keep its workloads running.
 - **Promote by pull request** (Pro, Delivery page): add a GitHub, GitLab or Bitbucket account, then change values in a YAML file; KubeEZ opens the pull / merge request.
 
+### Deploy an app from Git
+
+1. Install **Argo CD** or **Flux** (Add-ons), then cluster → **GitOps → New app**.
+2. Paste the repository (public https), choose Argo CD or Flux.
+3. **Find folders to deploy** (GitHub, GitLab): every folder with Kubernetes files, best first — ✓ will deploy, ⚠ deploys with a note, ✗ will fail here, each with the reason (a skaffold / docker-compose folder, a Kustomize component, cluster-wide objects such as Namespaces or CRDs, several namespaces, a chart with Flux, custom resources the cluster lacks, a LoadBalancer Service without MetalLB). Click one to use it. Other hosts: type the folder.
+4. Pick the namespace and auto / manual sync → **Create** (manual: **Sync now**).
+5. **Synced + Healthy** = running. **OutOfSync**: Git has changes not applied yet. **Progressing**: still starting or waiting (e.g. a LoadBalancer IP). **Degraded**: deployed but not running. **Failed**: Argo CD / Flux could not build or apply it, with its message. **Explain with AI** gives the cause and fix.
+
+An app made with New app lives in KubeEZ, not in Git: to change its repository, folder, revision or namespace, **Remove** it and create it again.
+
 ---
 
 ## 12. Security, certificates and metrics
 
-- **Security** — a dashboard of the Trivy Operator: is the scanner working (running, scans waiting / failed, newest scan), what to fix first (image updates with the package versions that remove the most critical / high CVEs), vulnerabilities by workload, image and CVE, misconfigurations and RBAC risks with the fix, secrets left in images (counts only). **Download** → CSV (vulnerabilities, images, misconfigurations, RBAC, secrets) for every plan, a PDF security report on Pro. Alerts for new fixable critical CVEs (Pro); External Secrets sync status.
+### Security (cluster → Security)
+
+The **Trivy Operator** add-on scans inside your cluster — new images within minutes, every image again every 24 hours; KubeEZ turns its reports into a dashboard and only reads.
+
+**Set up once:** Add-ons → Install → **Trivy Operator** (on a small cluster set *Scans at the same time* to 1), wait 10–20 minutes, open Security. Optional (Pro): **New CVE alerts** and a **CVE gate** per environment.
+
+**1. Is the scanner working?** The box at the top answers first, so "0 vulnerabilities" never means "not scanned":
+
+| Box | Meaning | Do |
+|---|---|---|
+| Scanner is working | Running; version, scans running / waiting / failed, newest scan | Nothing |
+| Scanner not installed | No Trivy Operator | Install it |
+| Scanner is not working — not running | Removed, or no ready pod; results are old and no longer updated | **Open Add-ons → Trivy Operator → Repair** |
+| Scan pods could not start / results out of date | No CPU / memory for scan pods, or no access to the vulnerability database | Free resources, set scans at the same time to 1, let nodes reach ghcr.io / mirror.gcr.io |
+
+**2. Summary:** cards (critical, high, CVEs with a fix, images scanned, misconfigured workloads, risky roles, images with secrets) and severity bars. Click a card to open its list.
+
+**3. Find and fix:**
+
+| View | |
+|---|---|
+| **Fix first** | Start here: the image updates that remove the most critical / high CVEs, with the package upgrades (`golang.org/x/net 0.20.0 → 0.33.0`) and the workloads that run the image |
+| Workloads · Images · CVEs | Every CVE with its fixed version, by workload, by image, or one row per CVE (links to NVD / GitHub advisories) |
+| Misconfigurations · RBAC | Each failed critical / high check — root user, privileged, no limits, roles with access to secrets or `*` — with Trivy's fix |
+| Secrets | Images with passwords / keys inside: where and how many (the secret itself is never read) |
+
+How to fix: **a vulnerable image** → a newer tag (or rebuild on an updated base image) and deploy it; **no fix yet** → wait or use another image; **a misconfiguration** → change the workload as the fix says; **an RBAC risk** → narrow the Role; **a secret in an image** → remove it, rotate it, use a Kubernetes Secret.
+
+**4. Download** (top right): **CSV** for every plan — vulnerabilities (every CVE, not only the first 40 shown), images and their fixes, misconfigurations, RBAC, secrets — for Excel or tickets; a **PDF security report** on Pro for your team or auditor (scanner status, summary, fix first, every critical / high finding with its fix). Members limited to namespaces get only theirs; downloads are in the audit trail.
+
+**Routine:** weekly, open Fix first, update the top images, download the PDF as evidence.
+
+### Certificates and metrics
+
+- **External Secrets** (Pro, on the Security page) — sync status of each ExternalSecret, Sync now.
 - **Certificates** — cert-manager certificates (expired, failing, expiring within 14 days first), issuers, stuck ACME challenges; **Renew now**; alerts at 14 / 7 / 3 / 1 days.
 - **Delivery** — DORA: deployment frequency, change failure rate, recovery time, lead time for changes.
 
@@ -252,7 +306,8 @@ A live scan of each cluster mapped to **CERT-In 2022**, the **DPDP Act 2023 & Ru
 | Clusters · nodes · team members | 1 · 5 · 1 | Pro 10 · 50 · 5; Enterprise as agreed |
 | Deploy, upgrade, scale, connect existing clusters, auto-healing, Ask AI | ✓ | ✓ |
 | Apps (Helm) with drift check; GitOps view, sync and new apps | ✓ | ✓ |
-| Security scans, certificates, DORA, app metrics, costs, hibernate | ✓ | ✓ |
+| Security scans (dashboard, fixes, CSV download), certificates, DORA, app metrics, costs, hibernate | ✓ | ✓ |
+| Security report (PDF) | — | ✓ |
 | Registry pull secrets, debug containers | ✓ | ✓ |
 | Add-ons | Dashboard, Metrics Server, KubeEZ AI, Explorer, Ingress, cert-manager, Trivy, Argo CD, Flux | All 30, plus advanced settings |
 | Alerts | 1 channel (Telegram, email or webhook), critical only | Every channel, rules; CVE, certificate and GitOps alerts |
@@ -278,6 +333,13 @@ Which features exist is decided for the whole server (by whoever runs it); your 
 | Gateway Agent offline | Check the machine is up; run the install command again. |
 | Install stopped midway | **Resume installation**. |
 | Add-on failing | Add-ons → Manage & logs → Logs, fix, then **Repair**. |
+| "… did not become ready — the pod says: …" | The end is the add-on's own error; fix it in the add-on's Settings and install again (the previous version was put back). |
+| Metrics Server "kubelet certificates" | Turn off **Verify kubelet certificates** in its settings and install again. |
+| GitOps app stays Progressing | Read the reason; usually a LoadBalancer Service waiting for an IP — install MetalLB or use `kubectl port-forward`. |
+| GitOps app Failed: "app path does not exist" | Wrong folder: remove the app, create it again with **Find folders to deploy**. |
+| "This node cannot reach …" / "Offsite upload failed" | The control-plane cannot reach the offsite storage; fix the address / firewall, **Test** again. Snapshots are still kept locally. |
+| Security: "Scanner is not working" | **Open Add-ons → Trivy Operator → Repair**; for stuck scan pods free CPU / memory or set scans at the same time to 1. |
+| Security shows 0 vulnerabilities | Only means safe when the box says *Scanner is working* and an image scan happened. |
 | Upgrade blockers | Open the report, fix the listed resources, retry. |
 | 423 change freeze | Wait, or an admin overrides with a reason. |
 | 428 needs approval | A second person approves on **Approvals**. |

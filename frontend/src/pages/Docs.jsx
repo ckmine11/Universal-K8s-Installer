@@ -140,7 +140,8 @@ const NAV = [
         { id: 'chat-deploy', label: 'Deploy from Chat', k: 'chatops slack telegram deploy confirm' },
         { id: 'guards', label: 'Deploy Guards', k: 'cve gate trivy cosign signature signing key sign verify risk score' },
         { id: 'operations', label: 'Day-2 Operations', k: 'hibernate wake schedule sleep debug container canary rollout argo rollouts keda autoscaling' },
-        { id: 'insight', label: 'Security, Certificates & Metrics', k: 'trivy vulnerabilities cve certificates cert-manager renew expiry dora lead time cost metrics prometheus external secrets' },
+        { id: 'security-scans', label: 'Security Scans', k: 'trivy vulnerabilities cve scan scanner misconfiguration rbac role secrets fix first image update report pdf csv excel download export dashboard monitor' },
+        { id: 'insight', label: 'Certificates & Metrics', k: 'certificates cert-manager renew expiry dora lead time cost metrics prometheus external secrets' },
         { id: 'features', label: 'Features & Plans', k: 'feature flags turn off on upgrade pro free' }
     ] },
     { title: 'Backups', items: [
@@ -503,6 +504,8 @@ export default function Docs() {
                             ['Advanced (Pro)', 'Any Helm value as YAML, on top of the form.']
                         ]} />
                         <Note kind="tip">For Kyverno and Gatekeeper, start with <B>Report only</B>, fix what the results show, then switch to <B>Block</B>.</Note>
+                        <P><B>When an add-on does not become ready</B>, KubeEZ first reads why from the add-on&apos;s own pods — the pods, the last log lines of the ones not ready, and warning events — and puts that in the job log and the error (“the pod says: …”). Only then is the previous working version put back (or a new install removed), so the reason is not lost with the pods.</P>
+                        <P><B>Metrics Server</B> has a setting <B>Verify kubelet certificates</B>. Clusters made with kubeadm (also by KubeEZ) give each kubelet a self-signed certificate, so with the setting on Metrics Server cannot start. KubeEZ checks this before installing and tells you to turn it off; leave it off unless your kubelets have certificates signed by the cluster CA.</P>
                     </Section>
 
                     <Section id="addon-manage" Icon={Puzzle} color="text-fuchsia-400" title="Health, Logs & Uninstall"
@@ -572,6 +575,31 @@ export default function Docs() {
                             ['New app', <>From a public https Git repository, into one namespace. <B>Argo CD</B>: its own AppProject — only that repository, only that namespace, nothing cluster-wide. <B>Flux</B>: a GitRepository and a Kustomization run as their own ServiceAccount that may only change that namespace; revision = a branch, a full commit SHA or <C>refs/tags/…</C>. Neither prunes while the app runs. <B>Remove</B> deletes the app <B>and everything it deployed</B> (Argo CD / Flux clean up first; the namespace stays) — or, if you choose, only the app, leaving its workloads running.</>],
                             ['Promote by pull request (Pro)', <>Delivery → <B>Promote by pull request</B>: add a <B>GitHub</B>, <B>GitLab</B> or <B>Bitbucket</B> account, then change values in a YAML file (e.g. <C>image.tag</C> in <C>apps/web/prod.yaml</C>). KubeEZ makes a branch and opens a pull request (a merge request on GitLab, sub-groups allowed); Argo CD / Flux deploy it once merged. Comments and layout of the file stay. Self-hosted GitHub Enterprise or GitLab: change the API address. Bitbucket: an access token, or an app password with your user name.</>]
                         ]} />
+                        <H4>Deploy an app from Git, step by step</H4>
+                        <Steps items={[
+                            <>Install <B>Argo CD</B> or <B>Flux</B> (Add-ons), then open the cluster → <B>GitOps</B> → <B>New app</B>.</>,
+                            <>Paste the repository address (public https, e.g. <C>https://github.com/GoogleCloudPlatform/microservices-demo</C>) and choose Argo CD or Flux.</>,
+                            <>Click <B>Find folders to deploy</B>. For GitHub and GitLab, KubeEZ reads the repository and lists every folder with Kubernetes files (Kustomize, Helm chart, plain YAML), best first, each marked <span className="text-emerald-300">✓ will deploy</span>, <span className="text-amber-200">⚠ deploys with a note</span> or <span className="text-red-300">✗ will fail here</span> — with the reason. Click a folder to use it; its namespace is filled in when the files name one. Other Git hosts: type the folder yourself.</>,
+                            <>Pick a namespace (a new one is created) and whether it syncs automatically, then <B>Create</B>. Manual sync: click <B>Sync now</B>.</>,
+                            <>Watch the list: <B>Synced</B> + <B>Healthy</B> means it runs. Anything else shows the reason; <B>Explain with AI</B> gives the cause and the fix.</>
+                        ]} />
+                        <Table head={['Why a folder is marked ✗ or ⚠', 'What to do']} rows={[
+                            ['skaffold.yaml / docker-compose files (not Kubernetes)', 'Pick another folder (for example kubernetes-manifests or kustomize/base).'],
+                            ['Kustomize component, library chart', 'It is a building block, not an app: pick the folder that uses it.'],
+                            ['Cluster-wide objects (Namespace, ClusterRole, CRDs) or ResourceQuota', 'Apps made here are locked to one namespace and may not create them. Use a folder without them, or install those objects once by hand.'],
+                            ['Objects for several namespaces', 'Apps made here deploy into one namespace — pick a folder for one.'],
+                            ['Helm chart with Flux', 'Choose Argo CD for a chart folder.'],
+                            ['⚠ Needs custom resources (Istio, cert-manager…)', 'Install that add-on first, or the sync fails.'],
+                            ['⚠ LoadBalancer Service', 'Deploys, but stays Progressing until the Service gets an external IP: install MetalLB (Add-ons), or open the app with kubectl port-forward.']
+                        ]} />
+                        <Table head={['App shows', 'Meaning']} rows={[
+                            ['Synced · Healthy', 'Git and the cluster match, and everything runs.'],
+                            ['OutOfSync', 'Git has changes that are not applied yet: Sync now (or wait for the automatic sync).'],
+                            ['Progressing', 'Still starting — or waiting for something, e.g. an external IP for a LoadBalancer Service. The reason is shown.'],
+                            ['Degraded', 'Something deployed but does not run (crash, image pull error) — the failing resource and why are shown.'],
+                            ['Failed', 'Argo CD / Flux could not build or apply it (e.g. "app path does not exist", a YAML error), with its message — also while it keeps retrying.']
+                        ]} />
+                        <Note>An app made with <B>New app</B> lives in KubeEZ, not in your Git repository. To change its repository, folder, revision or namespace: <B>Remove</B> it and create it again (Find folders shows what works).</Note>
                     </Section>
 
                     <Section id="ci" Icon={Rocket} color="text-rose-400" title="CI Webhook & Previews"
@@ -622,10 +650,69 @@ curl -fsS -X DELETE https://<your-kubeez>/api/hooks/preview -H "Authorization: B
                         ]} />
                     </Section>
 
-                    <Section id="insight" Icon={Shield} color="text-amber-400" title="Security, Certificates & Metrics"
+                    <Section id="security-scans" Icon={Shield} color="text-red-400" title="Security Scans"
+                        intro="Open a cluster → Security. One page that tells you whether your cluster is being scanned, what is vulnerable or badly configured, and exactly what to change to fix it.">
+                        <H4>How it works</H4>
+                        <P>The scanning is done inside your cluster by the <B>Trivy Operator</B> add-on; KubeEZ reads its reports and turns them into a dashboard. Nothing is sent outside your cluster, and the page only reads.</P>
+                        <Table head={['What is checked', 'Examples', 'When']} rows={[
+                            ['Image vulnerabilities (CVEs)', 'nginx:1.25 has CVE-2026-xxxx in zlib, fixed in 1.2.13', 'A new image within minutes; every image again every 24 hours (new CVEs are published every day)'],
+                            ['Misconfigurations', 'Container runs as root, privileged mode, no CPU / memory limits, writable root file system', 'When a workload is created or changed'],
+                            ['RBAC risks', 'A Role that can read every Secret, wildcard (*) permissions, pods/exec', 'When a Role or ClusterRole changes'],
+                            ['Secrets in images', 'A password, API key or private key baked into an image', 'With the image scan']
+                        ]} />
+                        <H4>Set it up (once)</H4>
+                        <Steps items={[
+                            <>Cluster → <B>Add-ons → Manage & logs → Install → Trivy Operator</B>. Keep the defaults, or open its settings: which scans to run, from which severity to report, and <B>Scans at the same time</B> (use 1 on a small cluster — each scan is a short-lived pod).</>,
+                            <>Wait 10–20 minutes for the first scans, then open <B>Security</B>.</>,
+                            <>Optional (Pro): turn on <B>New CVE alerts</B> (Alerts) to be told when a fixable critical CVE appears in a running image, and a <B>CVE gate</B> per environment (Delivery) to warn or block deploys of vulnerable images.</>
+                        ]} />
+                        <H4>1. Is the scanner working?</H4>
+                        <P>The box at the top of the page answers that before anything else — so “0 vulnerabilities” never means “not scanned”.</P>
+                        <Table head={['The box says', 'Meaning', 'What to do']} rows={[
+                            [<span key="g" className="text-emerald-300">Scanner is working</span>, 'Trivy Operator is running; you see its version, scans running / waiting / failed and when the newest image was scanned.', 'Nothing.'],
+                            [<span key="n" className="text-red-300">Scanner not installed</span>, 'There is no Trivy Operator on the cluster.', 'Install it (above).'],
+                            [<span key="s" className="text-red-300">Scanner is not working — not running</span>, 'The operator was removed or has no ready pod. What you see is from its last scans and is no longer updated.', <><B>Open Add-ons</B> → Trivy Operator → <B>Repair</B>.</>],
+                            [<span key="k" className="text-red-300">Scan pods could not start</span>, 'The nodes have no free CPU / memory for the scan pods, or they cannot pull the vulnerability database.', 'Free resources or set Scans at the same time to 1; check that the nodes reach ghcr.io / mirror.gcr.io.'],
+                            [<span key="o" className="text-amber-200">Results may be out of date</span>, 'Older results exist, but new scans are stuck.', 'Same as above.']
+                        ]} />
+                        <P>Under it you also see which scanners are on (● has reports, ○ switched off) and from which severity Trivy reports.</P>
+                        <H4>2. The summary</H4>
+                        <P>Seven cards — Critical CVEs, High CVEs, CVEs with a fix, images scanned, misconfigured workloads, risky roles, images with secrets — and three bars showing critical / high / medium / low. Click a card to open its list.</P>
+                        <H4>3. Find and fix</H4>
+                        <Table head={['View', 'Use it to']} rows={[
+                            [<B key="f">Fix first</B>, <>Start here. The image updates that remove the most critical and high CVEs, best first, each with the package upgrades (<C>golang.org/x/net 0.20.0 → 0.33.0</C>) and the workloads that run the image. One updated image fixes every workload that uses it.</>],
+                            ['Workloads', 'Everything about one Deployment / StatefulSet / DaemonSet: its CVEs with the fixed version, its failed checks with the fix. Worst first.'],
+                            ['Images', 'One image, every workload that runs it, and the package versions that fix it.'],
+                            ['CVEs', 'One row per CVE: severity, score, package, fixed version, how many workloads; the CVE id links to its advisory (NVD / GitHub).'],
+                            ['Misconfigurations', 'Each failed critical / high check, with Trivy’s fix (for example “set securityContext.readOnlyRootFilesystem: true”).'],
+                            ['RBAC', 'Roles and ClusterRoles that give too much, with what to remove.'],
+                            ['Secrets', 'Images with passwords or keys inside: which workload and how many. KubeEZ never reads the secret itself.']
+                        ]} />
+                        <P><B>Search</B> finds a workload, image, CVE, package or check; <B>Only with a fix</B> hides what cannot be fixed yet.</P>
+                        <H4>How to fix each kind</H4>
+                        <Table head={['Finding', 'Fix']} rows={[
+                            ['Vulnerable image', 'Use a newer tag of the image that has the fixed package versions (your own images: rebuild on an updated base image, e.g. a newer alpine / debian / distroless). Deploy it — Trivy scans the new image within minutes and the finding disappears.'],
+                            ['No fix yet', 'Nothing to upgrade to today. Check again later (Only with a fix hides them), or use another image.'],
+                            ['Misconfiguration', 'Change the workload (Helm values or manifest) as the fix says — e.g. runAsNonRoot, resource limits, readOnlyRootFilesystem.'],
+                            ['RBAC risk', 'Narrow the Role to the resources and verbs the app needs; avoid * and access to secrets.'],
+                            ['Secret in an image', 'Remove it from the image, rotate the password / key, and pass it as a Kubernetes Secret instead.']
+                        ]} />
+                        <H4>4. Download a report</H4>
+                        <P><B>Download</B> (top right of the page):</P>
+                        <Table head={['File', 'Plan', 'What is in it']} rows={[
+                            ['Security report (PDF)', 'Pro', 'For your team, management or an auditor: cluster, date and who made it, the scanner status, summary, what to fix first, every critical / high CVE, images, misconfigurations and RBAC risks with their fixes, secrets in images.'],
+                            ['Vulnerabilities (CSV)', 'Every plan', 'Every critical / high CVE of every workload (not only the first 40 shown on the page): namespace, workload, container, image, severity, CVE, score, package, installed and fixed version, advisory link. Open it in Excel or Google Sheets, filter and make tickets.'],
+                            ['Images (CSV)', 'Every plan', 'Per image: counts, what is fixable, the workloads and the package upgrades.'],
+                            ['Misconfigurations · RBAC · Secrets (CSV)', 'Every plan', 'Each failed check with its fix; risky roles; images with secrets (counts only).']
+                        ]} />
+                        <Note>A member limited to some namespaces sees — and downloads — only those namespaces. Every download is recorded in the audit trail.</Note>
+                        <Note kind="tip">A routine that works: once a week open <B>Fix first</B>, update the top images, then download the PDF as evidence. With New CVE alerts (Pro) you hear about urgent ones in between.</Note>
+                    </Section>
+
+                    <Section id="insight" Icon={Shield} color="text-amber-400" title="Certificates & Metrics"
                         intro="Read-only views per cluster, each in its own tab.">
                         <Table head={['Tab', 'What you find there']} rows={[
-                            ['Security', 'From the Trivy Operator (add-on), which scans new images within minutes and every image again each day. The tab shows whether the scanner works (running, scans waiting or failed, newest scan), what to fix first (the image updates that remove the most critical / high CVEs, with the package versions), and every finding by workload, image and CVE; failed misconfiguration and RBAC checks with the fix Trivy gives; images with secrets left inside (where and how many, never the secret). Download: CSV per kind for everyone, a PDF report on Pro. New CVE alerts (Pro) every 30 minutes tell you when a fixable critical vulnerability shows up; critical CVEs also lower the risk score. External Secrets (Pro): sync status of each ExternalSecret, Sync now.'],
+                            ['Security', <>Vulnerabilities, misconfigurations, RBAC risks and secrets in images, with fixes and downloads — see <button onClick={() => go('security-scans')} className="text-blue-400 hover:underline">Security Scans</button>. External Secrets (Pro): sync status of each ExternalSecret, Sync now.</>],
                             ['Certificates', <>From cert-manager (add-on): every certificate with days left, renewal date and issuer, worst first (expired, failing, expiring within 14 days); the issuers; ACME challenges that are stuck, with the reason. <B>Renew now</B> asks cert-manager to issue a certificate again (permission <C>cert:renew</C>: admins and operators; it can need two people). Certificate alerts (Pro) every 6 hours: failing, expired, or 14 / 7 / 3 / 1 days before expiry.</>],
                             ['Delivery', <>DORA metrics over 7, 14 or 30 days: deployment frequency, change failure rate, failed deployment recovery time and <B>lead time for changes</B> (from deploys whose CI sent the commit), each graded Elite / High / Medium / Low, with a daily chart and the failed rollouts.</>],
                             ['Apps → Metrics', 'CPU, memory, restarts and network per workload from Prometheus.'],
@@ -642,9 +729,16 @@ curl -fsS -X DELETE https://<your-kubeez>/api/hooks/preview -H "Authorization: B
                     <Section id="etcd"Icon={DatabaseBackup} color="text-cyan-400" title="Cluster Snapshots"
                         intro="A snapshot saves the whole cluster state (apps, services, settings, secrets) so you can go back to it. Find them in the cluster's Backups tab.">
                         <Table head={['', '']} rows={[
-                            ['When', <><B>Backup Now</B>, plus automatically before every upgrade and every restore.</>],
-                            ['Checked', 'Every snapshot is verified when it is taken; Verify checks it again any time.'],
-                            ['Kept', '45 days. The newest one is always kept.']
+                            ['When', <><B>Backup Now</B>, plus automatically before every upgrade and every restore. There is no daily snapshot: take one before risky changes.</>],
+                            ['Checked', <>Every snapshot is verified (etcd integrity + a checksum) when it is taken; <B>Verify</B> checks it again any time, and a restore refuses a file that changed.</>],
+                            ['Kept', '45 days on the control-plane, and in offsite storage when connected. The newest one is always kept.'],
+                            ['Names', <>The kind and the time it was taken, in the control-plane server&apos;s own time zone with its UTC offset — <C>etcd-manual-20261129-210540-UTC0530.db</C> on a server set to IST, <C>…-073540-UTC-0800.db</C> on one set to UTC-8. The page shows every time in <B>your</B> time zone, with the zone named.</>],
+                            ['Where', <>On the first control-plane in <C>/var/lib/etcd-backup</C>. Snapshots that exist only offsite are listed too; <B>Download from offsite</B> brings one back to the control-plane to verify and restore it.</>]
+                        ]} />
+                        <H4>Take and check a snapshot</H4>
+                        <Steps items={[
+                            <>Backups tab → <B>Backup Now</B>. A job takes the snapshot, verifies it and, with offsite storage connected, uploads an encrypted copy. One operation runs per cluster at a time.</>,
+                            <>Pick a snapshot in the list or on the timeline → <B>Verify</B> (checksum and etcd&apos;s own check), or <B>Restore…</B>, whose first step is a read-only preview of what would be removed, brought back and changed back.</>
                         ]} />
                         <H4>Restore</H4>
                         <Steps items={[
@@ -684,6 +778,7 @@ curl -fsS -X DELETE https://<your-kubeez>/api/hooks/preview -H "Authorization: B
                             <><B>Download the recovery key</B>. Backups are encrypted with it (AES-256). Without it, a backup cannot be opened if KubeEZ itself is lost, so keep it somewhere safe.</>,
                             <>New snapshots are copied automatically; <B>Sync now</B> copies any time.</>
                         ]} />
+                        <Note kind="warn">The upload runs <B>from the control-plane server</B>, not from KubeEZ: that server must reach the storage address. If it cannot, the Backups tab says “This node cannot reach …” and every Backup Now warns “Offsite upload failed” — the snapshot itself is still taken and kept on the control-plane. Fix the address, port or firewall and click <B>Test</B>.</Note>
                         <Note>You can use your own encryption key, or switch to a new one, under <B>Offsite → Encryption key</B>. Older backups still open.</Note>
                         <Note kind="warn">Storage on a server of the same cluster is not offsite. Use another cluster, another server or a cloud bucket.</Note>
                         <P>Open a backup by hand with the recovery key:</P>
@@ -928,7 +1023,8 @@ curl -fsS -X DELETE https://<your-kubeez>/api/hooks/preview -H "Authorization: B
                             ['Deploy, upgrade, scale, resume, connect existing clusters', '✓', '✓'],
                             ['Auto-healing & incidents, Ask AI (with your AI engine)', '✓', '✓'],
                             ['Apps (Helm) with drift check, GitOps view, sync and new apps', '✓', '✓'],
-                            ['Security scans, certificates, DORA, app metrics, cost per app, hibernate', '✓', '✓'],
+                            ['Security scans (dashboard, fixes, CSV download), certificates, DORA, app metrics, cost per app, hibernate', '✓', '✓'],
+                            ['Security report (PDF)', '—', '✓'],
                             ['Registry pull secrets, debug containers', '✓', '✓'],
                             ['Add-ons', 'Dashboard, Metrics Server, KubeEZ AI, Explorer, Ingress, cert-manager, Trivy, Argo CD, Flux', 'All add-ons, and advanced settings (YAML)'],
                             ['Compliance scan & audit trail', '✓', '✓'],
@@ -951,6 +1047,13 @@ curl -fsS -X DELETE https://<your-kubeez>/api/hooks/preview -H "Authorization: B
                             ['Gateway Agent offline', 'Check the machine is on and online, then run the install command again from Gateway agents.'],
                             ['Install stopped midway', 'Click Resume Installation. Finished steps are skipped.'],
                             ['Add-on Failing or Starting for long', 'Add-ons → Manage & logs → Logs shows why (image pull, storage pending, crash). Fix it, then Repair.'],
+                            ['"… did not become ready — the pod says: …"', 'The end of the message is the add-on’s own error (from its pod log or events). Fix that (a setting, storage, resources) in the add-on’s Settings and install again; the previous working version was put back meanwhile.'],
+                            ['Metrics Server: "kubelet certificates"', 'Open Metrics Server settings, turn off Verify kubelet certificates, and install again (kubeadm kubelets use self-signed certificates).'],
+                            ['GitOps app stays Progressing', 'Read the reason next to it. Most often a LoadBalancer Service is waiting for an external IP: install MetalLB, or open the app with kubectl port-forward.'],
+                            ['GitOps app Failed: "app path does not exist"', 'The folder is wrong. Remove the app and create it again — Find folders to deploy lists the folders that work.'],
+                            ['Backups: "This node cannot reach …" / "Offsite upload failed"', 'The control-plane server cannot reach the offsite storage. Fix the endpoint, port or firewall, then Test in Offsite Backup. Snapshots are still kept on the control-plane.'],
+                            ['Security: "Scanner is not working"', 'The Trivy Operator was removed or has no ready pod: Open Add-ons → Trivy Operator → Repair. "Scan pods could not start": free CPU / memory or set Scans at the same time to 1.'],
+                            ['Security shows 0 vulnerabilities', 'Check the scanner box first: 0 only means safe when it says Scanner is working and an image scan has happened.'],
                             ['Upgrade: "safety check found blockers"', 'Open the report, fix the listed resources, and retry.'],
                             ['Upgrade failed', 'The cluster usually still runs the old version: Retry upgrade. Otherwise restore the Before upgrade snapshot.'],
                             ['Restore: "The snapshot is damaged"', 'Nothing was changed. Pick another snapshot, or download its offsite copy.'],
@@ -991,6 +1094,7 @@ curl -fsS -X DELETE https://<your-kubeez>/api/hooks/preview -H "Authorization: B
                                 [<C key="g">GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, GITHUB_CLIENT_ID, GITHUB_CLIENT_SECRET</C>, 'The "Continue with Google / GitHub" buttons on the sign-in page (each appears once its two keys are set). Create an OAuth app with the provider and register the callback URL <KUBEEZ_PUBLIC_URL>/api/auth/oauth/google/callback (or …/github/callback). Only a verified email is accepted; an account with that email is linked, otherwise a new workspace opens (where sign-up is open).'],
                                 [<C key="sso">OIDC_ISSUER, OIDC_CLIENT_ID, OIDC_CLIENT_SECRET, OIDC_NAME, OIDC_WORKSPACE, OIDC_DEFAULT_ROLE, OIDC_ROLE_MAP, OIDC_GROUPS_CLAIM, OIDC_SCOPES</C>, 'Single sign-on with any OpenID Connect provider (Okta, Azure AD / Entra ID, Keycloak, Google Workspace…): a "Sign in with …" button. New people join OIDC_WORKSPACE with OIDC_DEFAULT_ROLE (none by default) unless OIDC_ROLE_MAP maps one of their groups to a role.'],
                                 [<C key="f">KUBEEZ_FEATURES, KUBEEZ_FEATURES_DEFAULT</C>, 'Which features this server offers, e.g. KUBEEZ_FEATURES="gitops=on,helmApps=off"; KUBEEZ_FEATURES_DEFAULT=off starts with everything off so you can turn features on one by one.'],
+                                [<C key="gh">KUBEEZ_GITHUB_TOKEN</C>, 'Optional. A GitHub token (no scopes needed) for GitOps → Find folders to deploy: without it GitHub allows 60 API requests an hour per server address (about 30 repositories; each is remembered 10 minutes).'],
                                 [<C key="t">TURNSTILE_SITE_KEY, TURNSTILE_SECRET_KEY</C>, 'An "I am human" check (Cloudflare Turnstile) on sign-up and forgot password, against bots. Create a widget in the Cloudflare dashboard → Turnstile and paste both keys; empty = off.'],
                                 ['HTTPS', 'Put KubeEZ behind HTTPS before using Gateway Agents for real servers.']
                             ]} />

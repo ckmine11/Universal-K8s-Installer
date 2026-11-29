@@ -9,7 +9,8 @@
 | Clusters · nodes · team members | 1 · 5 · 1 | Pro 10 · 50 · 5; Enterprise as agreed |
 | Deploy, upgrade, scale, connect existing clusters, auto-healing, Ask AI | ✓ | ✓ |
 | Apps (Helm) with drift check; GitOps view, sync and new apps | ✓ | ✓ |
-| Security scans, certificates, DORA, app metrics, costs, hibernate | ✓ | ✓ |
+| Security scans (dashboard, fixes, CSV), certificates, DORA, app metrics, costs, hibernate | ✓ | ✓ |
+| Security report (PDF) | — | ✓ |
 | Registry pull secrets, debug containers | ✓ | ✓ |
 | Add-ons | Dashboard, Metrics Server, KubeEZ AI, Explorer, Ingress, cert-manager, Trivy, Argo CD, Flux | All 30, plus advanced settings |
 | Alerts | 1 channel (Telegram, email or webhook), critical only | Every channel, rules; CVE, certificate and GitOps alerts |
@@ -55,7 +56,7 @@ Free: Dashboard, Metrics Server, KubeEZ AI, Explorer, Ingress, cert-manager, Tri
 ## 3. Backups (Pro)
 | Feature | What it means |
 |---|---|
-| Cluster snapshot | A verified etcd backup. A restore first shows what it changes, rolls itself back if it fails, and can be undone. |
+| Cluster snapshot | A verified etcd backup (Backup Now, and before every upgrade and restore), named with the server's time and UTC offset and shown in your time zone. A restore first shows what it changes, rolls itself back if it fails, and can be undone. |
 | Volume backup | Your apps' data (PVCs) with Velero. |
 | Offsite backup | An encrypted copy on any S3 — you hold the key. |
 | Disaster recovery | The control-plane server is gone? Rebuild it from the offsite backup on a new server with the same IP. |
@@ -120,13 +121,14 @@ Both apply on every path: the UI, CI, previews, promotions and chat. Only an adm
 ## 7. GitOps
 - **View & sync** (Free): Argo CD and Flux apps on one list — synced? healthy? **Sync now**.
 - **Alerts** (Pro): a failed sync or an unhealthy app → an alert and an AI explanation.
-- **New app** (Free): an Argo CD or Flux app from a Git repository — locked to **one namespace**, nothing cluster-wide.
+- **New app** (Free): an Argo CD or Flux app from a Git repository — locked to **one namespace**, nothing cluster-wide. **Find folders to deploy** reads a GitHub / GitLab repository and lists the folders that will deploy (✓), deploy with a note (⚠) or fail here (✗), with the reason — no guessing the path.
+- **Clear states**: Synced / OutOfSync, Healthy / Progressing / Degraded, and **Failed** with Argo CD's or Flux's own message (also while it retries); the reason a resource is not healthy is shown.
 - **Promote by pull request** (Pro): change a value in a YAML file on GitHub, GitLab or Bitbucket (such as `image.tag`) → KubeEZ opens a PR / MR → on merge, Argo CD / Flux deploy it.
 
 ---
 
 ## 8. Security and insight
-- **Security tab** (Free): Trivy vulnerabilities per workload with the fixed version. Alerts for new fixable critical CVEs (Pro).
+- **Security dashboard** (Free): whether the Trivy scanner works, **what to fix first** (image updates with the package versions), vulnerabilities by workload / image / CVE, misconfigurations and RBAC risks with the fix, images with secrets inside (counts only); **CSV download** of every kind. **PDF security report** (Pro). Alerts for new fixable critical CVEs (Pro).
 - **Certificates tab** (Free): cert-manager certificates — days left, which fail and why; **Renew now**. Alerts 14 / 7 / 3 / 1 days before expiry (Pro).
 - **DORA** (Free): how often you deploy, how many fail, time to recover, time from commit to production.
 - **Cost per app** (Free): the monthly cost of each namespace and app, and how much money sits idle.

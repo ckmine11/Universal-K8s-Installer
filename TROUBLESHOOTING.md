@@ -70,6 +70,8 @@
 | Restore: "The snapshot is damaged" | Nothing was changed; pick another snapshot or its offsite copy. |
 | Recovery: "does not have the IP …" | The new server must use the lost control-plane's IP. |
 | Offsite test fails | Endpoint = the address only (no bucket), the bucket exists, keys are right, the region matches. |
+| "This node cannot reach …" / "Offsite upload failed" | Uploads run from the control-plane server: it must reach the storage address and port (firewall, routing between networks). Snapshots are still kept on the control-plane. |
+| Snapshot name and time differ | Names use the control-plane server's own time zone with its UTC offset (`…-210540-UTC0530.db`); the page shows your time zone. Older names without an offset are read as UTC. |
 | `AccessDenied` on port 30833 | Normal: that is the S3 API; the SeaweedFS web UI is on 30834. |
 
 ---
@@ -80,6 +82,10 @@
 |---|---|
 | Add-on **Failing** or **Starting** for long | Add-ons → **Manage & logs → Logs**: image pull errors, a pending volume (no StorageClass), a crash. Fix, then **Repair**. |
 | A settings change was rolled back | The new settings did not become healthy — the history shows why; change them and try again. |
+| "… did not become ready — the pod says: …" | The end is the add-on's own error (pod log or warning event), read before the previous version was put back. Fix that setting / storage / resource and install again. |
+| Metrics Server: "kubelet certificates" | kubeadm kubelets use self-signed certificates: turn off **Verify kubelet certificates** in its settings. |
+| Security: "Scanner is not working" | The Trivy Operator was removed or has no ready pod — Add-ons → Trivy Operator → **Repair**. "Scan pods could not start": free CPU / memory, set *Scans at the same time* to 1, let the nodes reach ghcr.io / mirror.gcr.io. |
+| Security shows 0 vulnerabilities | Only safe when the box says *Scanner is working* and an image scan happened. |
 | Explorer does not open | Install it from the cluster's Explorer tab; behind a Gateway Agent, reinstall the agent with the same command; a proxy in front of KubeEZ must pass WebSockets. |
 | Terminal disconnects at once | Same as above: WebSocket `Upgrade` headers must reach KubeEZ. |
 
@@ -102,6 +108,9 @@
 | "already has these values — nothing to promote" | The file already has the values; nothing to do. |
 | Drift: "not checked" | `helm get manifest` failed for that release, or the control-plane has no `diff` program. |
 | GitOps "Argo CD / Flux is not installed" | Install the add-on first. |
+| GitOps app **Failed**: "app path does not exist" | Wrong folder. Remove the app and create it again — **Find folders to deploy** lists the folders that work. |
+| GitOps app stays **Progressing** | Read the reason. Usually a LoadBalancer Service waiting for an external IP: install MetalLB, or `kubectl port-forward`. |
+| Find folders: "type the path for this one" | Only GitHub and GitLab are read; for other hosts type the folder. GitHub busy (rate limit): wait, or the server admin sets `KUBEEZ_GITHUB_TOKEN`. |
 
 ---
 
