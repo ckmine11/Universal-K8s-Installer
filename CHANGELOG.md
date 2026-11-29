@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed — Trivy rescans after a settings change; "scanning has stopped" is shown
+- Applying Trivy Operator settings (or Repair) now restarts the operator. It does not restart by itself when its settings change, and it does not retry scans that already failed — on prod, after the database source was switched to ghcr.io, nothing was scanned again (1 of 38 images). After the restart it goes through every workload with the new settings.
+- New scanner state **Scanning has stopped**: fewer than half of the running images scanned, no scan running or waiting, and no new result for 30 minutes → "Restart it: Add-ons → Trivy Operator → Repair". The "cannot download the database" error is read from the last 15 minutes of the operator's log (was 30), so it clears soon after the cause is fixed. CVE alerts and the deploy gate keep using the older results meanwhile.
+
 ### Fixed — Security: scans that fail at once are found; where the CVE database comes from
 - On prod only 1 of the running images had been scanned after 40 minutes while the page said "Scanner is working": every scan pod failed in a second downloading Trivy's vulnerability database (`Get "https://mirror.gcr.io/v2/": remote error: tls: internal error`), and trivy-operator deletes such jobs, so nothing was pending or failed to see. KubeEZ now reads the operator's own log of the last 30 minutes: "Image scans are failing: the scan pods cannot download Trivy's vulnerability database from mirror.gcr.io (remote error: tls: internal error) … Let the nodes reach mirror.gcr.io over HTTPS, or choose another source" — also in the PDF; no "all clear" badge while nothing could be scanned.
 - **Images scanned** shows coverage: "1 of 38" (the distinct images of running pods).

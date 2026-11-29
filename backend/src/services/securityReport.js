@@ -52,7 +52,7 @@ const t = (s) => String(s ?? '').replace(/→/g, '->').replace(/[✓✔]/g, 'OK'
 export function scannerStatus(s) {
     const vt = s.tools?.vulnerabilities || {}, op = s.tools?.operator, sc = s.tools?.scans
     if (vt.state === 'missing') return { tone: 'bad', text: 'The Trivy Operator is not installed: nothing is scanned.' }
-    if (vt.message) return { tone: vt.state === 'stale' ? 'warn' : 'bad', text: vt.message }
+    if (vt.message) return { tone: ['stale', 'stalled'].includes(vt.state) ? 'warn' : 'bad', text: vt.message }
     const parts = [op ? `Trivy Operator ${op.version ? `${op.version} ` : ''}running (${op.ready}/${op.wanted} ready)` : 'Trivy Operator running']
     if (sc) parts.push(`${sc.running} scan${sc.running === 1 ? '' : 's'} running, ${sc.waiting} waiting${sc.failed ? `, ${sc.failed} failed` : ''}`)
     return { tone: sc?.failed ? 'warn' : 'ok', text: parts.join(' · ') }

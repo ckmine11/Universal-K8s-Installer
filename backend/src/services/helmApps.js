@@ -354,7 +354,7 @@ async function dryRunManifest(cluster, d, values, connect) {
 async function cveCheck(cluster, manifest, gate) {
     const { imagesOf, checkImages } = await import('./cveGate.js')
     const security = await (gate.read || (async () => (await import('./security.js')).readSecurity(cluster)))().catch(() => null)
-    return { ...checkImages(imagesOf(manifest), security, gate.policy), trivy: !!security && ['ok', 'stale'].includes(security.tools?.vulnerabilities?.state) }
+    return { ...checkImages(imagesOf(manifest), security, gate.policy), trivy: !!security && ['ok', 'stale', 'stalled', 'failing'].includes(security.tools?.vulnerabilities?.state) }
 }
 // the signature gate: every image signed with a workspace key (cosign)
 async function signCheck(manifest, sign) {

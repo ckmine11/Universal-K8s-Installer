@@ -34,7 +34,7 @@ export function diffFindings(prevKeys, now) {
 export async function checkCluster(cluster, deps) {
     if (!deps.usable(cluster.orgId)) return { skip: 'feature' }
     const summary = await deps.readSummary(cluster)
-    if (!['ok', 'stale'].includes(summary?.tools?.vulnerabilities?.state)) return { skip: 'no Trivy' }
+    if (!['ok', 'stale', 'stalled', 'failing'].includes(summary?.tools?.vulnerabilities?.state)) return { skip: 'no Trivy' }
     const now = fixableCriticals(summary)
     totals.set(cluster.id, { critical: summary.totals.critical, high: summary.totals.high, fixableCritical: now.size, at: new Date().toISOString() })
     const all = read()

@@ -1207,7 +1207,16 @@ export const PLATFORM_ADDONS = {
                 }
             }
         }],
-        post: () => ({ manifests: [], script: 'log "✓ Scans start within minutes; results under Access (kubectl get vulnerabilityreports,configauditreports -A)"' }),
+        post: () => ({
+            manifests: [],
+            script: [
+                // the operator does not restart when its settings change, and it does not retry
+                // scans that already failed (prod: the database source changed, nothing rescanned):
+                // a restart goes through every workload again with the new settings
+                'kubectl -n trivy-system rollout restart deploy/trivy-operator >/dev/null 2>&1 && kubectl -n trivy-system rollout status deploy/trivy-operator --timeout=180s >/dev/null 2>&1 || log "⚠ Trivy Operator is still restarting"',
+                'log "✓ Scans start within minutes (images not scanned yet are scanned again with these settings) — see the cluster\'s Security page"'
+            ].join('\n')
+        }),
         uninstallNote: 'Scanning stops and all reports are deleted.'
     }
 }

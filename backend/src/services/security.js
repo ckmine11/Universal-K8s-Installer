@@ -49,7 +49,7 @@ export const SECURITY_SCRIPT = [
     `if D=$(${KUBECTL} get deploy -A -o ${OPERATOR_PATH} --request-timeout=20s 2>/dev/null); then echo '==${TAG}:OPERATOR=='; printf '%s\\n' "$D" | grep -F 'trivy-operator' | head -c 2000; echo; fi`,
     // scans that fail at once (the database cannot be downloaded) leave no pod behind:
     // only the operator's own log says so
-    `ONS=$(printf '%s\\n' "$D" | awk -F'\\t' '$2 ~ /(^|-)trivy-operator$/ {print $1; exit}'); if [ -n "$ONS" ]; then echo '==${TAG}:DBERR=='; ${KUBECTL} -n "$ONS" logs deploy/$(printf '%s\\n' "$D" | awk -F'\\t' '$2 ~ /(^|-)trivy-operator$/ {print $2; exit}') --since=30m --tail=3000 2>/dev/null | grep -oE 'failed to download [a-z ]+DB.{0,600}' | tail -1 | head -c 700; echo; fi`,
+    `ONS=$(printf '%s\\n' "$D" | awk -F'\\t' '$2 ~ /(^|-)trivy-operator$/ {print $1; exit}'); if [ -n "$ONS" ]; then echo '==${TAG}:DBERR=='; ${KUBECTL} -n "$ONS" logs deploy/$(printf '%s\\n' "$D" | awk -F'\\t' '$2 ~ /(^|-)trivy-operator$/ {print $2; exit}') --since=15m --tail=3000 2>/dev/null | grep -oE 'failed to download [a-z ]+DB.{0,600}' | tail -1 | head -c 700; echo; fi`,
     // the images that run now: how many of them were scanned
     `echo '==${TAG}:RUNNING=='; ${KUBECTL} get pods -A --field-selector=status.phase=Running -o jsonpath='{range .items[*]}{range .spec.containers[*]}{.image}${N}{end}{end}' --request-timeout=20s 2>/dev/null | sort -u | wc -l`,
     `echo '==${TAG}:END=='`
@@ -181,6 +181,16 @@ export function parseSecurity(out, now = Date.now()) {
         const pods = s.SCANS.split('\n').map(l => l.split('\t')).filter(f => f.length >= 3 && /^scan-vulnerabilityreport-/.test(f[1]))
         const by = (p) => pods.filter(f => f[2] === p).length
         tools.scans = { running: by('Running'), waiting: by('Pending'), failed: by('Failed'), stuck: stuck.length }
+    }
+    // scanning stopped half way: few of the running images scanned, nothing scanning, no new
+    // result for a while — trivy-operator does not retry scans that failed (prod: 1 of 38
+    // after its database source was fixed). A restart goes through every workload again.
+    const scanned = new Set(reports.map(r => r.image).filter(Boolean)).size
+    const newest = Math.max(0, ...reports.map(r => Date.parse(r.updatedAt) || 0))
+    const idleMin = newest ? Math.round((now - newest) / 60_000) : null
+    if (tools.vulnerabilities.state === 'ok' && tools.operator?.running && tools.runningImages && scanned < tools.runningImages / 2
+        && tools.scans && !tools.scans.running && !tools.scans.waiting && idleMin != null && idleMin > 30) {
+        tools.vulnerabilities = { state: 'stalled', message: `Scanning has stopped: Trivy has scanned ${scanned} of the ${tools.runningImages} images that run here, and no scan has run for ${idleMin} minutes — it does not retry scans that failed earlier (e.g. before a settings change). Restart it: Add-ons → Trivy Operator → Repair; it then goes through every workload again.` }
     }
     return { reports, audits, rbac, secrets, tools }
 }

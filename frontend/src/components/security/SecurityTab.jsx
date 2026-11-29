@@ -166,7 +166,7 @@ function ScannerHealth({ data, canInstall, onOpenAddons }) {
     const vt = tools.vulnerabilities || {}, op = tools.operator, sc = tools.scans
     const st = data.scanner?.settings
     const bad = ['missing', 'stopped', 'stuck', 'empty', 'failing', 'forbidden', 'error'].includes(vt.state)
-    const warn = vt.state === 'stale' || sc?.failed > 0
+    const warn = ['stale', 'stalled'].includes(vt.state) || sc?.failed > 0
     const tone = bad ? 'border-red-400/30 bg-red-500/[0.06]' : warn ? 'border-amber-400/30 bg-amber-500/[0.06]' : 'border-emerald-400/25 bg-emerald-500/[0.05]'
     const Icon = bad ? XCircle : warn ? AlertTriangle : CheckCircle2
     const on = (k) => st ? st[k] !== false : null

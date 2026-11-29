@@ -172,7 +172,7 @@ describe('Trivy reports', () => {
         assert.equal(none.tools.vulnerabilities.state, 'failing'); assert.match(none.tools.vulnerabilities.message, /0 vulnerabilities does not mean safe/)
         assert.equal(badges.securityBadge(none), null, 'no "all clear" while nothing could be scanned')
         assert.equal(sec.parseSecurity(SEC_OUT.replace('==KZSEC:END==', op.replace(/==KZSEC:DBERR==\n.*\n/, '==KZSEC:DBERR==\n\n'))).tools.vulnerabilities.state, 'ok', 'no error in the last 30 minutes')
-        assert.match(sec.SECURITY_SCRIPT, /logs deploy\/.* --since=30m .*grep -oE 'failed to download \[a-z \]\+DB/)
+        assert.match(sec.SECURITY_SCRIPT, /logs deploy\/.* --since=15m .*grep -oE 'failed to download \[a-z \]\+DB/)
         // the add-on setting that fixes it
         const { HELM_ADDONS } = await import('../src/config/helmAddons.js')
         const trivy = HELM_ADDONS['trivy-operator']
@@ -181,6 +181,22 @@ describe('Trivy reports', () => {
         assert.deepEqual([vals({ dbSource: 'ghcr' }).dbRegistry, vals({ dbSource: 'ghcr' }).dbRepository, vals({ dbSource: 'ghcr' }).javaDbRepository], ['ghcr.io', 'aquasecurity/trivy-db', 'aquasecurity/trivy-java-db'])
         assert.equal(vals({ dbSource: 'custom', dbRegistry: 'registry.acme.io:5000' }).javaDbRegistry, 'registry.acme.io:5000')
         assert.throws(() => trivy.validate({ dbSource: 'custom', dbRegistry: 'http://x/y' }), /Your registry/)
+    })
+
+    test('scanning stopped half way (prod: 1 of 38 after the database source was fixed) → restart it', async () => {
+        const now = Date.parse('2026-10-29T12:00:00Z')   // newest report in SEC_OUT: 11:00
+        const tail = (running, scans = '') => `==KZSEC:SCANS==\n${scans}\n==KZSEC:OPERATOR==\n${t('trivy-system', 'trivy-operator', '1', '1', 'x:0.35.0')}\n==KZSEC:DBERR==\n\n==KZSEC:RUNNING==\n${running}\n==KZSEC:END==`
+        const p = sec.parseSecurity(SEC_OUT.replace('==KZSEC:END==', tail(38)), now)
+        assert.equal(p.tools.vulnerabilities.state, 'stalled')
+        assert.match(p.tools.vulnerabilities.message, /^Scanning has stopped: Trivy has scanned 5 of the 38 images that run here, and no scan has run for 60 minutes .* Add-ons → Trivy Operator → Repair/)
+        assert.equal(sec.parseSecurity(SEC_OUT.replace('==KZSEC:END==', tail(38, t('trivy-system', 'scan-vulnerabilityreport-1', 'Running', 'x'))), now).tools.vulnerabilities.state, 'ok', 'a scan is running: not stalled')
+        assert.equal(sec.parseSecurity(SEC_OUT.replace('==KZSEC:END==', tail(6)), now).tools.vulnerabilities.state, 'ok', 'most images scanned')
+        assert.equal(sec.parseSecurity(SEC_OUT.replace('==KZSEC:END==', tail(38)), Date.parse('2026-10-29T11:20:00Z')).tools.vulnerabilities.state, 'ok', 'scanned 20 minutes ago: still going')
+        const { scannerStatus } = await import('../src/services/securityReport.js')
+        assert.equal(scannerStatus(sec.summarizeSecurity(p)).tone, 'warn')
+        // the add-on restarts the operator after every apply, so it rescans with the new settings
+        const { HELM_ADDONS } = await import('../src/config/helmAddons.js')
+        assert.match(HELM_ADDONS['trivy-operator'].post({}).script, /kubectl -n trivy-system rollout restart deploy\/trivy-operator/)
     })
 
     test('objects with nothing to show (a Service, a NetworkPolicy that passed) are left out', () => {
