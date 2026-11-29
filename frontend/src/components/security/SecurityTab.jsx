@@ -165,7 +165,7 @@ function ScannerHealth({ data, canInstall, onOpenAddons }) {
     const tools = data.tools || {}
     const vt = tools.vulnerabilities || {}, op = tools.operator, sc = tools.scans
     const st = data.scanner?.settings
-    const bad = ['missing', 'stopped', 'stuck', 'empty', 'forbidden', 'error'].includes(vt.state)
+    const bad = ['missing', 'stopped', 'stuck', 'empty', 'failing', 'forbidden', 'error'].includes(vt.state)
     const warn = vt.state === 'stale' || sc?.failed > 0
     const tone = bad ? 'border-red-400/30 bg-red-500/[0.06]' : warn ? 'border-amber-400/30 bg-amber-500/[0.06]' : 'border-emerald-400/25 bg-emerald-500/[0.05]'
     const Icon = bad ? XCircle : warn ? AlertTriangle : CheckCircle2
@@ -306,7 +306,7 @@ export default function SecurityTab({ clusterId, canInstall, onOpenAddons }) {
         ['Critical CVEs', t.critical, t.critical ? 'text-red-300' : 'text-white', 'cves', ShieldAlert],
         ['High CVEs', t.high, t.high ? 'text-orange-200' : 'text-white', 'cves', ShieldAlert],
         ['CVEs with a fix', `${t.fixableCves} / ${t.cves}`, 'text-emerald-300', 'fix', Wrench],
-        ['Images scanned', t.images, 'text-white', 'images', Box],
+        ['Images scanned', data.tools?.runningImages != null ? `${t.images} of ${data.tools.runningImages}` : t.images, data.tools?.runningImages && t.images < data.tools.runningImages / 2 ? 'text-amber-200' : 'text-white', 'images', Box],
         ['Misconfigured workloads', data.misconfig.workloads, data.misconfig.workloads ? 'text-amber-200' : 'text-white', 'misconfig', Activity],
         ['Risky roles (yours)', data.rbacTotals?.roles ?? 0, data.rbacTotals?.roles ? 'text-amber-200' : 'text-white', 'rbac', Users],
         ['Images with secrets', data.secrets?.length || 0, data.secrets?.length ? 'text-red-300' : 'text-white', 'secrets', KeyRound]

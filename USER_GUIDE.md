@@ -256,6 +256,7 @@ The **Trivy Operator** add-on scans inside your cluster — new images within mi
 | Scanner is working | Running; version, scans running / waiting / failed, newest scan | Nothing |
 | Scanner not installed | No Trivy Operator | Install it |
 | Scanner is not working — not running | Removed, or no ready pod; results are old and no longer updated | **Open Add-ons → Trivy Operator → Repair** |
+| Image scans are failing: cannot download the vulnerability database | The nodes cannot reach mirror.gcr.io (firewall, proxy, TLS inspection) | Open it, or Trivy Operator → Settings → **Vulnerability database from**: ghcr.io or your own mirror |
 | Scan pods could not start / results out of date | No CPU / memory for scan pods, or no access to the vulnerability database | Free resources, set scans at the same time to 1, let nodes reach ghcr.io / mirror.gcr.io |
 
 **2. Summary:** cards (critical, high, CVEs with a fix, images scanned, misconfigured workloads, risky roles, images with secrets) and severity bars. Click a card to open its list.

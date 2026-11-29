@@ -85,6 +85,7 @@
 | "… did not become ready — the pod says: …" | The end is the add-on's own error (pod log or warning event), read before the previous version was put back. Fix that setting / storage / resource and install again. |
 | Metrics Server: "kubelet certificates" | kubeadm kubelets use self-signed certificates: turn off **Verify kubelet certificates** in its settings. |
 | Security: "Scanner is not working" | The Trivy Operator was removed or has no ready pod — Add-ons → Trivy Operator → **Repair**. "Scan pods could not start": free CPU / memory, set *Scans at the same time* to 1, let the nodes reach ghcr.io / mirror.gcr.io. |
+| Security: "Image scans are failing … cannot download Trivy's vulnerability database from mirror.gcr.io" | Every scan pod downloads the CVE database; the nodes cannot reach it ("tls: internal error" = TLS inspection / proxy). Allow HTTPS to mirror.gcr.io, or Trivy Operator → Settings → **Vulnerability database from** = ghcr.io or your own mirror (with aquasec/trivy-db:2 and aquasec/trivy-java-db:1). |
 | Security shows 0 vulnerabilities | Only safe when the box says *Scanner is working* and an image scan happened. |
 | Explorer does not open | Install it from the cluster's Explorer tab; behind a Gateway Agent, reinstall the agent with the same command; a proxy in front of KubeEZ must pass WebSockets. |
 | Terminal disconnects at once | Same as above: WebSocket `Upgrade` headers must reach KubeEZ. |

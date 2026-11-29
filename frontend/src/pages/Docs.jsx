@@ -687,9 +687,10 @@ curl -fsS -X DELETE https://<your-kubeez>/api/hooks/preview -H "Authorization: B
                             [<span key="n" className="text-red-300">Scanner not installed</span>, 'There is no Trivy Operator on the cluster.', 'Install it (above).'],
                             [<span key="s" className="text-red-300">Scanner is not working — not running</span>, 'The operator was removed or has no ready pod. What you see is from its last scans and is no longer updated.', <><B>Open Add-ons</B> → Trivy Operator → <B>Repair</B>.</>],
                             [<span key="k" className="text-red-300">Scan pods could not start</span>, 'The nodes have no free CPU / memory for the scan pods, or they cannot pull the vulnerability database.', 'Free resources or set Scans at the same time to 1; check that the nodes reach ghcr.io / mirror.gcr.io.'],
-                            [<span key="o" className="text-amber-200">Results may be out of date</span>, 'Older results exist, but new scans are stuck.', 'Same as above.']
+                            [<span key="o" className="text-amber-200">Results may be out of date</span>, 'Older results exist, but new scans are stuck.', 'Same as above.'],
+                            [<span key="d" className="text-red-300">Image scans are failing: cannot download the vulnerability database</span>, 'Every scan pod downloads Trivy’s CVE database (from mirror.gcr.io by default). The nodes cannot reach it — a firewall, a proxy or TLS inspection ("tls: internal error", "i/o timeout").', <>Let the nodes reach it over HTTPS, or Add-ons → Trivy Operator → Settings → <B>Vulnerability database from</B>: <B>ghcr.io</B> or <B>your own registry</B> (a mirror that holds aquasec/trivy-db:2 and aquasec/trivy-java-db:1).</>]
                         ]} />
-                        <P>Under it you also see which scanners are on (● has reports, ○ switched off) and from which severity Trivy reports.</P>
+                        <P>Under it you also see which scanners are on (● has reports, ○ switched off) and from which severity Trivy reports. The <B>Images scanned</B> card says how many of the images that run now were scanned (e.g. 12 of 38) — far fewer than run means the scans are not keeping up or are failing.</P>
                         <H4>2. The summary</H4>
                         <P>Seven cards — Critical CVEs, High CVEs, CVEs with a fix, images scanned, misconfigured workloads, risky roles, images with secrets — and three bars showing critical / high / medium / low. Click a card to open its list.</P>
                         <H4>3. Find and fix</H4>
@@ -1068,6 +1069,7 @@ curl -fsS -X DELETE https://<your-kubeez>/api/hooks/preview -H "Authorization: B
                             ['Backups: "This node cannot reach …" / "Offsite upload failed"', 'The control-plane server cannot reach the offsite storage. Fix the endpoint, port or firewall, then Test in Offsite Backup. Snapshots are still kept on the control-plane.'],
                             ['Security: "Scanner is not working"', 'The Trivy Operator was removed or has no ready pod: Open Add-ons → Trivy Operator → Repair. "Scan pods could not start": free CPU / memory or set Scans at the same time to 1.'],
                             ['Security shows 0 vulnerabilities', 'Check the scanner box first: 0 only means safe when it says Scanner is working and an image scan has happened.'],
+                            ['Security: "cannot download Trivy’s vulnerability database"', 'The nodes cannot reach mirror.gcr.io (firewall, proxy, TLS inspection). Open it, or set Trivy Operator → Settings → Vulnerability database from to ghcr.io or your own mirror.'],
                             ['Upgrade: "safety check found blockers"', 'Open the report, fix the listed resources, and retry.'],
                             ['Upgrade failed', 'The cluster usually still runs the old version: Retry upgrade. Otherwise restore the Before upgrade snapshot.'],
                             ['Restore: "The snapshot is damaged"', 'Nothing was changed. Pick another snapshot, or download its offsite copy.'],

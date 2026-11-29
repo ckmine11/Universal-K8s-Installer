@@ -47,6 +47,11 @@ export const SECURITY_SCRIPT = [
     // Is the operator itself running? Its reports stay after it is gone. Only
     // when Deployments could be listed (no section = unknown, not "stopped").
     `if D=$(${KUBECTL} get deploy -A -o ${OPERATOR_PATH} --request-timeout=20s 2>/dev/null); then echo '==${TAG}:OPERATOR=='; printf '%s\\n' "$D" | grep -F 'trivy-operator' | head -c 2000; echo; fi`,
+    // scans that fail at once (the database cannot be downloaded) leave no pod behind:
+    // only the operator's own log says so
+    `ONS=$(printf '%s\\n' "$D" | awk -F'\\t' '$2 ~ /(^|-)trivy-operator$/ {print $1; exit}'); if [ -n "$ONS" ]; then echo '==${TAG}:DBERR=='; ${KUBECTL} -n "$ONS" logs deploy/$(printf '%s\\n' "$D" | awk -F'\\t' '$2 ~ /(^|-)trivy-operator$/ {print $2; exit}') --since=30m --tail=3000 2>/dev/null | grep -oE 'failed to download [a-z ]+DB.{0,600}' | tail -1 | head -c 700; echo; fi`,
+    // the images that run now: how many of them were scanned
+    `echo '==${TAG}:RUNNING=='; ${KUBECTL} get pods -A --field-selector=status.phase=Running -o jsonpath='{range .items[*]}{range .spec.containers[*]}{.image}${N}{end}{end}' --request-timeout=20s 2>/dev/null | sort -u | wc -l`,
     `echo '==${TAG}:END=='`
 ].join('; ')
 const STUCK_AFTER_MS = 10 * 60_000
@@ -157,6 +162,20 @@ export function parseSecurity(out, now = Date.now()) {
             tools.vulnerabilities = { state: 'missing' }
         }
     }
+    // every scan fails because the CVE database cannot be downloaded (prod: mirror.gcr.io, "tls: internal error")
+    // (a line of the operator's JSON log: \n, \t and \" escaped, the next field after '","')
+    const dbErr = str(String(s.DBERR || '').split('","')[0].replace(/\\[nt]/g, ' ').replace(/\\"/g, '"').replace(/\s+/g, ' '), 500)
+    if (dbErr && tools.operator?.running !== false && ['ok', 'empty', 'stale'].includes(tools.vulnerabilities.state)) {
+        const from = /from ([a-z0-9.-]+\.[a-z]{2,}[^\s:]*)/i.exec(dbErr)?.[1]?.split('/')[0] || 'its registry'
+        const why = (/Get "[^"]+":\s*([^*]+?)\s*$/.exec(dbErr)?.[1] || /(dial tcp[^*]+|no such host|i\/o timeout|connection refused|x509:[^*]+|tls:[^*]+)/.exec(dbErr)?.[1] || '').trim().slice(0, 160)
+        tools.vulnerabilities = {
+            state: 'failing',
+            message: `Image scans are failing: the scan pods cannot download Trivy's vulnerability database from ${from}${why ? ` (${why})` : ''}. ${reports.length ? 'The results below are from older scans; new and changed images are not checked' : 'No image could be scanned, so 0 vulnerabilities does not mean safe'}. Let the nodes reach ${from} over HTTPS (firewall, proxy, TLS inspection), or choose another source in Trivy Operator settings → Vulnerability database from (ghcr.io or your own mirror).`,
+            error: dbErr
+        }
+    }
+    const running = parseInt(String(s.RUNNING || '').trim(), 10)
+    if (Number.isFinite(running) && s.RUNNING != null) tools.runningImages = running
     // the scanner at work: scan pods by phase (a Failed one is a scan that broke)
     if (s.SCANS != null) {
         const pods = s.SCANS.split('\n').map(l => l.split('\t')).filter(f => f.length >= 3 && /^scan-vulnerabilityreport-/.test(f[1]))

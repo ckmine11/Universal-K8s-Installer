@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed — Security: scans that fail at once are found; where the CVE database comes from
+- On prod only 1 of the running images had been scanned after 40 minutes while the page said "Scanner is working": every scan pod failed in a second downloading Trivy's vulnerability database (`Get "https://mirror.gcr.io/v2/": remote error: tls: internal error`), and trivy-operator deletes such jobs, so nothing was pending or failed to see. KubeEZ now reads the operator's own log of the last 30 minutes: "Image scans are failing: the scan pods cannot download Trivy's vulnerability database from mirror.gcr.io (remote error: tls: internal error) … Let the nodes reach mirror.gcr.io over HTTPS, or choose another source" — also in the PDF; no "all clear" badge while nothing could be scanned.
+- **Images scanned** shows coverage: "1 of 38" (the distinct images of running pods).
+- Trivy Operator setting **Vulnerability database from**: mirror.gcr.io (default), **ghcr.io**, or **your own registry** (a mirror with aquasec/trivy-db:2 and aquasec/trivy-java-db:1) — the chart's `trivy.dbRegistry` / `dbRepository` / `javaDbRegistry` / `javaDbRepository`.
+
 ### Fixed — Apps (Helm): a failed deploy says why; add-on releases protected; clearer results
 - **A failed install / upgrade says why.** Deploys used Helm's `--atomic` / `--rollback-on-failure`: Helm undid the change itself and the pods that knew why were gone, leaving "context deadline exceeded". KubeEZ now reads the release's pods first — state, the last log lines of the ones not ready (and of the crashed container), warning events — then puts the previous revision back (a failed new install is removed; a release that was already failed is left alone). The error says "… — the pod says: web-7d9f (web) keeps crashing (Error): panic: DATABASE_URL is not set. The previous revision was put back." and the job carries the details (**What the pods said** in the Apps tab; the CI webhook's job view too).
 - **Wait time** per deploy: 1–30 minutes (10 by default) instead of a fixed 10.

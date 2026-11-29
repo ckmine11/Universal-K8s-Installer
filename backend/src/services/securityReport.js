@@ -106,7 +106,7 @@ export function securityPdf(s, { clusterName, by, at = new Date().toISOString(),
         doc.roundedRect(L, doc.y, W, 40, 5).fill(st.tone === 'ok' ? '#f0fdf4' : st.tone === 'warn' ? '#fffbeb' : '#fef2f2')
         doc.fillColor(st.tone === 'ok' ? C.ok : st.tone === 'warn' ? C.med : C.crit).font('Helvetica-Bold').fontSize(8.5).text(t(`Scanner: ${st.text}`), L + 10, 258, { width: W - 20, height: 30, ellipsis: true })
         // cards
-        const cards = [['Critical', tt.critical, C.crit], ['High', tt.high, C.high], ['CVEs with a fix', `${tt.fixableCves} / ${tt.cves}`, C.ok], ['Images scanned', tt.images, C.ink],
+        const cards = [['Critical', tt.critical, C.crit], ['High', tt.high, C.high], ['CVEs with a fix', `${tt.fixableCves} / ${tt.cves}`, C.ok], ['Images scanned', s.tools?.runningImages != null ? `${tt.images} of ${s.tools.runningImages}` : tt.images, C.ink],
             ['Misconfigured workloads', mc.workloads, C.med], ['Risky roles (yours)', rb.roles, C.med], ['Images with secrets', s.secrets.length, s.secrets.length ? C.crit : C.ink], ['Medium / low CVEs', `${tt.medium} / ${tt.low}`, C.low]]
         const cw = (W - 30) / 4
         cards.forEach(([label, n, color], i) => {

@@ -1168,7 +1168,11 @@ export const PLATFORM_ADDONS = {
             { key: 'secrets', type: 'bool', label: 'Secrets left in images', default: true, group: 'Scans' },
             { key: 'severity', type: 'select', label: 'Report vulnerabilities from', default: 'HIGH', options: [['CRITICAL', 'Critical only'], ['HIGH', 'High and critical'], ['MEDIUM', 'Medium and up'], ['ALL', 'All']] },
             { key: 'ignoreUnfixed', type: 'bool', label: 'Only vulnerabilities that have a fix', default: false },
-            { key: 'concurrent', type: 'number', label: 'Scans at the same time', default: 3, min: 1, max: 10, help: 'Each scan is a short-lived pod; fewer = less load on small clusters.' }
+            { key: 'concurrent', type: 'number', label: 'Scans at the same time', default: 3, min: 1, max: 10, help: 'Each scan is a short-lived pod; fewer = less load on small clusters.' },
+            // every scan pod downloads Trivy's vulnerability database; a network that blocks
+            // mirror.gcr.io (firewall, proxy, TLS inspection) makes every image scan fail
+            { key: 'dbSource', type: 'select', label: 'Vulnerability database from', default: 'mirror', options: [['mirror', 'mirror.gcr.io (default)'], ['ghcr', 'ghcr.io (GitHub)'], ['custom', 'Your own registry (mirror)']], group: 'Database', help: 'Where each scan downloads the CVE database. Change it when the nodes cannot reach mirror.gcr.io — the Security page says so.' },
+            { key: 'dbRegistry', type: 'text', label: 'Your registry', default: '', placeholder: 'registry.company.com:5000', group: 'Database', help: 'With "Your own registry": it must hold aquasec/trivy-db:2 and aquasec/trivy-java-db:1 (e.g. copied with oras / skopeo).' }
         ],
         validate: (s) => ({
             vulnerabilities: boolOr(s.vulnerabilities, true),
@@ -1177,7 +1181,11 @@ export const PLATFORM_ADDONS = {
             secrets: boolOr(s.secrets, true),
             severity: oneOf(s.severity || 'HIGH', ['CRITICAL', 'HIGH', 'MEDIUM', 'ALL'], 'Severity'),
             ignoreUnfixed: boolOr(s.ignoreUnfixed, false),
-            concurrent: int(s.concurrent ?? 3, { min: 1, max: 10, label: 'Scans at the same time' })
+            concurrent: int(s.concurrent ?? 3, { min: 1, max: 10, label: 'Scans at the same time' }),
+            dbSource: oneOf(s.dbSource || 'mirror', ['mirror', 'ghcr', 'custom'], 'Vulnerability database from'),
+            dbRegistry: (s.dbSource || 'mirror') === 'custom'
+                ? (/^[a-z0-9]([a-z0-9.-]{0,251}[a-z0-9])?(:\d{1,5})?$/i.test(String(s.dbRegistry || '').trim()) ? String(s.dbRegistry).trim() : (() => { throw bad('Your registry: a host name or IP, optionally with :port (e.g. registry.company.com:5000)') })())
+                : ''
         }),
         releases: (s, ctx, v) => [{
             name: 'trivy-operator', repo: REPOS.aqua, chart: 'trivy-operator', version: v.charts['trivy-operator'],
@@ -1192,7 +1200,10 @@ export const PLATFORM_ADDONS = {
                 },
                 trivy: {
                     severity: { CRITICAL: 'CRITICAL', HIGH: 'HIGH,CRITICAL', MEDIUM: 'MEDIUM,HIGH,CRITICAL', ALL: 'UNKNOWN,LOW,MEDIUM,HIGH,CRITICAL' }[s.severity],
-                    ignoreUnfixed: s.ignoreUnfixed
+                    ignoreUnfixed: s.ignoreUnfixed,
+                    // where the scans download the CVE databases (chart keys since trivy-operator 0.2x)
+                    ...(s.dbSource === 'ghcr' ? { dbRegistry: 'ghcr.io', dbRepository: 'aquasecurity/trivy-db', javaDbRegistry: 'ghcr.io', javaDbRepository: 'aquasecurity/trivy-java-db' }
+                        : s.dbSource === 'custom' ? { dbRegistry: s.dbRegistry, dbRepository: 'aquasec/trivy-db', javaDbRegistry: s.dbRegistry, javaDbRepository: 'aquasec/trivy-java-db' } : {})
                 }
             }
         }],

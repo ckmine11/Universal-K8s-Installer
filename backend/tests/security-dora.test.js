@@ -160,6 +160,29 @@ describe('Trivy reports', () => {
         assert.match(fixAdvice({ fixVia: { kind: 'addon', addon: 'ArgoCD' } }), /ArgoCD add-on: update it/)
     })
 
+    test('every scan fails because the CVE database cannot be downloaded (prod: mirror.gcr.io, tls: internal error); scan coverage', async () => {
+        // the operator's own log line (JSON, escaped) as grep -oE cut it out
+        const line = 'failed to download vulnerability DB: OCI artifact error: failed to download vulnerability DB: failed to download artifact from mirror.gcr.io/aquasec/trivy-db:2: OCI repository error: 1 error occurred:\\n\\t* Get \\"https://mirror.gcr.io/v2/\\": remote error: tls: internal error\\n\\n\\n","stacktrace":"github.com/aquasecurity/trivy-operator/pkg'
+        const op = `==KZSEC:OPERATOR==\n${t('trivy-system', 'trivy-operator', '1', '1', 'mirror.gcr.io/aquasec/trivy-operator:0.35.0')}\n==KZSEC:DBERR==\n${line}\n==KZSEC:RUNNING==\n38\n==KZSEC:END==`
+        const p = sec.parseSecurity(SEC_OUT.replace('==KZSEC:END==', op))
+        assert.equal(p.tools.vulnerabilities.state, 'failing'); assert.equal(p.tools.runningImages, 38)
+        assert.match(p.tools.vulnerabilities.message, /^Image scans are failing: the scan pods cannot download Trivy's vulnerability database from mirror\.gcr\.io \(remote error: tls: internal error\)\. The results below are from older scans/)
+        assert.match(p.tools.vulnerabilities.message, /Vulnerability database from \(ghcr\.io or your own mirror\)/)
+        const none = sec.parseSecurity(`==KZSEC:VULN==\n\n==KZSEC:AUDIT==\n${AUDIT}\n${op}`)
+        assert.equal(none.tools.vulnerabilities.state, 'failing'); assert.match(none.tools.vulnerabilities.message, /0 vulnerabilities does not mean safe/)
+        assert.equal(badges.securityBadge(none), null, 'no "all clear" while nothing could be scanned')
+        assert.equal(sec.parseSecurity(SEC_OUT.replace('==KZSEC:END==', op.replace(/==KZSEC:DBERR==\n.*\n/, '==KZSEC:DBERR==\n\n'))).tools.vulnerabilities.state, 'ok', 'no error in the last 30 minutes')
+        assert.match(sec.SECURITY_SCRIPT, /logs deploy\/.* --since=30m .*grep -oE 'failed to download \[a-z \]\+DB/)
+        // the add-on setting that fixes it
+        const { HELM_ADDONS } = await import('../src/config/helmAddons.js')
+        const trivy = HELM_ADDONS['trivy-operator']
+        const vals = (s) => trivy.releases(trivy.validate(s), {}, trivy.versions[0])[0].values.trivy
+        assert.equal(vals({}).dbRegistry, undefined, 'default: the chart default (mirror.gcr.io)')
+        assert.deepEqual([vals({ dbSource: 'ghcr' }).dbRegistry, vals({ dbSource: 'ghcr' }).dbRepository, vals({ dbSource: 'ghcr' }).javaDbRepository], ['ghcr.io', 'aquasecurity/trivy-db', 'aquasecurity/trivy-java-db'])
+        assert.equal(vals({ dbSource: 'custom', dbRegistry: 'registry.acme.io:5000' }).javaDbRegistry, 'registry.acme.io:5000')
+        assert.throws(() => trivy.validate({ dbSource: 'custom', dbRegistry: 'http://x/y' }), /Your registry/)
+    })
+
     test('objects with nothing to show (a Service, a NetworkPolicy that passed) are left out', () => {
         const extra = [t('C', 'shop', 'Service', 'web', '0', '0', '0', '0'), t('C', 'shop', 'NetworkPolicy', 'deny', '0', '0', '0', '0'), t('C', 'shop', 'Service', 'lb', '0', '0', '0', '1')].join('\n')
         const s = sec.summarizeSecurity(sec.parseSecurity(SEC_OUT.replace(`${AUDIT}\n`, `${AUDIT}\n${extra}\n`)))
