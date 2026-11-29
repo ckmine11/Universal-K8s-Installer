@@ -130,6 +130,12 @@ test('advanced YAML: merged over the form, KubeEZ\'s locked keys win, errors exp
     assert.equal(v.fullnameOverride, 'metrics-server', 'locked')
     assert.deepEqual(p.ignored, ['metrics-server: fullnameOverride'])
     assert.deepEqual(v.args, ['--kubelet-insecure-tls'], 'form values stay unless overridden')
+    // verified kubelet certificates: checked against the cluster CA before installing (prod: self-signed, never ready)
+    assert.equal(p.pre, '', 'nothing to check when not verified')
+    const secure = buildPlan('metrics-server', cluster, { settings: { secureTLS: true } })
+    assert.deepEqual(rel(secure, 'metrics-server').values.args, [])
+    assert.match(secure.pre, /--cacert \/etc\/kubernetes\/pki\/ca\.crt "https:\/\/\$ip:10250\/healthz"/)
+    assert.match(secure.pre, /fail KUBELET_CERTS .*Turn off 'Verify kubelet certificates'/)
 
     p = buildPlan('kyverno', cluster, { advanced: 'features:\n  forceFailurePolicyIgnore:\n    enabled: false\n' })
     assert.equal(rel(p, 'kyverno').values.features.forceFailurePolicyIgnore.enabled, true, 'the safety switch cannot be turned off')

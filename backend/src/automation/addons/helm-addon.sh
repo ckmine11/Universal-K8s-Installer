@@ -20,9 +20,10 @@
 #   post.yaml (optional) objects applied after Helm (address pools, policies, issuers)
 #   post.sh (optional)  steps after that (data sources, CLIs, buckets …)
 #
-# A failed install or change is rolled back by Helm to what worked before
-# (--rollback-on-failure; Helm 3: --atomic). Not during a takeover: a rollback
-# there would delete what was taken over. Idempotent — Repair runs it again.
+# A failed install or change is rolled back to what worked before (a new
+# install is removed) — after the pods have said why they did not start, which
+# Helm's own --rollback-on-failure would delete first. Not during a takeover: a
+# rollback there would delete what was taken over. Idempotent — Repair runs it again.
 # Failures end with KUBEEZ_FAIL|CODE|reason|fix.
 
 set -o pipefail
@@ -70,9 +71,25 @@ if [[ "$HV" =~ ^v3\.([0-9]+) ]] && [ "${BASH_REMATCH[1]}" -lt 17 ]; then
     HV=$($HELM version --short 2>/dev/null)
 fi
 log "✓ Helm $HV"
-# Helm 4 renamed --atomic
-ROLLBACK="--rollback-on-failure"
-[[ "$HV" =~ ^v3\. ]] && ROLLBACK="--atomic"
+
+# The pods of a release that did not become ready: what they and their events
+# say, printed, and the most telling line in $REASON (for the error message)
+diagnose() {   # <release>
+    REASON=""
+    local SEL="app.kubernetes.io/instance=$1" P L
+    kubectl -n "$NS" get pods -l "$SEL" -o wide 2>/dev/null | sed 's/^/  /'
+    # pods with a container that is not ready (at most 2)
+    for P in $(kubectl -n "$NS" get pods -l "$SEL" -o jsonpath='{range .items[*]}{.metadata.name}{" "}{.status.containerStatuses[*].ready}{"\n"}{end}' 2>/dev/null | awk '/false/ || NF == 1 {print $1}' | head -2); do
+        log "Last log lines of $P:"
+        L=$(kubectl -n "$NS" logs "$P" --all-containers --tail=15 2>&1 | cut -c1-400)
+        echo "$L" | sed 's/^/    /'
+        [ -n "$REASON" ] || REASON=$(echo "$L" | grep -iE 'error|fail|refused|timeout|timed out|denied|x509|forbidden|unable|no such host' | tail -1 | cut -c1-300)
+    done
+    L=$(kubectl -n "$NS" get events --field-selector type=Warning --sort-by=.lastTimestamp \
+        -o custom-columns=REASON:.reason,OBJECT:.involvedObject.name,MESSAGE:.message --no-headers 2>/dev/null | tail -6 | cut -c1-300)
+    [ -n "$L" ] && { log "Warnings:"; echo "$L" | sed 's/^/    /'; }
+    [ -n "$REASON" ] || REASON=$(echo "$L" | tail -1)
+}
 
 # ── 2. Checks before changing anything ───────────────────────────────────────
 if [ -f "$DIR/pre.sh" ]; then
@@ -185,9 +202,10 @@ while IFS='|' read -r NAME REPO URL CHART VERSION FLAGS; do
         # fields the older kubectl apply owns; this replaces them cleanly
         MODE=(--take-ownership); WHAT="Taking over"
         [[ "$HV" =~ ^v3\. ]] || MODE+=(--server-side=false)
-    elif [[ ",$FLAGS," != *",norollback,"* ]]; then
-        MODE=("$ROLLBACK")
     fi
+    # rolled back on failure by this script, after diagnose (not a first takeover)
+    UNDO=""
+    [[ ",$FLAGS," != *",norollback,"* ]] && [[ " ${MODE[*]} " != *"--take-ownership"* ]] && UNDO=1
     # charts whose controllers keep their own webhook certificates up to date
     # (Vault injector, Gatekeeper, ECK): Helm 4's server-side apply would
     # conflict with that field on every upgrade — use the classic 3-way merge
@@ -206,8 +224,16 @@ while IFS='|' read -r NAME REPO URL CHART VERSION FLAGS; do
     RC=$?
     echo "$OUT" | grep -v '^\s*$' | tail -4 | sed 's/^/  /'
     if [ $RC -ne 0 ]; then
-        kubectl -n "$NS" get pods 2>/dev/null | sed 's/^/  /'
+        diagnose "$NAME"
         WHY=$(echo "$OUT" | grep -iE 'error|failed' | tail -1)
+        [ -n "$REASON" ] && WHY="$WHY — the pod says: $REASON"
+        if [ -n "$UNDO" ] && [ -n "$PREV" ]; then
+            log "Putting back revision $PREV..."
+            $HELM -n "$NS" rollback "$NAME" "$PREV" --wait --timeout 5m 2>&1 | tail -2 | sed 's/^/  /'
+        elif [ -n "$UNDO" ]; then
+            log "Removing the failed install..."
+            $HELM -n "$NS" uninstall "$NAME" --wait --timeout 5m 2>&1 | tail -2 | sed 's/^/  /'
+        fi
         if [ -n "$TAKEOVER" ] && ! ever_deployed "$NAME"; then
             fail TAKEOVER_FAILED "Taking over $NAME did not finish: ${WHY} Nothing was removed — the objects that ran before are still there." \
                 "Check the add-on's Logs and 'kubectl -n $NS get events --sort-by=.lastTimestamp', fix the cause, then apply again."

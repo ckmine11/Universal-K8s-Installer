@@ -107,10 +107,22 @@ export const EXTRA_ADDONS = {
             { id: '3.13.1', app: '0.8.1', charts: { 'metrics-server': '3.13.1' } }
         ],
         fields: [
-            { key: 'secureTLS', type: 'bool', label: 'Verify kubelet certificates', default: false, help: 'Leave off on kubeadm clusters — kubelets there use self-signed certificates and metrics would fail.' },
+            { key: 'secureTLS', type: 'bool', label: 'Verify kubelet certificates', default: false, help: 'Leave off on kubeadm clusters — kubelets there use self-signed certificates and Metrics Server would never become ready. Turn on only when the kubelets have certificates from the cluster CA (serverTLSBootstrap); KubeEZ checks this before installing.' },
             { key: 'replicas', type: 'number', label: 'Replicas', default: 1, min: 1, max: 3, help: '2 or more keeps "kubectl top" and autoscaling working during node maintenance.' }
         ],
         validate: (s) => ({ secureTLS: bool(s.secureTLS), replicas: int(s.replicas, { min: 1, max: 3, label: 'Replicas' }) }),
+        // verified kubelet certificates need ones signed by the cluster CA with the node's IP
+        // (kubeadm's are self-signed: prod waited 10 minutes on "x509 … doesn't contain any IP SANs")
+        pre: (s) => s.secureTLS ? [
+            'if [ -z "${KUBEEZ_IMPORTED:-}" ] && [ -f /etc/kubernetes/pki/ca.crt ]; then',
+            '    BAD=""',
+            `    for ip in $(kubectl get nodes -o jsonpath='{range .items[*]}{.status.addresses[?(@.type=="InternalIP")].address}{" "}{end}' 2>/dev/null); do`,
+            '        curl -s -o /dev/null -m 5 --cacert /etc/kubernetes/pki/ca.crt "https://$ip:10250/healthz"; RC=$?',
+            '        [ $RC -eq 60 ] || [ $RC -eq 51 ] && BAD="$BAD $ip"',
+            '    done',
+            '    [ -z "$BAD" ] || fail KUBELET_CERTS "The kubelet certificates on$BAD are self-signed (not signed by the cluster CA for the node\'s IP), so Metrics Server cannot verify them and never becomes ready." "Turn off \'Verify kubelet certificates\' in the settings (normal for kubeadm clusters), or enable serverTLSBootstrap on the kubelets and approve their certificates first."',
+            'fi'
+        ].join('\n') : '',
         releases: (s, ctx, v) => [{
             name: 'metrics-server', repo: REPOS['metrics-server'], chart: 'metrics-server', version: v.charts['metrics-server'],
             values: {
