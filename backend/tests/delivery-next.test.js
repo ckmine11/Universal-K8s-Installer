@@ -20,6 +20,7 @@ fs.writeFileSync(path.join(DATA, 'clusters.json'), JSON.stringify([
 
 const gp = await import('../src/services/gitPromote.js')
 const gitops = await import('../src/services/gitops.js')
+gitops._test.useBranchLookup(async () => null)   // never ask a real Git server
 const helm = await import('../src/services/helmApps.js')
 const pv = await import('../src/services/previews.js')
 const cd = await import('../src/services/chatDeploy.js')
@@ -128,6 +129,25 @@ describe('#8 Flux apps KubeEZ creates', () => {
         assert.ok(calls.some(c => /get namespace 'team-a'.*\|\| .*create namespace 'team-a'/.test(c.cmd)))
         assert.equal(JSON.parse(calls.find(c => /apply -f -/.test(c.cmd)).stdin).items.length, 4)
         await assert.rejects(gitops.createFluxApp({ id: 'c' }, gitops.cleanCreateApp(ok), { connect: connect('') }), (e) => e.status === 409 && /not created by KubeEZ/.test(e.message))
+        await assert.rejects(gitops.createFluxApp({ id: 'c' }, gitops.cleanCreateApp(ok), { connect: connect('kubeez') }), (e) => e.status === 409 && /already exists in team-a/.test(e.message))
+    })
+    test('HEAD means the repository\'s default branch (podinfo: master), main when it cannot be told', async () => {
+        const stdin = []
+        const connect = async () => ({ execCommand: async (cmd, o = {}) => { if (o.stdin) stdin.push(JSON.parse(o.stdin)); return /managed-by/.test(cmd) ? { code: 1 } : { code: 0, stdout: 'ok' } }, dispose() { } })
+        gitops._test.useBranchLookup(null)
+        try {
+            const refs = '001e# service=git-upload-pack\n0000015523f0 HEAD\0multi_ack symref=HEAD:refs/heads/master agent=git/github\n'
+            assert.equal(await gitops.defaultBranch('https://github.com/stefanprodan/podinfo', async (url) => { assert.equal(url, 'https://github.com/stefanprodan/podinfo.git/info/refs?service=git-upload-pack'); return { ok: true, text: async () => refs } }), 'master')
+            assert.equal(await gitops.defaultBranch('https://x.example/r.git', async () => ({ ok: false })), null)
+            assert.equal(await gitops.defaultBranch('https://x.example/r', async () => { throw new Error('offline') }), null)
+        } finally { gitops._test.useBranchLookup(async () => null) }
+        gitops._test.useBranchLookup(async () => 'master')
+        try {
+            const r = await gitops.createFluxApp({ id: 'c' }, gitops.cleanCreateApp({ ...ok, targetRevision: 'HEAD' }), { connect })
+            assert.deepEqual(stdin.at(-1).items[2].spec.ref, { branch: 'master' }); assert.match(r.message, /\(master\)/)
+        } finally { gitops._test.useBranchLookup(async () => null) }
+        await gitops.createFluxApp({ id: 'c' }, gitops.cleanCreateApp({ ...ok, targetRevision: 'HEAD' }), { connect })
+        assert.deepEqual(stdin.at(-1).items[2].spec.ref, { branch: 'main' }, 'unknown → main as before')
     })
     test('remove: only KubeEZ\'s; Kustomization, GitRepository, RoleBinding, ServiceAccount — what it deployed stays', async () => {
         const calls = []

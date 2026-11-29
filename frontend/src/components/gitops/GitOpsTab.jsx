@@ -69,7 +69,7 @@ function NewApp({ clusterId, isAdmin, tools, onCreated }) {
                 <input className="kz-input !text-xs" placeholder="name (shop-web)" value={f.name} onChange={set('name')} aria-label="App name" />
                 <input className="kz-input !text-xs sm:col-span-2" placeholder="https://github.com/org/deploy.git" value={f.repoURL} onChange={set('repoURL')} aria-label="Git repository" />
                 <input className="kz-input !text-xs" placeholder="path in the repo (apps/web)" value={f.path} onChange={set('path')} aria-label="Path" />
-                <input className="kz-input !text-xs" placeholder={flux ? 'branch (HEAD = main)' : 'branch / tag (HEAD)'} value={f.targetRevision} onChange={set('targetRevision')} aria-label="Revision" />
+                <input className="kz-input !text-xs" placeholder={flux ? 'branch (HEAD = default branch)' : 'branch / tag (HEAD)'} value={f.targetRevision} onChange={set('targetRevision')} aria-label="Revision" />
                 <input className="kz-input !text-xs" placeholder="namespace to deploy into" value={f.namespace} onChange={set('namespace')} aria-label="Namespace" />
             </div>
             <div className="flex flex-wrap items-center gap-3">

@@ -170,7 +170,7 @@ async function openAiChat(base, key, model, req, extra = {}, via = null) {
             if (typeof text !== 'string') throw new AiHttpError('The model returned no text', { code: 'EMPTY', retryable: true })
             // an engine that cannot stream still answers in full (the page shows it at once)
             if (req.onToken && !req.json) try { req.onToken(text) } catch { }
-            return { text, model: r.model || model, tokensIn: r.usage?.prompt_tokens ?? null, tokensOut: r.usage?.completion_tokens ?? null }
+            return { text, model: r.model || model, tokensIn: r.usage?.prompt_tokens ?? null, tokensOut: r.usage?.completion_tokens ?? null, finishReason: r?.choices?.[0]?.finish_reason || null }
         } catch (e) {
             const change = tries < 4 && learnFrom(e, q, Math.min(req.maxTokens || 1500, q.maxTokens || Infinity))
             if (!change) throw e

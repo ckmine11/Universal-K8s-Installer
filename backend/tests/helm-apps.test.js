@@ -27,6 +27,7 @@ const { deliveryStore, checkFreeze, cleanRepoUrl } = await import('../src/servic
 const helm = await import('../src/services/helmApps.js')
 const catalog = await import('../src/services/chartCatalog.js')
 const gitops = await import('../src/services/gitops.js')
+gitops._test.useBranchLookup(async () => null)   // never ask a real Git server
 const { protectedTarget } = await import('../src/services/approvals.js')
 after(() => { helm._test.useConnect(null); gitops._test.useConnect(null); process.env.KUBEEZ_MODE = prevMode; fs.rmSync(DATA, { recursive: true, force: true }) })
 
@@ -351,8 +352,12 @@ describe('GitOps level 2: Argo CD apps KubeEZ creates', () => {
         assert.equal(r.argoNamespace, 'gitops')
         const apply = calls.find(c => /apply -f -/.test(c.cmd))
         assert.equal(JSON.parse(apply.stdin).items[1].metadata.namespace, 'gitops')
+        // the target namespace is made first: the AppProject may not create it (prod: "namespaces … not found")
+        const nsAt = calls.findIndex(c => /get namespace 'team-a'.*\|\| .*create namespace 'team-a'/.test(c.cmd))
+        assert.ok(nsAt >= 0 && nsAt < calls.indexOf(apply), 'namespace before the app')
         await assert.rejects(gitops.createArgoApp({ id: 'c' }, gitops.cleanCreateApp(ok), { connect: connect('') }), (e) => e.status === 409 && /not created by KubeEZ/.test(e.message))
-        await gitops.createArgoApp({ id: 'c' }, gitops.cleanCreateApp(ok), { connect: connect('kubeez') })
+        // one made with KubeEZ is not silently replaced
+        await assert.rejects(gitops.createArgoApp({ id: 'c' }, gitops.cleanCreateApp(ok), { connect: connect('kubeez') }), (e) => e.status === 409 && /already exists — open it in the list, remove it first/.test(e.message))
     })
 
     test('remove: only apps KubeEZ created; by default what they deployed goes too (Argo CD\'s finalizer), or stays when asked', async () => {

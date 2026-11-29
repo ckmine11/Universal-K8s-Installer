@@ -128,12 +128,27 @@ export function roughEnglish(q) {
 const proseOf = (j) => j && typeof j === 'object' ? ['summary', 'cause', 'missing', 'change', 'answer', 'text'].map(k => j[k]).concat(Array.isArray(j.fix) ? j.fix.map(x => String(x).replace(/`[^`]*`/g, '')) : []).filter(x => typeof x === 'string').join(' ') : ''
 const ENGLISH ='Always answer in clear, correct, professional English with proper grammar and full sentences — even when the question, the logs or the data are in Hindi, Hinglish or another language. Never answer in Hindi or Hinglish.'
 
-// first JSON object in a reply (models sometimes add prose or code fences)
+// the JSON object in a reply. Models add prose, code fences, a reasoning block
+// (<think>…</think>, often with braces of its own) or a trailing comma; the
+// whole span is tried first, then each balanced {…} in turn.
 export function parseJson(text) {
-    const s = String(text || '').replace(/```(?:json)?/gi, '')
-    const start = s.indexOf('{'); const end = s.lastIndexOf('}')
+    const s = String(text || '').replace(/<(think|thinking|reasoning)>[\s\S]*?(<\/\1>|$)/gi, '').replace(/```(?:json)?/gi, '')
+    const tryParse = (x) => { for (const v of [x, x.replace(/,\s*([}\]])/g, '$1')]) { try { const j = JSON.parse(v); if (j && typeof j === 'object' && !Array.isArray(j)) return j } catch { } } return null }
+    const start = s.indexOf('{'), end = s.lastIndexOf('}')
     if (start < 0 || end <= start) return null
-    try { return JSON.parse(s.slice(start, end + 1)) } catch { return null }
+    const whole = tryParse(s.slice(start, end + 1))
+    if (whole) return whole
+    for (let i = start; i >= 0 && i < s.length; i = s.indexOf('{', i + 1)) {
+        let depth = 0, str = false, esc = false
+        for (let k = i; k < s.length; k++) {
+            const ch = s[k]
+            if (str) { if (esc) esc = false; else if (ch === '\\') esc = true; else if (ch === '"') str = false; continue }
+            if (ch === '"') str = true
+            else if (ch === '{') depth++
+            else if (ch === '}' && --depth === 0) { const j = tryParse(s.slice(i, k + 1)); if (j) return j; break }
+        }
+    }
+    return null
 }
 
 /**
@@ -207,7 +222,9 @@ export async function ask(user, opts) {
                 const a0 = Date.now()
                 if (live) live('')   // a new try (or the next engine) starts the answer over
                 try {
-                    const r = await chat(p, aiStore.keyOf(p), { system, messages: attempt === 1 || !redo ? messages : redo, maxTokens: opts.maxTokens || 1500, json: !!opts.json, timeoutMs, ...(live ? { onToken: live } : {}) })
+                    // a JSON answer cut off at the token limit (reasoning models spend tokens thinking) gets twice the room on the retry
+                    const maxTokens = (opts.maxTokens || 1500) * (attempt === 2 && redo?.truncated ? 2 : 1)
+                    const r = await chat(p, aiStore.keyOf(p), { system, messages: attempt === 1 || !redo ? messages : redo, maxTokens, json: !!opts.json, timeoutMs, ...(live ? { onToken: live } : {}) })
                     let json, problem = null, english = null
                     if (opts.json) {
                         json = parseJson(r.text)
@@ -216,12 +233,13 @@ export async function ask(user, opts) {
                     } else if (checkEnglish) english = notEnglish(r.text, q.text)
                     if (problem || english) {
                         const why = problem || english
-                        attempts.push({ provider: p.name, kind: p.kind, model: r.model, ms: Date.now() - a0, error: `answer rejected: ${why}` })
+                        // what came back (start and how it ended), so a rejected answer can be understood in AI → Activity
+                        attempts.push({ provider: p.name, kind: p.kind, model: r.model, ms: Date.now() - a0, error: `answer rejected: ${why}`, ...(problem ? { sample: String(r.text || '').slice(0, 200), finish: r.finishReason || null } : {}) })
                         if (attempt === 1) {
                             // not English: ask afresh with only the English question (seeing its own
                             // Hinglish answer, or the original words, makes a small model repeat them)
                             redo = problem
-                                ? [...messages, { role: 'assistant', content: '(invalid)' }, { role: 'user', content: 'Your last reply was not valid JSON in the required shape. Reply again with ONLY the JSON object.' }]
+                                ? Object.assign([...messages, { role: 'assistant', content: '(invalid)' }, { role: 'user', content: 'Your last reply was not valid JSON in the required shape. Reply again with ONLY the JSON object — no reasoning, no prose.' }], { truncated: r.finishReason === 'length' })
                                 : [...history, { role: 'user', content: [...blocks, `${q.text && nonEnglishQuestion(q.text) ? asQuestion(roughEnglish(q.text)) : q.text}\n\nAnswer only in clear, correct English (keep commands, names and quoted log lines as they are).${opts.json ? ' Reply with ONLY the JSON object.' : ''}`].filter(Boolean).join('\n\n') }]
                             continue
                         }

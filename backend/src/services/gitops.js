@@ -7,6 +7,7 @@
 // reconcile.fluxcd.io/requestedAt annotation). KubeEZ never edits an app's
 // spec, never prunes, and never reads Secrets. Repo URLs lose any user:password.
 import { KUBECTL, crdSection, splitSections, listError } from './kubeList.js'
+import { assertDirectConnectAllowed } from '../utils/netGuard.js'
 
 const MARK = (k) => `==KZGITOPS:${k}==`
 
@@ -374,7 +375,15 @@ export function argoAppManifests(spec, argoNs, by = 'kubeez') {
 }
 
 const ARGO_NS = `${KUBECTL} get deploy -A -l app.kubernetes.io/name=argocd-server -o jsonpath='{.items[0].metadata.namespace}' --request-timeout=20s 2>/dev/null`
-/** Create (or update) an app KubeEZ manages. → { message, argoNamespace } */
+// the target namespace, made by KubeEZ when missing: the app's AppProject may not
+// create cluster-wide objects, so Argo CD's CreateNamespace cannot make it
+// ("namespaces … not found" on the first sync); Flux apps live in it
+const ensureNamespace = async (ssh, ns) => {
+    const r = await ssh.execCommand(`${KUBECTL} get namespace ${q(ns)} --request-timeout=20s >/dev/null 2>&1 || ${KUBECTL} create namespace ${q(ns)} --request-timeout=20s`, { timeoutMs: 45e3 })
+    if (r.code) throw Object.assign(new Error(`Could not create namespace ${ns}: ${String(r.stderr || r.stdout || '').trim().slice(0, 300)}`), { status: 502 })
+}
+const taken = (what, name, where) => Object.assign(new Error(`${what} called ${name} already exists${where} — open it in the list, remove it first, or pick another name.`), { status: 409 })
+/** Create an app KubeEZ manages (a name in use is refused). → { message, argoNamespace } */
 export async function createArgoApp(cluster, spec, { by, connect } = {}) {
     const ssh = await (connect || defaultConnect)(cluster)
     try {
@@ -383,6 +392,9 @@ export async function createArgoApp(cluster, spec, { by, connect } = {}) {
         // an app with this name that KubeEZ did not create is not taken over
         const cur = await ssh.execCommand(`${KUBECTL} -n ${q(ns)} get applications.argoproj.io ${q(spec.name)} -o jsonpath='{.metadata.labels.app\\.kubernetes\\.io/managed-by}' --request-timeout=20s 2>/dev/null`)
         if (!cur.code && String(cur.stdout || '').trim() !== 'kubeez') throw Object.assign(new Error(`An Argo CD app called ${spec.name} already exists and was not created by KubeEZ — pick another name.`), { status: 409 })
+        // one made with KubeEZ is not silently replaced (someone else's app with the same name)
+        if (!cur.code) throw taken('An Argo CD app', spec.name, '')
+        await ensureNamespace(ssh, spec.namespace)
         const r = await ssh.execCommand(`${KUBECTL} apply -f - --request-timeout=30s`, { stdin: JSON.stringify(argoAppManifests(spec, ns, by)), timeoutMs: 60e3 })
         if (r.code) throw Object.assign(new Error(`The cluster refused it: ${String(r.stderr || r.stdout || '').trim().slice(0, 300)}`), { status: 502 })
         return { message: `Argo CD app ${spec.name} created in ${ns} — it deploys ${spec.repoURL}${spec.path ? `/${spec.path}` : ''} into ${spec.namespace}${spec.autoSync ? ' and syncs by itself' : '; press Sync now to deploy'}.`, argoNamespace: ns }
@@ -458,17 +470,35 @@ export function fluxAppManifests(spec, by = 'kubeez') {
     }
 }
 
-/** Create (or update) a Flux app KubeEZ manages. → { message } */
+/**
+ * The default branch of a public https Git repository, from its smart-HTTP
+ * refs (symref HEAD) — null when it cannot be told. Flux has no "HEAD": a
+ * repository whose default branch is master failed with HEAD → main.
+ */
+export async function defaultBranch(repoURL, fetchImpl = fetch) {
+    if (branchLookup) return branchLookup(repoURL)
+    try {
+        await assertDirectConnectAllowed(new URL(repoURL).hostname)
+        const r = await fetchImpl(`${repoURL.replace(/\.git$/, '')}.git/info/refs?service=git-upload-pack`, { signal: AbortSignal.timeout(8000), headers: { 'user-agent': 'git/2.45 (KubeEZ)' } })
+        if (!r.ok) return null
+        const m = /symref=HEAD:refs\/heads\/([\w./-]+)/.exec((await r.text()).slice(0, 8192))
+        return m && REVISION.test(m[1]) ? m[1] : null
+    } catch { return null }
+}
+let branchLookup = null
+
+/** Create a Flux app KubeEZ manages (a name in use is refused). → { message } */
 export async function createFluxApp(cluster, spec, { by, connect } = {}) {
+    if (spec.targetRevision === 'HEAD') spec = { ...spec, targetRevision: (await defaultBranch(spec.repoURL)) || 'HEAD' }
     const ssh = await (connect || defaultConnect)(cluster)
     try {
         // a Kustomization or GitRepository with this name that KubeEZ did not create is not taken over
         for (const [res, kind] of [['kustomizations.kustomize.toolkit.fluxcd.io', 'Kustomization'], ['gitrepositories.source.toolkit.fluxcd.io', 'GitRepository']]) {
             const cur = await ssh.execCommand(`${KUBECTL} -n ${q(spec.namespace)} get ${res} ${q(spec.name)} -o jsonpath='{.metadata.labels.app\\.kubernetes\\.io/managed-by}' --request-timeout=20s 2>/dev/null`)
             if (!cur.code && String(cur.stdout || '').trim() !== 'kubeez') throw Object.assign(new Error(`A Flux ${kind} called ${spec.name} already exists in ${spec.namespace} and was not created by KubeEZ — pick another name.`), { status: 409 })
+            if (!cur.code) throw taken(`A Flux ${kind}`, spec.name, ` in ${spec.namespace}`)
         }
-        const ns = await ssh.execCommand(`${KUBECTL} get namespace ${q(spec.namespace)} --request-timeout=20s >/dev/null 2>&1 || ${KUBECTL} create namespace ${q(spec.namespace)} --request-timeout=20s`, { timeoutMs: 45e3 })
-        if (ns.code) throw Object.assign(new Error(`Could not create namespace ${spec.namespace}: ${String(ns.stderr || ns.stdout || '').trim().slice(0, 300)}`), { status: 502 })
+        await ensureNamespace(ssh, spec.namespace)
         const r = await ssh.execCommand(`${KUBECTL} apply -f - --request-timeout=30s`, { stdin: JSON.stringify(fluxAppManifests(spec, by)), timeoutMs: 60e3 })
         if (r.code) throw Object.assign(new Error(`The cluster refused it: ${String(r.stderr || r.stdout || '').trim().slice(0, 300)}`), { status: 502 })
         return { message: `Flux app ${spec.name} created in ${spec.namespace} — it deploys ${spec.repoURL}${spec.path ? `/${spec.path}` : ''} (${Object.values(fluxRef(spec.targetRevision))[0]}) into ${spec.namespace} and reconciles every 5 minutes.` }
@@ -508,4 +538,4 @@ async function defaultConnect(cluster) {
 }
 
 // tests only: answer every cluster call with a fake connection
-export const _test = { useConnect(fn) { testConnect = fn; cache.clear() } }
+export const _test = { useConnect(fn) { testConnect = fn; cache.clear() }, useBranchLookup(fn) { branchLookup = fn } }

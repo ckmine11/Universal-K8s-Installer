@@ -81,6 +81,12 @@ describe('masking & trick text', () => {
     test('JSON in a chatty reply is found', () => {
         assert.deepEqual(parseJson('Sure! ```json\n{"cause":"oom"}\n```'), { cause: 'oom' })
         assert.equal(parseJson('no json here'), null)
+        // reasoning models: a <think> block with braces of its own, prose around, a trailing comma
+        assert.deepEqual(parseJson('<think>maybe {a} or {"b":1 — let me answer</think>\n{"summary":"pending: no CPU","fix":["add a node"],}'), { summary: 'pending: no CPU', fix: ['add a node'] })
+        assert.deepEqual(parseJson('Plan: {step 1}. Answer: {"cause":"x"} Hope this helps {:)}'), { cause: 'x' })
+        assert.deepEqual(parseJson('{"text":"a } inside a string","n":2}'), { text: 'a } inside a string', n: 2 })
+        assert.equal(parseJson('<think>{"cause":"only thinking"}'), null, 'an unfinished reasoning block is not the answer')
+        assert.equal(parseJson('[1,2]'), null)
     })
     test('engine addresses: SaaS needs public https', () => {
         process.env.KUBEEZ_MODE = 'saas'

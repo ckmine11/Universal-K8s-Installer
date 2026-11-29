@@ -38,6 +38,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Plan numbers live in one place (`services/plans.js`); the nightly config backup now follows the workspace plan (it read the owner's stored plan).
 
 ### Fixed
+- **A new Argo CD app into a new namespace never synced** ("namespaces … not found"): its AppProject may not create cluster-wide objects, so Argo CD's CreateNamespace could not make the namespace. KubeEZ now creates it first (as for Flux apps).
+- **Creating a GitOps app with a name already in use replaced the existing KubeEZ app** silently; it is now refused with a clear message.
+- **Flux apps with revision HEAD followed `main`** even when the repository's default branch is another one (e.g. `master`), so they never became Ready. HEAD now means the repository's default branch (read from Git; `main` when it cannot be told).
+- **AI answers in JSON (explain an incident or a GitOps app, deploy risk) were rejected** with some models ("not valid JSON"). The reader now skips reasoning blocks, prose with braces and trailing commas; an answer cut off at the token limit gets twice the room on the retry; and a rejected answer's start is kept in AI → Activity.
 - **Upgrade safety check blocked a one-step upgrade** ("Unsupported control plane version jump" for 1.34 → 1.35): the Explorer reads the control plane one minor low on Kubernetes 1.34+. When KubeEZ's record says the target is the next minor, that blocker is dropped; the upgrade script still checks the real server version first. Real blockers (such as cgroup v1 nodes) stay.
 - The node list shows each node's **kubelet version**, and warns when nodes run different versions (an upgrade that did not finish everywhere).
 - **Security said nothing when Trivy never scanned an image:** trivy-operator replaces a stuck scan job every 5 minutes, so the 10-minute rule never fired. With no result at all, 2 minutes pending counts; and "configuration checks in, not one image scanned" now says so ("0 here does not mean safe"), without an all-clear badge.
