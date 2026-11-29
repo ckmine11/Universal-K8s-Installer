@@ -38,7 +38,8 @@ function badge(problems, seen, { tone, words }) {
 /** Critical vulnerabilities (distinct CVEs) the member may see — key: the CVE id. */
 export function securityProblems(value, match) {
     if (!value) return null
-    if (['stuck', 'empty'].includes(value.tools?.vulnerabilities?.state)) return null   // no results: no "all clear" badge
+    const state = value.tools?.vulnerabilities?.state
+    if (['stuck', 'empty'].includes(state) || (state === 'stopped' && !value.reports?.length)) return null   // no results: no "all clear" badge
     return summarizeSecurity(value, { match, maxCves: Infinity }).cves.filter(c => c.severity === 'CRITICAL').map(c => ({ key: c.id }))
 }
 /** Certificates expired, failing or expiring soon — key: namespace/name:state, so getting worse counts again. */

@@ -118,6 +118,34 @@ describe('Trivy reports', () => {
         assert.equal(badges.securityBadge(empty), null)
     })
 
+    test('the operator gone or not ready: its old reports are not shown as current (prod)', () => {
+        const op = (lines) => `==KZSEC:OPERATOR==\n${lines}\n==KZSEC:END==`
+        // prod: Deployment deleted, the reports (only configuration checks) stayed
+        const onlyAudits = SEC_OUT.replace(/==KZSEC:VULN==\n[\s\S]*?==KZSEC:AUDIT==/, '==KZSEC:VULN==\n\n==KZSEC:AUDIT==')
+        const gone = sec.parseSecurity(onlyAudits.replace('==KZSEC:END==', op('')))
+        assert.equal(gone.tools.vulnerabilities.state, 'stopped')
+        assert.match(gone.tools.vulnerabilities.message, /^The Trivy Operator is not running \(it is not installed any more\)\. .*no image was scanned, so 0 vulnerabilities does not mean safe\. Repair or reinstall/)
+        assert.deepEqual(gone.tools.operator, { running: false, found: false })
+        assert.equal(badges.securityBadge(gone), null, 'no "all clear"')
+        // scaled to 0, with vulnerability reports: they are still listed, marked as old
+        const down = sec.parseSecurity(SEC_OUT.replace('==KZSEC:END==', op(t('trivy-system', 'trivy-operator', '', '1'))))
+        assert.equal(down.tools.vulnerabilities.state, 'stopped'); assert.ok(down.reports.length)
+        assert.match(down.tools.vulnerabilities.message, /its Deployment trivy-system\/trivy-operator has 0 of 1 pods ready/)
+        assert.doesNotMatch(down.tools.vulnerabilities.message, /does not mean safe/)
+        // running (any namespace, a release-prefixed name), or no reports at all
+        assert.equal(sec.parseSecurity(SEC_OUT.replace('==KZSEC:END==', op(t('security', 'kz-trivy-operator', '1', '1')))).tools.vulnerabilities.state, 'ok')
+        assert.equal(sec.parseSecurity(`==KZSEC:VULN==\n\n==KZSEC:AUDIT==\n\n${op('')}`).tools.vulnerabilities.state, 'missing', 'CRDs left, nothing else: install it')
+        assert.equal(sec.parseSecurity(SEC_OUT).tools.vulnerabilities.state, 'ok', 'Deployments not readable: no section, not "stopped"')
+        assert.match(sec.SECURITY_SCRIPT, /get deploy -A .*grep -F 'trivy-operator'/)
+    })
+
+    test('objects with nothing to show (a Service, a NetworkPolicy that passed) are left out', () => {
+        const extra = [t('C', 'shop', 'Service', 'web', '0', '0', '0', '0'), t('C', 'shop', 'NetworkPolicy', 'deny', '0', '0', '0', '0'), t('C', 'shop', 'Service', 'lb', '0', '0', '0', '1')].join('\n')
+        const s = sec.summarizeSecurity(sec.parseSecurity(SEC_OUT.replace(`${AUDIT}\n`, `${AUDIT}\n${extra}\n`)))
+        assert.equal(s.workloads.some(w => w.name === 'deny' || (w.kind === 'Service' && w.name === 'web')), false)
+        assert.ok(s.workloads.some(w => w.kind === 'Service' && w.name === 'lb'), 'a failed low check still shows')
+    })
+
     test('the script reads the two report kinds only — never exposed-secret reports, never writes', () => {
         assert.equal(/exposedsecret|get secrets?\b/i.test(sec.SECURITY_SCRIPT), false)
         assert.equal(/\b(patch|annotate|apply|delete|edit|create|replace)\b/.test(sec.SECURITY_SCRIPT), false)

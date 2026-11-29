@@ -20,11 +20,16 @@ const AUDIT_PATH = `jsonpath='{range .items[*]}C${T}{.metadata.namespace}${T}${L
 // Pending pods (name, since, why not scheduled): a Trivy scan pod that cannot
 // start means no results — "0 vulnerabilities" would then look safe but is not.
 const PENDING_PATH = `jsonpath='{range .items[*]}{.metadata.namespace}${T}{.metadata.name}${T}{.metadata.creationTimestamp}${T}{range .status.conditions[?(@.type=="PodScheduled")]}{.message}{end}${N}{end}'`
+// Deployments (namespace, name, ready, wanted) — filtered to trivy-operator
+const OPERATOR_PATH = `jsonpath='{range .items[*]}{.metadata.namespace}${T}{.metadata.name}${T}{.status.readyReplicas}${T}{.spec.replicas}${N}{end}'`
 
 export const SECURITY_SCRIPT = [
     crdSection(TAG, 'VULN', 'vulnerabilityreports.aquasecurity.github.io', `-o ${VULN_PATH}`, 20_000_000),
     crdSection(TAG, 'AUDIT', 'configauditreports.aquasecurity.github.io', `-o ${AUDIT_PATH}`, 8_000_000),
     `echo '==${TAG}:PENDING=='; ${KUBECTL} get pods -A --field-selector=status.phase=Pending -o ${PENDING_PATH} --request-timeout=20s 2>/dev/null | grep -F 'scan-vulnerabilityreport-' | head -c 20000; echo`,
+    // Is the operator itself running? Its reports stay after it is gone. Only
+    // when Deployments could be listed (no section = unknown, not "stopped").
+    `if D=$(${KUBECTL} get deploy -A -o ${OPERATOR_PATH} --request-timeout=20s 2>/dev/null); then echo '==${TAG}:OPERATOR=='; printf '%s\\n' "$D" | grep -F 'trivy-operator' | head -c 2000; echo; fi`,
     `echo '==${TAG}:END=='`
 ].join('; ')
 const STUCK_AFTER_MS = 10 * 60_000
@@ -111,6 +116,19 @@ export function parseSecurity(out, now = Date.now()) {
             ? { state: 'stale', message: `${what} — new images are not being scanned, so these results may be out of date. Free CPU / memory on the nodes or lower the scan job's requests.` }
             : { state: 'stuck', message: `${what} — so there are no vulnerability results yet: 0 here does not mean safe. Free CPU / memory on the nodes or lower the scan job's requests.` }
     }
+    // The operator gone or not ready: its reports stay in the cluster, but nothing
+    // is scanned any more — say so instead of "Trivy runs" / results that look current
+    if (s.OPERATOR != null) {
+        const deps = s.OPERATOR.split('\n').map(l => l.split('\t')).filter(f => f.length >= 2 && /(^|-)trivy-operator$/.test(f[1]))
+        const running = deps.some(f => num(f[2]) > 0)
+        tools.operator = { running, found: deps.length > 0 }
+        if (!running && (reports.length || audits.length)) {
+            const why = deps.length ? `its Deployment ${deps[0][0]}/${deps[0][1]} has ${num(deps[0][2])} of ${num(deps[0][3]) || 1} pods ready` : 'it is not installed any more'
+            tools.vulnerabilities = { state: 'stopped', message: `The Trivy Operator is not running (${why}). What is shown is from its last scans and is no longer updated — new images and changed workloads are not checked${reports.length ? '' : ', and no image was scanned, so 0 vulnerabilities does not mean safe'}. Repair or reinstall Trivy Operator under Add-ons.` }
+        } else if (!running && tools.vulnerabilities.state !== 'forbidden') {
+            tools.vulnerabilities = { state: 'missing' }
+        }
+    }
     return { reports, audits, tools }
 }
 
@@ -158,7 +176,10 @@ export function summarizeSecurity({ reports, audits, tools }, { match = null, ma
         w.misconfig = { counts: a.counts, checks: a.checks.sort(vulnOrder).slice(0, 20) }
         workloads.set(k, w)
     }
-    const list = [...workloads.values()].map(w => {
+    // an object with no image and no failed check (a Service, a NetworkPolicy that
+    // passed every check) has nothing to show — it only made the list long
+    const findings = (c) => c && (c.critical || c.high || c.medium || c.low)
+    const list = [...workloads.values()].filter(w => w.containers.length || findings(w.misconfig?.counts)).map(w => {
         const seen = new Set()
         const vulns = w.vulns.sort(vulnOrder).filter(v => { const key = `${v.id}|${v.pkg}`; if (seen.has(key)) return false; seen.add(key); return true })
         return { ...w, vulns: vulns.slice(0, maxVulns), vulnCount: vulns.length }

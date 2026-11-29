@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed — Security tab when the Trivy Operator is not running
+- The Trivy Operator's reports stay in the cluster after the operator is removed or stops. The Security tab showed them as if current and, with only configuration checks left, said "Trivy runs … but no image has been scanned" (prod: the operator's Deployment was gone). It now checks the operator itself: not installed or 0 pods ready → "The Trivy Operator is not running (…). What is shown is from its last scans and is no longer updated", with **Open Add-ons** to repair it; no "no critical vulnerabilities" badge without results. Nothing left but its CRDs → "not installed" with the install hint.
+- The list no longer has rows for objects with nothing to show — Services and NetworkPolicies that passed every check (23 of 43 rows on prod).
+
 ### Fixed — etcd snapshot times
 - Snapshot names carry the time they were taken, and KubeEZ reads it back from the name (offsite retention, offsite-only snapshots in the list, the recovery wizard). The node wrote that time in its own time zone without saying which, the server read it as UTC and the page as the browser's time zone, so on a node set to UTC-8 an offsite-only snapshot showed up to a day off and sorted in the wrong place. Snapshots (manual, before a restore, before an upgrade) are now named in the node's own time **with its UTC offset** — `etcd-manual-20261129-210540-UTC0530.db` on an IST node, `…-073540-UTC-0800.db` on a UTC-8 node — and the server and the page read the exact moment from it, whatever time zone the node is in. The page shows snapshot times in the viewer's time zone with the zone named (e.g. "29 Nov 2026, 9:05 pm IST"). A name without an offset (older snapshots) is read as UTC.
 - The Velero status and describe routes follow the `backup` feature flag like the other volume-backup routes.
