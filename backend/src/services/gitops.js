@@ -262,6 +262,8 @@ export function gitopsFacts(app) {
         `${TOOL[app.tool]} ${app.kind} ${app.namespace}/${app.name}${app.project ? ` (project ${app.project})` : ''}`,
         `Source: ${s.repo || 'unknown'}${s.path ? ` path ${s.path}` : ''}${s.chart ? ` chart ${s.chart}` : ''}${s.revision ? ` at ${s.revision}` : ''}${s.count > 1 ? ` (+${s.count - 1} more sources)` : ''}`,
         `Deploys to: ${app.destination?.external ? app.destination.server : 'this cluster'}${app.targetNamespaces?.length ? `, namespaces ${app.targetNamespaces.join(', ')}` : ''}${app.clusterScoped ? ', plus cluster-wide resources' : ''}`,
+        // the AI told people to edit "the Application in Git" — there is none for these
+        app.managed && `Created with KubeEZ's "New app" form (not defined in Git): its repository, path, revision and namespace are changed by removing it in KubeEZ's GitOps tab and creating it again ("Find folders to deploy" lists the folders that work). Only the deployed manifests live in the repository.`,
         `Sync: ${app.sync}, health: ${app.health}${app.running ? ', a sync is running' : ''}${app.automated ? ', automated sync' : ', manual sync'}${app.suspended ? ', suspended' : ''}`,
         app.revision && `Synced revision: ${app.revision}`,
         app.lastSyncAt && `Last sync / reconcile: ${app.lastSyncAt}`,

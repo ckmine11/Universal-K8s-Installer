@@ -83,6 +83,9 @@ describe('what counts as a GitOps problem', () => {
         const t = gitopsFacts(by.api)
         assert.match(t, /Argo CD Application argocd\/api/); assert.match(t, /Sync: OutOfSync, health: Degraded/); assert.match(t, /Deployment team-a\/api: OutOfSync, Degraded, back-off restarting/)
         assert.equal(t.includes('SECRETTOKEN'), false)
+        // an app made in KubeEZ is not in Git: the AI must not say "edit the Application in Git" (prod)
+        assert.doesNotMatch(t, /New app/)
+        assert.match(gitopsFacts({ ...by.api, managed: true }), /not defined in Git\): its repository, path, revision and namespace are changed by removing it/)
     })
 
     test('catalogued with a diagnose playbook; out-of-sync is off by default (manual sync is often on purpose)', () => {
