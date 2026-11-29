@@ -10,6 +10,14 @@ const esc = (v) => { let s = String(v ?? ''); if (/^[=+\-@\t\r]/.test(s)) s = `'
 const csv = (head, rows) => [head.join(','), ...rows.map(r => r.map(esc).join(','))].join('\r\n') + '\r\n'
 export const advisoryUrl = (id) => /^CVE-\d{4}-\d+$/i.test(id || '') ? `https://nvd.nist.gov/vuln/detail/${id.toUpperCase()}` : /^GHSA-/i.test(id || '') ? `https://github.com/advisories/${id}` : ''
 
+/** What to do to get an image's fixes — by who ships the image */
+export function fixAdvice(i) {
+    if (i.fixVia?.kind === 'kubernetes') return 'Part of Kubernetes itself: upgrade the cluster to the newest patch (cluster page → Upgrade) — the control plane gets the new image.'
+    if (i.fixVia?.kind === 'addon') return `Comes with the ${i.fixVia.addon} add-on: update it (Add-ons → Manage & logs → Settings → newest version).`
+    return 'Use a newer tag of this image that has these versions, or rebuild it on an updated base image, then deploy it.'
+}
+const fixTitle = (i) => i.fixVia?.kind === 'kubernetes' ? `Upgrade Kubernetes (${i.image})` : i.fixVia?.kind === 'addon' ? `Update the ${i.fixVia.addon} add-on (${i.image})` : `Update ${i.image}`
+
 export const CSV_KINDS = ['vulnerabilities', 'images', 'misconfigurations', 'rbac', 'secrets']
 
 export function securityCsv(s, kind) {
@@ -20,15 +28,15 @@ export function securityCsv(s, kind) {
             return [w.namespace, w.kind, w.name, v.container, c?.image, v.severity, v.id, v.score, v.pkg, v.installed, v.fixed || 'no fix yet', v.title, c?.updatedAt, advisoryUrl(v.id)]
         })))
     if (kind === 'images') return csv(
-        ['image', 'critical', 'high', 'medium', 'low', 'fixable_critical', 'fixable_high', 'without_fix', 'workloads', 'package_upgrades', 'scanned_at'],
-        s.images.map(i => [i.image, i.counts.critical, i.counts.high, i.counts.medium, i.counts.low, i.fixableCritical, i.fixableHigh, i.unfixed, i.workloads.join(' '), i.fixes.map(f => `${f.pkg} ${f.installed} -> ${f.fixed}`).join('; '), i.updatedAt]))
+        ['image', 'critical', 'high', 'medium', 'low', 'fixable_critical', 'fixable_high', 'without_fix', 'workloads', 'package_upgrades', 'how_to_fix', 'scanned_at'],
+        s.images.map(i => [i.image, i.counts.critical, i.counts.high, i.counts.medium, i.counts.low, i.fixableCritical, i.fixableHigh, i.unfixed, i.workloads.join(' '), i.fixes.map(f => `${f.pkg} ${f.installed} -> ${f.fixed}`).join('; '), fixAdvice(i), i.updatedAt]))
     if (kind === 'misconfigurations') return csv(
         ['namespace', 'kind', 'name', 'severity', 'check', 'title', 'fix', 'critical', 'high', 'medium', 'low'],
         s.workloads.filter(w => w.misconfig).flatMap(w => (w.misconfig.checks.length ? w.misconfig.checks : [null]).map(k =>
             [w.namespace, w.kind, w.name, k?.severity, k?.id, k?.title, k?.fix, w.misconfig.counts.critical, w.misconfig.counts.high, w.misconfig.counts.medium, w.misconfig.counts.low])))
     if (kind === 'rbac') return csv(
-        ['scope', 'kind', 'name', 'severity', 'check', 'title', 'fix'],
-        s.rbac.flatMap(r => (r.checks.length ? r.checks : [null]).map(k => [r.namespace || 'cluster-wide', r.kind, r.name, k?.severity, k?.id, k?.title, k?.fix])))
+        ['scope', 'kind', 'name', 'built_in', 'severity', 'check', 'title', 'fix'],
+        s.rbac.flatMap(r => (r.checks.length ? r.checks : [null]).map(k => [r.namespace || 'cluster-wide', r.kind, r.nameFromReport ? `${r.name} (a system: role; name not in the report)` : r.name, r.builtin ? 'yes' : 'no', k?.severity, k?.id, k?.title, k?.fix])))
     if (kind === 'secrets') return csv(
         ['namespace', 'kind', 'workload', 'container', 'image', 'critical', 'high', 'medium', 'low'],
         s.secrets.map(x => [x.namespace, x.kind, x.name, x.container, x.image, x.counts.critical, x.counts.high, x.counts.medium, x.counts.low]))
@@ -99,7 +107,7 @@ export function securityPdf(s, { clusterName, by, at = new Date().toISOString(),
         doc.fillColor(st.tone === 'ok' ? C.ok : st.tone === 'warn' ? C.med : C.crit).font('Helvetica-Bold').fontSize(8.5).text(t(`Scanner: ${st.text}`), L + 10, 258, { width: W - 20, height: 30, ellipsis: true })
         // cards
         const cards = [['Critical', tt.critical, C.crit], ['High', tt.high, C.high], ['CVEs with a fix', `${tt.fixableCves} / ${tt.cves}`, C.ok], ['Images scanned', tt.images, C.ink],
-            ['Misconfigured workloads', mc.workloads, C.med], ['Risky roles (RBAC)', rb.roles, C.med], ['Images with secrets', s.secrets.length, s.secrets.length ? C.crit : C.ink], ['Medium / low CVEs', `${tt.medium} / ${tt.low}`, C.low]]
+            ['Misconfigured workloads', mc.workloads, C.med], ['Risky roles (yours)', rb.roles, C.med], ['Images with secrets', s.secrets.length, s.secrets.length ? C.crit : C.ink], ['Medium / low CVEs', `${tt.medium} / ${tt.low}`, C.low]]
         const cw = (W - 30) / 4
         cards.forEach(([label, n, color], i) => {
             const x = L + (i % 4) * (cw + 10), y = 310 + Math.floor(i / 4) * 78
@@ -117,10 +125,11 @@ export function securityPdf(s, { clusterName, by, at = new Date().toISOString(),
         if (!s.fixFirst.length) p(tt.cves ? 'No critical or high vulnerability has a fix yet — check again after the next scans.' : 'No critical or high vulnerabilities were found.', { size: 10 })
         s.fixFirst.forEach((i, n) => {
             ensure(70)
-            p(`${n + 1}.  Update ${i.image}`, { bold: true, size: 10 })
+            p(`${n + 1}.  ${fixTitle(i)}`, { bold: true, size: 10 })
             p(`Removes ${i.fixableCritical} critical and ${i.fixableHigh} high vulnerabilities${i.unfixed ? ` (${i.unfixed} more have no fix yet)` : ''} · runs in ${i.workloadCount} workload${i.workloadCount === 1 ? '' : 's'}: ${i.workloads.slice(0, 6).join(', ')}${i.workloadCount > 6 ? ' …' : ''}`, { color: C.muted, size: 8.3 })
             for (const f of i.fixes.slice(0, 6)) p(`•  ${f.pkg}  ${f.installed} -> ${f.fixed}   (${f.critical} critical, ${f.high} high: ${f.cves.join(', ')})`, { size: 8.3, x: L + 12, width: W - 12 })
             if (i.fixCount > 6) p(`…and ${i.fixCount - 6} more packages`, { size: 8, color: C.muted, x: L + 12 })
+            p(`How: ${fixAdvice(i)}`, { size: 8.3, color: C.ok })
             doc.moveDown(0.5)
         })
 
@@ -157,9 +166,11 @@ export function securityPdf(s, { clusterName, by, at = new Date().toISOString(),
 
         // ── RBAC ───────────────────────────────────────────────────────────
         h1('RBAC risks')
+        const own = s.rbac.filter(r => !r.builtin), builtin = s.rbac.filter(r => r.builtin)
         p('Roles that give more than they likely should (secrets, wildcards, pods/exec, escalation). Narrow them to what the workload needs.', { color: C.muted })
+        if (builtin.length) p(`Not listed one by one: ${builtin.length} of Kubernetes' own roles (cluster-admin, admin, edit, system:…) — powerful by design and managed by Kubernetes. Check who is bound to them instead.`, { color: C.muted, size: 8 })
         doc.moveDown(0.4)
-        for (const r of s.rbac) {
+        for (const r of own) {
             ensure(40)
             p(`${r.namespace ? `${r.namespace} / ` : 'cluster-wide / '}${r.kind} ${r.name}`, { bold: true, size: 9.5 })
             for (const k of r.checks) {
@@ -172,7 +183,7 @@ export function securityPdf(s, { clusterName, by, at = new Date().toISOString(),
             }
             doc.moveDown(0.4)
         }
-        if (!s.rbac.length) p(s.tools?.rbac?.state === 'ok' ? 'No risky roles found.' : 'RBAC scanning is off or not available.')
+        if (!own.length) p(s.tools?.rbac?.state === 'ok' ? 'No risky roles of your own found.' : 'RBAC scanning is off or not available.')
 
         // ── secrets ────────────────────────────────────────────────────────
         h2('Secrets left in images')

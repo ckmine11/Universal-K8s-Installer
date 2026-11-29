@@ -20,7 +20,9 @@ const VULN_PATH = `jsonpath='{range .items[*]}R${T}{.metadata.namespace}${T}{.me
 // a check line K, then its fix on an F line (Trivy's remediation text)
 const checks = ['CRITICAL', 'HIGH'].map(s => `{range .report.checks[?(@.severity=="${s}")]}K${T}{.severity}${T}{.checkID}${T}{.success}${T}{.title}${N}F${T}{.remediation}${N}{end}`).join('')
 // configuration (C) and RBAC (B) reports: namespace, kind, name, counts, then the failed checks
-const checkPath = (row) => `jsonpath='{range .items[*]}${row}${T}{.metadata.namespace}${T}${L('resource.kind')}${T}${L('resource.name')}${T}{.report.summary.criticalCount}${T}{.report.summary.highCount}${T}{.report.summary.mediumCount}${T}{.report.summary.lowCount}${N}${checks}{end}'`
+// (+ the report's own name: a resource name that is not a valid label value, such
+// as "system:controller:…", is not in the labels)
+const checkPath = (row) => `jsonpath='{range .items[*]}${row}${T}{.metadata.namespace}${T}${L('resource.kind')}${T}${L('resource.name')}${T}{.report.summary.criticalCount}${T}{.report.summary.highCount}${T}{.report.summary.mediumCount}${T}{.report.summary.lowCount}${T}{.metadata.name}${N}${checks}{end}'`
 const AUDIT_PATH = checkPath('C')
 const RBAC_PATH = checkPath('B')
 // exposed secrets: where and how many — never the findings (they quote the secret)
@@ -164,6 +166,9 @@ export function parseSecurity(out, now = Date.now()) {
     return { reports, audits, rbac, secrets, tools }
 }
 
+// Kubernetes' own roles (rbac-defaults): risky by design, and not yours to change
+const BUILTIN_ROLE = /^(cluster-admin|admin|edit|view)$|^system:/
+
 // configuration / RBAC reports: a row line (C or B), then K (failed check) + F (its fix) lines
 function parseChecks(text, row, toWorkload = true) {
     const out = []
@@ -171,8 +176,13 @@ function parseChecks(text, row, toWorkload = true) {
     for (const line of String(text || '').split('\n')) {
         const f = line.split('\t')
         if (f[0] === row && f.length >= 8) {
-            const w = toWorkload ? workloadOf(f[2], f[3]) : { kind: f[2] || 'Role', name: f[3] || '?' }
+            const w = toWorkload ? workloadOf(f[2], f[3]) : { kind: f[2] || 'Role', name: f[3] || null }
             cur = { namespace: f[1], kind: w.kind, name: w.name, counts: { critical: num(f[4]), high: num(f[5]), medium: num(f[6]), low: num(f[7]) }, checks: [] }
+            if (!toWorkload) {
+                // no name label: a name with ":" — Kubernetes' own system: roles
+                if (!cur.name) { cur.name = str(f[8], 120) || '?'; cur.nameFromReport = true }
+                cur.builtin = cur.nameFromReport || BUILTIN_ROLE.test(cur.name)
+            }
             out.push(cur); last = null
         } else if (f[0] === 'K' && cur) {
             last = null
@@ -194,7 +204,7 @@ const vulnOrder = (a, b) => SEV_RANK[a.severity] - SEV_RANK[b.severity] || (b.sc
  * Per workload and per CVE, for the page. `match(ns)` limits it to the
  * namespaces a member may see (null = whole cluster).
  */
-export function summarizeSecurity({ reports, audits, rbac = [], secrets = [], tools }, { match = null, maxVulns = 40, maxCves = 100 } = {}) {
+export function summarizeSecurity({ reports, audits, rbac = [], secrets = [], tools }, { match = null, maxVulns = 40, maxCves = 100, addonNamespaces = {} } = {}) {
     const ok = (ns) => !match || match(ns)
     // newest report per workload container (old ReplicaSets keep theirs for a while)
     const latest = new Map()
@@ -243,16 +253,17 @@ export function summarizeSecurity({ reports, audits, rbac = [], secrets = [], to
         id: c.id, severity: c.severity, score: c.score, title: c.title,
         packages: [...c.packages].slice(0, 5), fixed: [...c.fixed].slice(0, 3), workloads: c.workloads.size, images: [...c.images].slice(0, 5)
     })).sort((a, b) => vulnOrder(a, b) || b.workloads - a.workloads)
-    const imageList = imagesOf(latest.values())
+    const imageList = imagesOf(latest.values(), addonNamespaces)
     // RBAC: a member limited to namespaces sees their Roles, not cluster-wide ClusterRoles
     const rbacList = (rbac || []).filter(r => r.namespace ? ok(r.namespace) : !match).filter(r => findings(r.counts))
-        .map(r => ({ ...r, checks: r.checks.sort(vulnOrder).slice(0, 20) })).sort(byRisk)
+        .map(r => ({ ...r, checks: r.checks.sort(vulnOrder).slice(0, 20) })).sort((a, b) => (a.builtin ? 1 : 0) - (b.builtin ? 1 : 0) || byRisk(a, b))
     const secretList = (secrets || []).filter(x => ok(x.namespace)).sort(byRisk)
     return {
         tools,
         totals: { ...totals, images: images.size, workloads: list.filter(w => w.containers.length).length, cves: cveList.length, fixableCves: cveList.filter(c => c.fixed.length).length },
         misconfig: { ...misconfig, workloads: list.filter(w => w.misconfig && (w.misconfig.counts.critical || w.misconfig.counts.high)).length },
-        rbacTotals: { ...rbacList.reduce((t, r) => add(t, r.counts), zero()), roles: rbacList.length },
+        // the risky roles count is yours: Kubernetes' built-in roles are listed apart
+        rbacTotals: { ...rbacList.filter(r => !r.builtin).reduce((t, r) => add(t, r.counts), zero()), roles: rbacList.filter(r => !r.builtin).length, builtin: rbacList.filter(r => r.builtin).length },
         workloads: list, cves: cveList.slice(0, maxCves), cveTotal: cveList.length,
         images: imageList,
         // what to do first: the image updates that remove the most critical / high CVEs
@@ -262,12 +273,27 @@ export function summarizeSecurity({ reports, audits, rbac = [], secrets = [], to
     }
 }
 
+// Kubernetes' own components: their image changes with a Kubernetes upgrade, not by hand
+const K8S_IMAGE = /^(registry\.k8s\.io|k8s\.gcr\.io)\/(kube-apiserver|kube-controller-manager|kube-scheduler|kube-proxy|etcd|coredns\/coredns|coredns|pause):/
+
+/**
+ * How an image gets its fix: a Kubernetes upgrade (control-plane images), an
+ * add-on update (every workload in an add-on's namespace), or a new image tag.
+ */
+export function fixVia(image, workloads, addonNamespaces = {}) {
+    if (K8S_IMAGE.test(image || '')) return { kind: 'kubernetes' }
+    const nss = [...new Set(workloads.map(w => String(w).split('/')[0]))]
+    const addons = [...new Set(nss.map(ns => addonNamespaces[ns]).filter(Boolean))]
+    if (nss.length && addons.length === 1 && nss.every(ns => addonNamespaces[ns])) return { kind: 'addon', addon: addons[0] }
+    return { kind: 'image' }
+}
+
 /**
  * Per image (one image can run in many workloads): its counts, where it runs,
  * and the package upgrades that fix its critical / high CVEs — updating the
  * image (or rebuilding it on a newer base) fixes every workload that runs it.
  */
-function imagesOf(reports) {
+function imagesOf(reports, addonNamespaces = {}) {
     const by = new Map()
     for (const r of reports) {
         if (!r.image) continue
@@ -294,7 +320,7 @@ function imagesOf(reports) {
         }
         const fixes = [...upgrades.values()].sort((a, b) => b.critical - a.critical || b.high - a.high || a.pkg.localeCompare(b.pkg))
         return {
-            image: i.image, counts: i.counts, updatedAt: i.updatedAt,
+            image: i.image, counts: i.counts, updatedAt: i.updatedAt, fixVia: fixVia(i.image, [...i.workloads], addonNamespaces),
             workloads: [...i.workloads].slice(0, 20), workloadCount: i.workloads.size,
             fixableCritical: vulns.filter(v => v.fixed && v.severity === 'CRITICAL').length,
             fixableHigh: vulns.filter(v => v.fixed && v.severity === 'HIGH').length,

@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed — Security advice that fits who ships the image; Kubernetes' own roles apart
+- **Fix first** said "Update registry.k8s.io/kube-scheduler" (prod). Kubernetes' own images (kube-apiserver, kube-controller-manager, kube-scheduler, kube-proxy, etcd, CoreDNS) change with a cluster upgrade, and an add-on's images with an add-on update — each image now says how it gets its fix ("Upgrade Kubernetes", "Update the ArgoCD add-on", or a newer image tag), on the page, in the PDF and in the images CSV (`how_to_fix`).
+- **RBAC**: 53 "risky roles" on prod were mostly Kubernetes' own (cluster-admin, admin, edit, system:…) — risky by design and not yours to change. They are listed apart (folded) and not counted in "Risky roles (yours)"; the CSV marks them `built_in`. A role whose name is not a valid label value (`system:…`) showed as "?" — it now shows as a system: role with the report's name.
+
 ### Added — Security dashboard, fixes for every finding, CSV and PDF
 - **Is the scanner working?** The Security tab starts with the Trivy Operator's state: running (version, pods ready), scans running / waiting / stuck / failed, the newest image scan, which scanners are on (vulnerabilities, misconfigurations, RBAC, secrets) and the severity it reports. Anything wrong → what and **Open Add-ons**.
 - **Fix first:** the image updates that remove the most critical and high CVEs, each with the package upgrades (`golang.org/x/net 0.20.0 → 0.33.0`) and the workloads it fixes. For a CVE fixed on several branches ("1.2.12, 1.3.1") the nearest upgrade is suggested.

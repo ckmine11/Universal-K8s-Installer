@@ -139,6 +139,27 @@ describe('Trivy reports', () => {
         assert.match(sec.SECURITY_SCRIPT, /get deploy -A .*grep -F 'trivy-operator'/)
     })
 
+    test('how an image gets its fix; RBAC: Kubernetes\' own roles apart, names that are not in the labels (prod)', async () => {
+        assert.deepEqual(sec.fixVia('registry.k8s.io/kube-scheduler:v1.34.13', ['kube-system/Pod/kube-scheduler-m1']), { kind: 'kubernetes' })
+        assert.deepEqual(sec.fixVia('registry.k8s.io/coredns/coredns:v1.11.3', ['kube-system/Deployment/coredns']), { kind: 'kubernetes' })
+        assert.deepEqual(sec.fixVia('quay.io/argoproj/argocd:v2.12.0', ['argocd/StatefulSet/a', 'argocd/Deployment/b'], { argocd: 'ArgoCD' }), { kind: 'addon', addon: 'ArgoCD' })
+        assert.deepEqual(sec.fixVia('nginx:1.25', ['argocd/Deployment/a', 'shop/Deployment/web'], { argocd: 'ArgoCD' }), { kind: 'image' }, 'also runs in an app namespace')
+        assert.deepEqual(sec.fixVia('registry.k8s.io/ingress-nginx/controller:v1.11', ['ingress-nginx/Deployment/c'], { 'ingress-nginx': 'Nginx Ingress' }), { kind: 'addon', addon: 'Nginx Ingress' })
+        const rbac = ['==KZSEC:CRBAC==',
+            t('B', '', 'ClusterRole', 'admin', '2', '2', '2', '0', 'clusterrole-admin'), t('K', 'CRITICAL', 'KSV041', 'false', 'Manage secrets'),
+            t('B', '', 'ClusterRole', '', '2', '0', '0', '0', 'clusterrole-6f69bb5b79'), t('K', 'CRITICAL', 'KSV041', 'false', 'Manage secrets'),
+            t('B', '', 'ClusterRole', 'ci-deployer', '1', '0', '0', '0', 'clusterrole-ci-deployer'), t('K', 'CRITICAL', 'KSV044', 'false', 'Wildcard'), t('F', 'Name the verbs.'),
+            '==KZSEC:RBAC==', t('B', 'shop', 'Role', 'app', '0', '1', '0', '0', 'role-app'), t('K', 'HIGH', 'KSV053', 'false', 'Exec into pods'), '==KZSEC:END=='].join('\n')
+        const s = sec.summarizeSecurity(sec.parseSecurity(rbac))
+        assert.deepEqual(s.rbac.map(r => [r.name, !!r.builtin]), [['ci-deployer', false], ['app', false], ['admin', true], ['clusterrole-6f69bb5b79', true]], 'yours first')
+        assert.equal(s.rbac.find(r => r.name === 'clusterrole-6f69bb5b79').nameFromReport, true)
+        assert.deepEqual([s.rbacTotals.roles, s.rbacTotals.builtin, s.rbacTotals.critical], [2, 2, 1], 'built-in roles are not counted as yours')
+        const { securityCsv, fixAdvice } = await import('../src/services/securityReport.js')
+        assert.match(securityCsv(s, 'rbac'), /"cluster-wide","ClusterRole","clusterrole-6f69bb5b79 \(a system: role; name not in the report\)","yes"/)
+        assert.match(fixAdvice({ fixVia: { kind: 'kubernetes' } }), /upgrade the cluster/)
+        assert.match(fixAdvice({ fixVia: { kind: 'addon', addon: 'ArgoCD' } }), /ArgoCD add-on: update it/)
+    })
+
     test('objects with nothing to show (a Service, a NetworkPolicy that passed) are left out', () => {
         const extra = [t('C', 'shop', 'Service', 'web', '0', '0', '0', '0'), t('C', 'shop', 'NetworkPolicy', 'deny', '0', '0', '0', '0'), t('C', 'shop', 'Service', 'lb', '0', '0', '0', '1')].join('\n')
         const s = sec.summarizeSecurity(sec.parseSecurity(SEC_OUT.replace(`${AUDIT}\n`, `${AUDIT}\n${extra}\n`)))

@@ -9,6 +9,7 @@ import { readSecurity, summarizeSecurity } from '../services/security.js'
 import { securityCsv, securityPdf, CSV_KINDS } from '../services/securityReport.js'
 import { addonSettingsStore } from '../services/addonSettings.js'
 import { auditLog } from '../services/auditLog.js'
+import { HELM_ADDONS } from '../config/helmAddons.js'
 import { readRollouts, computeDora } from '../services/dora.js'
 import { leadTimes } from '../services/leadTime.js'
 import { readCosts, DEFAULT_RATES } from '../services/costs.js'
@@ -40,6 +41,8 @@ async function visibleCluster(req, res) {
 }
 const matcherFor = (user, cluster) => { const nss = accessOn(user, cluster).namespaces; return nss ? (ns) => nsMatches(nss, ns) : null }
 
+// namespace → add-on label: an image there is fixed by updating the add-on
+const ADDON_NAMESPACES = Object.fromEntries(Object.values(HELM_ADDONS).filter(a => a.ns).map(a => [a.ns, a.label]))
 // the scanner's settings as KubeEZ last applied them (null: installed elsewhere)
 const scannerSettings = (cluster) => addonSettingsStore.get(cluster.id, 'trivy-operator')?.applied?.settings || null
 
@@ -49,7 +52,7 @@ router.get('/:id/security', requirePermission('security:view'), async (req, res)
     try {
         const r = await withTimeout(readSecurity(cluster, { fresh: req.query.fresh === '1' }), 160e3, 'The cluster did not answer in time')
         const match = matcherFor(req.user, cluster)
-        res.json({ ...summarizeSecurity(r, { match }), at: r.at, limited: !!match, scanner: { settings: scannerSettings(cluster), rescanHours: 24 } })
+        res.json({ ...summarizeSecurity(r, { match, addonNamespaces: ADDON_NAMESPACES }), at: r.at, limited: !!match, scanner: { settings: scannerSettings(cluster), rescanHours: 24 } })
     } catch (e) { fail(res, e) }
 })
 
@@ -59,7 +62,7 @@ async function fullSummary(req, res) {
     if (!cluster) return null
     const r = await withTimeout(readSecurity(cluster), 160e3, 'The cluster did not answer in time')
     const match = matcherFor(req.user, cluster)
-    return { cluster, r, match, s: summarizeSecurity(r, { match, maxVulns: Infinity, maxCves: Infinity }) }
+    return { cluster, r, match, s: summarizeSecurity(r, { match, maxVulns: Infinity, maxCves: Infinity, addonNamespaces: ADDON_NAMESPACES }) }
 }
 const fileName = (cluster, what, ext) => `kubeez-${what}-${String(cluster.clusterName || cluster.id).replace(/[^A-Za-z0-9._-]/g, '_')}-${new Date().toISOString().slice(0, 10)}.${ext}`
 

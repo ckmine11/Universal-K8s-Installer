@@ -22,6 +22,11 @@ const ago = (iso) => {
 }
 // public advisory page for a CVE / GHSA id
 const advisory = (id) => /^CVE-\d{4}-\d+$/i.test(id) ? `https://nvd.nist.gov/vuln/detail/${id.toUpperCase()}` : /^GHSA-/i.test(id) ? `https://github.com/advisories/${id}` : null
+// how an image gets its fix (server: services/securityReport.js fixAdvice)
+const fixAdvice = (i) => i.fixVia?.kind === 'kubernetes' ? 'Part of Kubernetes itself: upgrade the cluster to the newest patch (cluster page → Upgrade) — the control plane gets the new image.'
+    : i.fixVia?.kind === 'addon' ? `Comes with the ${i.fixVia.addon} add-on: update it under Add-ons → Manage & logs → Settings (newest version).`
+        : 'Use a newer tag of this image that has these versions, or rebuild it on an updated base image, then deploy it — every workload that runs it gets the fix.'
+const fixTitle = (i) => i.fixVia?.kind === 'kubernetes' ? 'Upgrade Kubernetes' : i.fixVia?.kind === 'addon' ? `Update the ${i.fixVia.addon} add-on` : 'Update'
 const CSV_KINDS = [['vulnerabilities', 'Vulnerabilities (every CVE)'], ['images', 'Images and their fixes'], ['misconfigurations', 'Misconfigurations'], ['rbac', 'RBAC risks'], ['secrets', 'Secrets in images']]
 
 function Counts({ c }) {
@@ -134,7 +139,7 @@ function ImageRow({ i }) {
                         <li key={f.pkg} className="text-[11px] text-slate-300"><span className="font-mono">{f.pkg}</span> <span className="font-mono text-slate-500">{f.installed}</span> → <span className="font-mono text-emerald-300">{f.fixed}</span> <span className="text-slate-500">· {f.critical ? `${f.critical} critical ` : ''}{f.high ? `${f.high} high ` : ''}({f.cves.join(', ')})</span></li>
                     ))}</ul>
                     {i.fixCount > i.fixes.length && <p className="text-[11px] text-slate-500 mt-1">…and {i.fixCount - i.fixes.length} more (CSV "Images").</p>}
-                    <p className="mt-2 text-[11px] text-slate-400">Fix: use a newer tag of this image that has these versions, or rebuild it on an updated base image — every workload below gets the fix.</p>
+                    <p className="mt-2 text-[11px] text-emerald-200/90"><Wrench className="inline w-3 h-3 mr-1" />{fixAdvice(i)}</p>
                 </div>
             ) : <p className="text-[11px] text-slate-500">{i.unfixed ? `${i.unfixed} critical / high vulnerabilit${i.unfixed === 1 ? 'y has' : 'ies have'} no fix yet — check again after the next scan.` : 'No critical or high vulnerabilities.'}</p>}
             <p className="text-[11px] text-slate-500 break-all">Workloads: {i.workloads.join(', ')}{i.workloadCount > i.workloads.length ? ' …' : ''}</p>
@@ -146,7 +151,7 @@ function RoleRow({ r }) {
     return (
         <Expandable head={<>
             <span className="flex-1 min-w-[200px]">
-                <span className="block text-sm font-semibold text-white break-all">{r.name} <span className="text-[10px] font-medium text-slate-500">{r.kind} · {r.namespace || 'cluster-wide'}</span></span>
+                <span className="block text-sm font-semibold text-white break-all">{r.nameFromReport ? <span title="The role's name has a ':' and is not in Trivy's labels — this is the report's name">a system: role <span className="font-mono text-slate-400">({r.name})</span></span> : r.name} <span className="text-[10px] font-medium text-slate-500">{r.kind} · {r.namespace || 'cluster-wide'}{r.builtin ? ' · built into Kubernetes' : ''}</span></span>
             </span>
             <Counts c={r.counts} />
         </>}>
@@ -294,7 +299,7 @@ export default function SecurityTab({ clusterId, canInstall, onOpenAddons }) {
         ['images', `Images ${data.images?.length || 0}`],
         ['cves', `CVEs ${data.cveTotal}`],
         ['misconfig', `Misconfigurations ${misconf.length}`],
-        ['rbac', `RBAC ${data.rbac?.length || 0}`],
+        ['rbac', `RBAC ${data.rbacTotals?.roles ?? data.rbac?.length ?? 0}`],
         ['secrets', `Secrets ${data.secrets?.length || 0}`]
     ] : []
     const cards = t ? [
@@ -303,7 +308,7 @@ export default function SecurityTab({ clusterId, canInstall, onOpenAddons }) {
         ['CVEs with a fix', `${t.fixableCves} / ${t.cves}`, 'text-emerald-300', 'fix', Wrench],
         ['Images scanned', t.images, 'text-white', 'images', Box],
         ['Misconfigured workloads', data.misconfig.workloads, data.misconfig.workloads ? 'text-amber-200' : 'text-white', 'misconfig', Activity],
-        ['Risky roles (RBAC)', data.rbacTotals?.roles ?? 0, data.rbacTotals?.roles ? 'text-amber-200' : 'text-white', 'rbac', Users],
+        ['Risky roles (yours)', data.rbacTotals?.roles ?? 0, data.rbacTotals?.roles ? 'text-amber-200' : 'text-white', 'rbac', Users],
         ['Images with secrets', data.secrets?.length || 0, data.secrets?.length ? 'text-red-300' : 'text-white', 'secrets', KeyRound]
     ] : []
     const empty = (txt) => <p className="text-sm text-slate-500 py-2">{needle ? 'Nothing matches.' : txt}</p>
@@ -370,15 +375,16 @@ export default function SecurityTab({ clusterId, canInstall, onOpenAddons }) {
                         {view === 'fix' && (
                             data.fixFirst?.length ? (
                                 <div className="space-y-2">
-                                    <p className="text-[11px] text-slate-400">The image updates that remove the most critical and high vulnerabilities. One updated image fixes every workload that runs it.</p>
+                                    <p className="text-[11px] text-slate-400">The updates that remove the most critical and high vulnerabilities, best first. One updated image fixes every workload that runs it; Kubernetes' own images come with a cluster upgrade, add-on images with an add-on update.</p>
                                     <ol className="space-y-2">{data.fixFirst.filter(i => has(i.image, ...i.workloads)).map((i, n) => (
                                         <li key={i.image} className="rounded-xl border border-white/[0.07] bg-white/[0.02] p-3">
-                                            <p className="text-sm text-white"><span className="text-slate-500 mr-1.5">{n + 1}.</span>Update <span className="font-mono font-semibold break-all">{i.image}</span></p>
+                                            <p className="text-sm text-white"><span className="text-slate-500 mr-1.5">{n + 1}.</span>{fixTitle(i)} <span className="font-mono font-semibold break-all">{i.image}</span></p>
                                             <p className="text-[11px] text-slate-400 mt-0.5">removes <span className="text-red-300 font-semibold">{i.fixableCritical} critical</span> and <span className="text-orange-200 font-semibold">{i.fixableHigh} high</span>{i.unfixed ? ` · ${i.unfixed} more have no fix yet` : ''} · in {i.workloadCount} workload{i.workloadCount === 1 ? '' : 's'}: {i.workloads.slice(0, 4).join(', ')}{i.workloadCount > 4 ? ' …' : ''}</p>
                                             <ul className="mt-1.5 space-y-0.5">{i.fixes.slice(0, 5).map(f => (
                                                 <li key={f.pkg} className="text-[11px] text-slate-300"><Wrench className="inline w-3 h-3 mr-1 text-emerald-300" /><span className="font-mono">{f.pkg}</span> <span className="font-mono text-slate-500">{f.installed}</span> → <span className="font-mono text-emerald-300">{f.fixed}</span> <span className="text-slate-500">({f.cves.join(', ')})</span></li>
                                             ))}</ul>
                                             {i.fixCount > 5 && <p className="text-[11px] text-slate-500 mt-0.5">…and {i.fixCount - 5} more packages (Images tab)</p>}
+                                            <p className="mt-1.5 text-[11px] text-emerald-200/90">How: {fixAdvice(i)}</p>
                                         </li>
                                     ))}</ol>
                                     {(data.misconfig.workloads > 0 || data.rbac?.length > 0 || data.secrets?.length > 0) && (
@@ -417,7 +423,21 @@ export default function SecurityTab({ clusterId, canInstall, onOpenAddons }) {
 
                         {view === 'misconfig' && (misconf.length ? <ul className="space-y-2">{misconf.map(w => <WorkloadRow key={w.id} w={{ ...w, vulns: [], containers: [], fixable: 0 }} />)}</ul> : empty(data.tools?.configAudit?.state === 'ok' ? 'No critical or high misconfigurations.' : 'Configuration checks are off or not available.'))}
 
-                        {view === 'rbac' && (roles.length ? <ul className="space-y-2">{roles.map(r => <RoleRow key={`${r.namespace}/${r.kind}/${r.name}`} r={r} />)}</ul> : empty(data.tools?.rbac?.state === 'ok' ? 'No risky roles found.' : 'RBAC checks are off or not available on this cluster.'))}
+                        {view === 'rbac' && (() => {
+                            const own = roles.filter(r => !r.builtin), builtin = roles.filter(r => r.builtin)
+                            if (!roles.length) return empty(data.tools?.rbac?.state === 'ok' ? 'No risky roles found.' : 'RBAC checks are off or not available on this cluster.')
+                            return (
+                                <div className="space-y-3">
+                                    {own.length ? <ul className="space-y-2">{own.map(r => <RoleRow key={`${r.namespace}/${r.kind}/${r.name}`} r={r} />)}</ul> : <p className="text-sm text-slate-500">No risky roles of your own (from you or your add-ons).</p>}
+                                    {builtin.length > 0 && (
+                                        <details className="rounded-xl border border-white/[0.07] bg-white/[0.02] p-3">
+                                            <summary className="cursor-pointer text-[11px] text-slate-400"><b className="text-slate-200">{builtin.length} of Kubernetes&apos; own roles</b> (cluster-admin, admin, edit, system:…) — powerful by design and managed by Kubernetes; not counted above. Check who is bound to them rather than changing them.</summary>
+                                            <ul className="mt-2 space-y-2">{builtin.map(r => <RoleRow key={`${r.namespace}/${r.kind}/${r.name}`} r={r} />)}</ul>
+                                        </details>
+                                    )}
+                                </div>
+                            )
+                        })()}
 
                         {view === 'secrets' && (
                             secrets.length ? (
