@@ -79,7 +79,58 @@ function argoApp(a) {
         lastSyncAt: at(op.finishedAt) || at(st.reconciledAt),
         message: str(cond?.message || (failed ? op.message : null) || st.health?.message),
         drift: drift.slice(0, 50).map(r => ({ kind: str(r.kind, 80), namespace: str(r.namespace, 63), name: str(r.name, 253), sync: r.status || null, health: r.health?.status || null, message: str(r.health?.message, 200) })),
-        driftCount: drift.length, resourceCount: resources.length
+        driftCount: drift.length, resourceCount: resources.length,
+        // Argo CD 3 no longer keeps each resource's health in the Application: an
+        // unhealthy app with none named gets its resources checked (readGitops)
+        ...(UNHEALTHY.includes(st.health?.status) && !resources.some(r => r.health?.status)
+            ? { _probe: resources.filter(r => PROBE[r.kind] && r.namespace && r.name).slice(0, 30).map(r => ({ kind: r.kind, namespace: r.namespace, name: r.name })) } : {})
+    }
+}
+
+const UNHEALTHY = ['Degraded', 'Progressing', 'Missing']
+// the kinds whose health KubeEZ can tell from the object itself → their kubectl resource
+const PROBE = { Deployment: 'deployment.apps', StatefulSet: 'statefulset.apps', DaemonSet: 'daemonset.apps', HorizontalPodAutoscaler: 'horizontalpodautoscaler.autoscaling', PersistentVolumeClaim: 'persistentvolumeclaim', Pod: 'pod', Job: 'job.batch', Service: 'service' }
+/** A live object → { health, message } when it is not healthy, else null (rules close to Argo CD's). */
+export function resourceHealth(o) {
+    const kind = o?.kind, spec = o?.spec || {}, st = o?.status || {}
+    const cond = (type) => (st.conditions || []).find(c => c.type === type)
+    if (kind === 'Deployment') {
+        const want = spec.replicas ?? 1, have = st.availableReplicas || 0
+        if (cond('Progressing')?.reason === 'ProgressDeadlineExceeded') return { health: 'Degraded', message: str(cond('Progressing').message, 200) || 'the rollout timed out' }
+        if (have < want) return { health: 'Progressing', message: `${have}/${want} replicas available${cond('Available')?.message ? ` — ${str(cond('Available').message, 150)}` : ''}` }
+    }
+    if (kind === 'StatefulSet' && (st.readyReplicas || 0) < (spec.replicas ?? 1)) return { health: 'Progressing', message: `${st.readyReplicas || 0}/${spec.replicas ?? 1} replicas ready` }
+    if (kind === 'DaemonSet' && (st.numberAvailable || 0) < (st.desiredNumberScheduled || 0)) return { health: 'Progressing', message: `${st.numberAvailable || 0}/${st.desiredNumberScheduled} pods available` }
+    if (kind === 'HorizontalPodAutoscaler') {
+        const bad = (st.conditions || []).find(c => ['AbleToScale', 'ScalingActive'].includes(c.type) && c.status === 'False')
+        if (bad) return { health: 'Degraded', message: str(`${bad.reason}: ${bad.message || ''}`, 200) }
+    }
+    if (kind === 'PersistentVolumeClaim' && st.phase !== 'Bound') return { health: st.phase === 'Lost' ? 'Degraded' : 'Progressing', message: `volume claim ${st.phase || 'Pending'}` }
+    if (kind === 'Pod' && st.phase !== 'Running' && st.phase !== 'Succeeded') return { health: st.phase === 'Failed' ? 'Degraded' : 'Progressing', message: str(st.reason || st.message || st.phase, 200) }
+    if (kind === 'Job' && st.failed && !st.succeeded) return { health: 'Degraded', message: str(cond('Failed')?.message, 200) || `${st.failed} failed attempt(s)` }
+    if (kind === 'Service' && spec.type === 'LoadBalancer' && !st.loadBalancer?.ingress?.length) return { health: 'Progressing', message: 'waiting for an external IP (no load balancer on this cluster?)' }
+    return null
+}
+
+/** One kubectl call per namespace for the apps to probe → their unhealthy resources as drift lines. */
+async function probeHealth(ssh, apps) {
+    const want = apps.filter(a => a._probe?.length)
+    if (!want.length) return
+    const byNs = new Map()
+    for (const a of want) for (const r of a._probe) if (NAMESPACE.test(r.namespace) && NAME.test(r.name)) (byNs.get(r.namespace) || byNs.set(r.namespace, new Set()).get(r.namespace)).add(`${PROBE[r.kind]}/${r.name}`)
+    const live = new Map()
+    for (const [ns, refs] of byNs) {
+        const r = await ssh.execCommand(`${KUBECTL} -n ${q(ns)} get ${[...refs].map(q).join(' ')} -o json --ignore-not-found --request-timeout=20s 2>/dev/null`, { timeoutMs: 30e3 }).catch(() => null)
+        let items = []
+        try { const j = JSON.parse(r?.stdout || '{}'); items = j.items || (j.kind ? [j] : []) } catch { }
+        for (const o of items) live.set(`${o.kind}/${o.metadata?.namespace}/${o.metadata?.name}`, o)
+    }
+    for (const a of want) {
+        const bad = a._probe.map(r => ({ r, h: resourceHealth(live.get(`${r.kind}/${r.namespace}/${r.name}`)) })).filter(x => x.h)
+        if (bad.length) {
+            a.drift = [...a.drift, ...bad.map(({ r, h }) => ({ kind: r.kind, namespace: r.namespace, name: r.name, sync: null, health: h.health, message: h.message }))].slice(0, 50)
+            a.driftCount = a.drift.length
+        }
     }
 }
 
@@ -250,10 +301,16 @@ export async function readGitops(cluster, { connect, fresh = false } = {}) {
     if (!fresh && hit && Date.now() - hit.at < TTL) return { ...hit.value, cached: true }
     const ssh = await (connect || defaultConnect)(cluster)
     let r
-    try { r = await ssh.execCommand(GITOPS_SCRIPT, { timeoutMs: 120e3 }) } finally { ssh.dispose?.() }
-    const out = r?.stdout || ''
-    if (!out.includes(MARK('END'))) throw Object.assign(new Error(`Could not read the cluster${r?.stderr ? `: ${String(r.stderr).trim().slice(0, 200)}` : ''}`), { status: 502 })
-    const value = { ...parseGitops(out), at: new Date().toISOString() }
+    let value
+    try {
+        r = await ssh.execCommand(GITOPS_SCRIPT, { timeoutMs: 120e3 })
+        const out = r?.stdout || ''
+        if (!out.includes(MARK('END'))) throw Object.assign(new Error(`Could not read the cluster${r?.stderr ? `: ${String(r.stderr).trim().slice(0, 200)}` : ''}`), { status: 502 })
+        value = { ...parseGitops(out), at: new Date().toISOString() }
+        // which resource makes an app unhealthy, when Argo CD did not say (best effort)
+        await probeHealth(ssh, value.apps).catch(() => { })
+        for (const a of value.apps) delete a._probe
+    } finally { ssh.dispose?.() }
     cache.set(cluster.id, { at: Date.now(), value })
     return value
 }

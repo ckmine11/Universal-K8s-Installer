@@ -218,12 +218,13 @@ export async function ask(user, opts) {
         catch (e) { attempts.push({ provider: p.name, kind: p.kind, error: e.message, code: e.code }); continue }
         try {
             let redo = null   // the messages for the second try, when the first answer was rejected
-            for (let attempt = 1; attempt <= 2; attempt++) {
+            let extra = false // one more try: the JSON retry came back empty (a reasoning model thought too long)
+            for (let attempt = 1; attempt <= (extra ? 3 : 2); attempt++) {
                 const a0 = Date.now()
                 if (live) live('')   // a new try (or the next engine) starts the answer over
                 try {
                     // a JSON answer cut off at the token limit (reasoning models spend tokens thinking) gets twice the room on the retry
-                    const maxTokens = (opts.maxTokens || 1500) * (attempt === 2 && redo?.truncated ? 2 : 1)
+                    const maxTokens = (opts.maxTokens || 1500) * (attempt >= 2 && redo?.truncated ? 2 : 1)
                     const r = await chat(p, aiStore.keyOf(p), { system, messages: attempt === 1 || !redo ? messages : redo, maxTokens, json: !!opts.json, timeoutMs, ...(live ? { onToken: live } : {}) })
                     let json, problem = null, english = null
                     if (opts.json) {
@@ -257,7 +258,9 @@ export async function ask(user, opts) {
                     // the account cannot answer (no credits, wrong key…): straight to the next engine, and pause this one
                     if (account) { if (!opts.only) noteAccount(orgId, p, e.message); break }
                     // a local model that ran out of time is as slow the second time — go to the next engine
-                    const retry = e.retryable && attempt === 1 && !(local && e.code === 'TIMEOUT')
+                    const emptyAfterRedo = attempt === 2 && !!redo && e.code === 'EMPTY' && !extra
+                    if (emptyAfterRedo) extra = true
+                    const retry = e.retryable && (attempt === 1 || emptyAfterRedo) && !(local && e.code === 'TIMEOUT')
                     if (!retry) { if (e.code !== 'INVALID' && !opts.only) noteResult(orgId, p, false); break }
                     // a temporary error: a short wait first (as long as a rate limit asks, at most 8 s)
                     await sleep(Math.min(rateLimitWait(e) || 1500, 8000))

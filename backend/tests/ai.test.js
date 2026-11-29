@@ -36,7 +36,7 @@ function fakeModel(behave) {
                 if (out.status) { res.writeHead(out.status, { 'content-type': 'application/json' }); res.end(JSON.stringify({ error: { message: 'boom' } })); return }
                 if (out.hang) return   // never answers
                 res.writeHead(200, { 'content-type': 'application/json' })
-                res.end(JSON.stringify({ model: j.model, choices: [{ message: { content: out.text } }], usage: { prompt_tokens: 10, completion_tokens: 5 } }))
+                res.end(JSON.stringify({ model: j.model, choices: [{ message: { content: out.empty ? null : out.text }, finish_reason: out.finish || 'stop' }], usage: { prompt_tokens: 10, completion_tokens: 5 } }))
             } finally { active-- }
         })
     })
@@ -155,6 +155,19 @@ describe('the engine', () => {
             assert.match(fixed.seen[1].body.messages.at(-1).content, /not valid JSON/)
             assert.deepEqual(fixed.seen[0].body.response_format, { type: 'json_object' })
         } finally { sloppy.close(); fixed.close() }
+    })
+
+    test('a reasoning model: cut off at the token limit, then empty — more room and one more try (prod: nemotron)', async () => {
+        const m = await fakeModel((j, n) => n === 1 ? { text: '{"summary": "The Argo CD app synced but its health', finish: 'length' } : n === 2 ? { empty: true } : { text: '{"cause":"hpa has no metrics"}' })
+        try {
+            const org = 'org-reasoning'
+            aiStore.addProvider(org, { name: 'Thinker', kind: 'ollama', baseUrl: m.url.replace(/\/v1$/, ''), model: 'm' })
+            const r = await ask(USER(org), { question: 'cause?', json: true, maxTokens: 1000, validate: (j) => j.cause ? null : 'no cause' })
+            assert.deepEqual(r.json, { cause: 'hpa has no metrics' }); assert.equal(m.seen.length, 3)
+            const max = (b) => b.max_tokens ?? b.max_completion_tokens
+            assert.deepEqual(m.seen.map(x => max(x.body)), [1000, 2000, 2000], 'twice the room after the cut-off answer')
+            assert.equal(r.attempts[0].finish, 'length'); assert.match(r.attempts[0].sample, /^\{"summary"/)
+        } finally { m.close() }
     })
 
     test('a hanging engine times out and the next one answers; local engines answer one question at a time', async () => {

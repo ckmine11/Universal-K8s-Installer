@@ -22,7 +22,7 @@ fs.writeFileSync(path.join(DATA, 'clusters.json'), JSON.stringify([
 ]))
 
 const g = await import('../src/services/gitops.js')
-const { parseGitops, summarize, visibleTo, cleanRepo, shortRev, cleanSyncRequest, syncCommand, readGitops, runSync, GITOPS_SCRIPT, _test } = g
+const { parseGitops, summarize, visibleTo, cleanRepo, shortRev, cleanSyncRequest, syncCommand, readGitops, runSync, GITOPS_SCRIPT, resourceHealth, _test } = g
 after(() => { _test.useConnect(null); process.env.KUBEEZ_MODE = prevMode; fs.rmSync(DATA, { recursive: true, force: true }) })
 
 const SHA = '0123456789abcdef0123456789abcdef01234567'
@@ -353,5 +353,37 @@ describe('API: who may see and sync', () => {
         const syncs = rows.filter(r => r.action === 'POST /api/clusters/:id/gitops/sync')
         assert.ok(syncs.some(r => r.ok && r.actor?.username === 'opsy' && r.detail === 'sync argocd Application argocd/api' && r.target?.clusterId === 'c1'), JSON.stringify(syncs.slice(0, 3)))
         assert.ok(syncs.some(r => !r.ok && r.status === 403 && r.actor?.username === 'vee'), 'refused attempts are recorded too')
+    })
+})
+
+describe('which resource makes an Argo CD app unhealthy (Argo CD 3 keeps no per-resource health)', () => {
+    test('health rules for the common kinds', () => {
+        assert.equal(resourceHealth({ kind: 'Deployment', spec: { replicas: 2 }, status: { availableReplicas: 2 } }), null)
+        assert.deepEqual(resourceHealth({ kind: 'Deployment', spec: { replicas: 2 }, status: { availableReplicas: 1 } }), { health: 'Progressing', message: '1/2 replicas available' })
+        assert.equal(resourceHealth({ kind: 'Deployment', spec: {}, status: { conditions: [{ type: 'Progressing', reason: 'ProgressDeadlineExceeded', message: 'ReplicaSet "web-1" has timed out progressing.' }] } }).health, 'Degraded')
+        // prod: podinfo's HPA without metrics-server made the app Degraded with no reason shown
+        assert.deepEqual(resourceHealth({ kind: 'HorizontalPodAutoscaler', status: { conditions: [{ type: 'AbleToScale', status: 'True' }, { type: 'ScalingActive', status: 'False', reason: 'FailedGetResourceMetric', message: 'the HPA was unable to compute the replica count: unable to get metrics for resource cpu' }] } }),
+            { health: 'Degraded', message: 'FailedGetResourceMetric: the HPA was unable to compute the replica count: unable to get metrics for resource cpu' })
+        assert.equal(resourceHealth({ kind: 'PersistentVolumeClaim', status: { phase: 'Pending' } }).message, 'volume claim Pending')
+        assert.equal(resourceHealth({ kind: 'Service', spec: { type: 'LoadBalancer' }, status: {} }).health, 'Progressing')
+        assert.equal(resourceHealth({ kind: 'Service', spec: { type: 'ClusterIP' }, status: {} }), null)
+        assert.equal(resourceHealth(undefined), null)
+    })
+    test('read: an unhealthy app with no resource health gets its resources checked in one call per namespace', async () => {
+        const res = [{ kind: 'Deployment', namespace: 'team-a', name: 'podinfo', status: 'Synced' }, { kind: 'Service', namespace: 'team-a', name: 'podinfo', status: 'Synced' }, { kind: 'HorizontalPodAutoscaler', namespace: 'team-a', name: 'podinfo', status: 'Synced' }]
+        const out = output({ ARGO: [argo('podinfo', { health: 'Degraded', resources: res }), argo('web', { resources: [{ kind: 'Deployment', namespace: 'team-a', name: 'web', status: 'Synced' }] })], KS_ERR: "doesn't have a resource type", HR_ERR: "doesn't have a resource type", GITREPO_ERR: 'x' })
+        const live = { kind: 'List', items: [
+            { kind: 'Deployment', metadata: { name: 'podinfo', namespace: 'team-a' }, spec: { replicas: 2 }, status: { availableReplicas: 2 } },
+            { kind: 'Service', metadata: { name: 'podinfo', namespace: 'team-a' }, spec: { type: 'ClusterIP' }, status: {} },
+            { kind: 'HorizontalPodAutoscaler', metadata: { name: 'podinfo', namespace: 'team-a' }, status: { conditions: [{ type: 'ScalingActive', status: 'False', reason: 'FailedGetResourceMetric', message: 'no metrics' }] } }] }
+        const cmds = []
+        const connect = async () => ({ execCommand: async (cmd) => { cmds.push(cmd); return /KZGITOPS/.test(cmd) ? { stdout: out } : { code: 0, stdout: JSON.stringify(live) } }, dispose() { } })
+        const r = await readGitops({ id: 'probe-1' }, { connect, fresh: true })
+        const p = r.apps.find(a => a.name === 'podinfo')
+        assert.deepEqual(p.drift, [{ kind: 'HorizontalPodAutoscaler', namespace: 'team-a', name: 'podinfo', sync: null, health: 'Degraded', message: 'FailedGetResourceMetric: no metrics' }])
+        assert.equal(p.driftCount, 1); assert.equal('_probe' in p, false)
+        assert.equal(cmds.length, 2, 'one extra call, only for the unhealthy app')
+        assert.match(cmds[1], /-n 'team-a' get 'deployment\.apps\/podinfo' 'service\/podinfo' 'horizontalpodautoscaler\.autoscaling\/podinfo' -o json/)
+        assert.equal(r.apps.find(a => a.name === 'web').driftCount, 0)
     })
 })

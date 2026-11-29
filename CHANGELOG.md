@@ -38,6 +38,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Plan numbers live in one place (`services/plans.js`); the nightly config backup now follows the workspace plan (it read the owner's stored plan).
 
 ### Fixed
+- **A Degraded Argo CD app said nothing about why:** Argo CD 3 no longer keeps each resource's health in the Application. KubeEZ now checks the app's Deployments, StatefulSets, DaemonSets, HPAs, volume claims, pods, jobs and load balancers itself (one call per namespace, only for unhealthy apps) and lists the unhealthy ones with the reason — e.g. "HorizontalPodAutoscaler podinfo: FailedGetResourceMetric" when metrics-server is missing. The GitOps tab, the alerts and the AI explanation get it.
+- AI JSON answers: when the retry after a cut-off answer comes back empty (a reasoning model thinking too long), one more try is made.
 - **A new Argo CD app into a new namespace never synced** ("namespaces … not found"): its AppProject may not create cluster-wide objects, so Argo CD's CreateNamespace could not make the namespace. KubeEZ now creates it first (as for Flux apps).
 - **Creating a GitOps app with a name already in use replaced the existing KubeEZ app** silently; it is now refused with a clear message.
 - **Flux apps with revision HEAD followed `main`** even when the repository's default branch is another one (e.g. `master`), so they never became Ready. HEAD now means the repository's default branch (read from Git; `main` when it cannot be told).
