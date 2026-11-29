@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed — etcd snapshot times
+- Snapshot names carry the time they were taken, and KubeEZ reads it back from the name (offsite retention, offsite-only snapshots in the list, the recovery wizard). The node wrote that time in its own time zone, the server read it as UTC and the page as the browser's time zone, so on a node set to UTC-8 an offsite-only snapshot showed up to a day off and sorted in the wrong place. Snapshots (manual, before a restore, before an upgrade) are now named in UTC, and the page reads the name as UTC. Snapshots taken earlier keep their names.
+- The Velero status and describe routes follow the `backup` feature flag like the other volume-backup routes.
+
 ### Added — GitOps finds the folder to deploy
 - **New app → Find folders to deploy:** for a public GitHub or GitLab repository, KubeEZ lists the folders that hold Kubernetes manifests (Kustomize, Helm chart, plain YAML), best first, and says for each whether it will deploy: a skaffold.yaml or docker-compose file in the folder, a Kustomize component, cluster-wide objects (Namespace, ClusterRole, CRDs) or ResourceQuota that apps made here may not create, objects for another namespace, custom resources the cluster needs, a LoadBalancer Service that stays Progressing without MetalLB, a Helm chart chosen for Flux. Click a folder to use it (its namespace is filled in when its files name one). Nothing on the cluster is read or changed (`GET /api/clusters/:id/gitops/apps/paths`, needs gitops:create; optional `KUBEEZ_GITHUB_TOKEN` for GitHub's rate limit).
 
