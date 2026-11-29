@@ -1184,7 +1184,7 @@ router.post('/:id/upgrade', onlyWith('upgrade'), requireAuth, requirePermission(
 // ─── Volume backups (Velero) — files inside persistent volumes ────────────────
 
 // Status of Velero + its backups/restores, and the saved storage settings
-router.get('/:id/volume-backups', requireAuth, async (req, res) => {
+router.get('/:id/volume-backups', onlyWith('backup'), requireAuth, async (req, res) => {
     try {
         const cluster = await etcdCluster(req, res)
         if (!cluster) return
@@ -1314,7 +1314,7 @@ router.put('/:id/volume-backups/schedule', onlyWith('backup'), requireAuth, requ
     }
 })
 
-router.get('/:id/volume-backups/describe/:kind/:name', requireAuth, async (req, res) => {
+router.get('/:id/volume-backups/describe/:kind/:name', onlyWith('backup'), requireAuth, async (req, res) => {
     try {
         const cluster = await etcdCluster(req, res)
         if (!cluster) return

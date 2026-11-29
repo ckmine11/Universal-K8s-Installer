@@ -5,11 +5,11 @@ import JobProgress from './JobProgress'
 import { useEtcdJob, startJob } from './useEtcdJob'
 import { X, Loader2, LifeBuoy, AlertTriangle, Server, CheckCircle2 } from 'lucide-react'
 
-// etcd-<kind>-YYYYmmdd-HHMMSS.tar.gz.enc → readable time
+// etcd-<kind>-YYYYmmdd-HHMMSS.tar.gz.enc (UTC) → readable time
 function bundleWhen(name) {
     const m = name.match(/(\d{4})(\d{2})(\d{2})-(\d{2})(\d{2})(\d{2})/)
     if (!m) return name
-    return new Date(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +m[6]).toLocaleString(undefined, { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' })
+    return new Date(Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +m[6])).toLocaleString(undefined, { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' })
 }
 
 /**

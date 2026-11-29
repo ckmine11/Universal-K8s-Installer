@@ -256,7 +256,7 @@ if [ "$NODE_ROLE" = "master" ] && [ "$IS_FIRST_MASTER" = "true" ]; then
     log "🛟 Taking etcd snapshot before upgrade (safety backup)..."
     BK_DIR="/var/lib/etcd-backup"
     mkdir -p "$BK_DIR"
-    SNAP="$BK_DIR/etcd-pre-upgrade-$(date +%Y%m%d-%H%M%S).db"
+    SNAP="$BK_DIR/etcd-pre-upgrade-$(date -u +%Y%m%d-%H%M%S).db"
     ETCD_CERTS="--cacert=/etc/kubernetes/pki/etcd/ca.crt --cert=/etc/kubernetes/pki/etcd/server.crt --key=/etc/kubernetes/pki/etcd/server.key --endpoints=https://127.0.0.1:2379"
 
     # Host etcdctl (download the matching version if missing). We avoid exec-ing

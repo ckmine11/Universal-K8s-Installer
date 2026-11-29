@@ -5,7 +5,7 @@
 # snapshots are taken by upgrade-cluster.sh.
 #
 # Usage: kubeez-etcd-backup <mode> [snapshot]
-#   manual       → snapshot etcd-manual-YYYYmmdd-HHMMSS.db, verify it, then prune
+#   manual       → snapshot etcd-manual-YYYYmmdd-HHMMSS.db (UTC), verify it, then prune
 #   prerestore   → safety snapshot etcd-pre-restore-…db taken right before a restore
 #   prune        → only apply retention (+ remove old restore leftovers)
 #   tools        → make sure etcdctl / etcdutl / etcd match the cluster's etcd
@@ -113,7 +113,8 @@ verify_snapshot() {
 # Snapshot + verification + checksum. $1 = file name prefix
 take_snapshot() {
     ensure_tools || { echo "SAVE_FAILED: could not get etcdctl/etcdutl $(cluster_etcd_version) (no running etcd, image or internet)"; exit 1; }
-    local snap="$BK/etcd-$1-$(date +%Y%m%d-%H%M%S).db" v
+    # UTC: KubeEZ reads the time back from the name (offsite retention, the page)
+    local snap="$BK/etcd-$1-$(date -u +%Y%m%d-%H%M%S).db" v
     if ! ETCDCTL_API=3 etcdctl $C snapshot save "$snap" >/tmp/kubeez-etcd-save.log 2>&1; then
         rm -f "$snap" "$snap.part" 2>/dev/null
         echo "SAVE_FAILED:"; cat /tmp/kubeez-etcd-save.log

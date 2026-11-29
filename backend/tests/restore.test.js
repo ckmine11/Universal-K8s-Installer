@@ -76,6 +76,13 @@ test('snapshot names: types and the strict filename rule', () => {
     assert.equal(snapshotType('etcd-pre-restore-20260101-010101.db'), 'pre-restore')
     assert.equal(snapshotType('etcd-manual-20260101-010101.db'), 'manual')
     for (const bad of ['../x.db', 'a b.db', 'x.db;rm', 'x', '$(id).db', 'x/y.db']) assert.equal(SNAPSHOT_RE.test(bad), false, bad)
+    // the time in the name is read back as UTC (offsite retention, the page) — a
+    // node in another time zone must not name snapshots in its local time
+    for (const f of ['etcd-backup-node.sh', 'upgrade-cluster.sh']) {
+        const src = fs.readFileSync(path.join(import.meta.dirname, '../src/automation', f), 'utf8')
+        assert.match(src, /etcd-[^"]*\$\(date -u \+%Y%m%d-%H%M%S\)\.db/, f)
+        assert.doesNotMatch(src, /\$\(date \+%Y%m%d-%H%M%S\)\.db/, f)
+    }
 })
 
 test('jobs: one at a time per cluster, result / error / progress kept', async () => {

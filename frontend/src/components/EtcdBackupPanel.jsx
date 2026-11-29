@@ -51,7 +51,7 @@ const typeFromName = (n) => /pre-upgrade/.test(n) ? 'pre-upgrade' : /pre-restore
 // etcd-<kind>-YYYYmmdd-HHMMSS → Date (node local time; good enough for offsite-only entries)
 function timeFromName(n) {
     const m = n.match(/(\d{4})(\d{2})(\d{2})-(\d{2})(\d{2})(\d{2})/)
-    return m ? new Date(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +m[6]).toISOString() : new Date(0).toISOString()
+    return m ? new Date(Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +m[6])).toISOString() : new Date(0).toISOString()
 }
 
 // Group snapshots by age for the dropdown (list is already newest-first)
