@@ -61,7 +61,9 @@ function argoApp(a) {
     const failed = ['Failed', 'Error'].includes(op.phase)
     const cond = (st.conditions || []).find(c => /Error$/.test(c.type || ''))
     let sync = ['Synced', 'OutOfSync'].includes(st.sync?.status) ? st.sync.status : 'Unknown'
-    if (failed && sync !== 'Synced') sync = 'Failed'
+    // an error condition with no comparison (prod: "app path does not exist" → sync Unknown,
+    // health Healthy) is a failure too, or the app looks fine and nothing explains it
+    if ((failed || (cond && sync === 'Unknown')) && sync !== 'Synced') sync = 'Failed'
     const namespaces = new Set([dest.namespace, ...resources.map(r => r.namespace)].filter(Boolean))
     return {
         id: `Application/${md.namespace}/${md.name}`, tool: 'argocd', kind: 'Application', namespace: md.namespace, name: md.name,

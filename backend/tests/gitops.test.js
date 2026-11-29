@@ -77,6 +77,17 @@ describe('reading Argo CD and Flux', () => {
         assert.equal(a.remote.destination.external, true); assert.equal(a.web.destination.external, false)
         assert.equal(a.infra.clusterScoped, true); assert.equal(a.web.clusterScoped, false)
     })
+    test('Argo CD: an error condition with no comparison is a failure (prod: path missing → Unknown + Healthy)', () => {
+        const app = { metadata: { name: 'nopath', namespace: 'argocd' }, spec: { project: 'default', source: { repoURL: 'https://github.com/acme/x', path: 'no-such-folder' }, destination: { namespace: 'x' } },
+            status: { sync: { status: 'Unknown' }, health: { status: 'Healthy' }, conditions: [{ type: 'ComparisonError', message: 'Failed to load target state: … no-such-folder: app path does not exist' }] } }
+        const [x] = parseGitops(output({ ARGO: [app], KS: [], HR: [] })).apps
+        assert.equal(x.sync, 'Failed'); assert.match(x.message, /app path does not exist/)
+        assert.equal(g.problemOf(x), 'GitOpsSyncFailed', 'so AI explain and the alerts see it')
+        assert.equal(summarize([x]).failed, 1)
+        // Unknown while Argo CD has not compared yet (no error) stays Unknown
+        const [y] = parseGitops(output({ ARGO: [{ ...app, status: { sync: { status: 'Unknown' }, health: { status: 'Healthy' } } }], KS: [], HR: [] })).apps
+        assert.equal(y.sync, 'Unknown'); assert.equal(g.problemOf(y), null)
+    })
 
     test('Flux: Ready condition, suspended, reconciling, inventory namespaces, repo of the source', () => {
         assert.equal(a.podinfo.sync, 'Synced'); assert.equal(a.podinfo.revision, `main@${SHA.slice(0, 7)}`)
