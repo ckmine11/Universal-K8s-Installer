@@ -8,10 +8,12 @@ import { requireApproval } from '../services/approvals.js'
 import { capabilities } from '../services/clusterAccess.js'
 import { readGitops, summarize, visibleTo, cleanSyncRequest, runSync, cleanCreateApp, createArgoApp, deleteArgoApp, createFluxApp, deleteFluxApp, SYSTEM_NS } from '../services/gitops.js'
 import { checkFreeze } from '../services/deliveryStore.js'
+import { detectPaths } from '../services/gitopsPaths.js'
 
 // GitOps view (mounted at /api/clusters):
 //   GET  /:id/gitops        Argo CD Applications + Flux Kustomizations / HelmReleases
 //   POST /:id/gitops/sync   { kind, namespace, name, action: sync | refresh }
+//   GET  /:id/gitops/apps/paths?repo=&revision=&tool=   the repository's folders that can be deployed
 // Members limited to some namespaces see (and sync) only the apps that deploy
 // into those namespaces alone — never another cluster, nothing cluster-wide.
 const router = express.Router()
@@ -92,6 +94,17 @@ router.post('/:id/gitops/apps', requirePermission('gitops:create'), validCreate,
         req.auditDetail = `create ${spec.tool === 'flux' ? 'flux Kustomization' : 'argocd Application'} ${spec.name} from ${spec.repoURL}${spec.path ? `/${spec.path}` : ''}@${spec.targetRevision} into ${spec.namespace}${spec.autoSync ? ' (auto-sync)' : ''}${override ? ` — ${override}` : ''}`
         const create = spec.tool === 'flux' ? createFluxApp : createArgoApp
         res.json({ success: true, ...await withTimeout(create(cluster, spec, { by: req.user.username }), 90e3, 'The cluster did not answer in time') })
+    } catch (e) { fail(res, e) }
+})
+
+// the "new app" form: which folders of the repository deploy (nothing on the cluster is read or changed)
+router.get('/:id/gitops/apps/paths', requirePermission('gitops:create'), async (req, res) => {
+    const cluster = await visibleCluster(req, res)
+    if (!cluster) return
+    if (!canOn(req.user, 'gitops:create', cluster)) return res.status(403).json({ error: 'Your role may not create GitOps apps on this cluster.', requiredPermission: 'gitops:create' })
+    try {
+        const tool = req.query.tool === 'flux' ? 'flux' : 'argocd'
+        res.json(await withTimeout(detectPaths(String(req.query.repo || ''), String(req.query.revision || 'HEAD'), tool), 60e3, 'The Git host did not answer in time'))
     } catch (e) { fail(res, e) }
 })
 

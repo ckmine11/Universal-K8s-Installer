@@ -551,4 +551,19 @@ describe('API: who may deploy, where, and when', () => {
         const k = await call('admin', 'DELETE', '/api/clusters/h1/gitops/apps/argocd/mine?keep=1')
         assert.equal(k.status, 200); assert.ok(gitCalls.some(x => /delete applications\.argoproj\.io 'mine' --cascade=orphan/.test(x)), 'kept running when asked')
     })
+
+    test('GitOps: the folders of a repository, for those who may create apps', async () => {
+        const paths = await import('../src/services/gitopsPaths.js')
+        paths._test.useFetch(async (url) => url.endsWith('/acme/deploy') ? { ok: true, status: 200, json: async () => ({ default_branch: 'main' }) }
+            : url.includes('/git/trees/') ? { ok: true, status: 200, json: async () => ({ tree: [{ path: 'apps/web/kustomization.yaml', type: 'blob' }] }) }
+                : { ok: true, status: 200, text: async () => 'resources: []\n' })
+        try {
+            const q = '/api/clusters/h1/gitops/apps/paths?repo=https://github.com/acme/deploy'
+            assert.equal((await call('viewer', 'GET', q)).status, 403)
+            const r = await call('operator', 'GET', q)
+            assert.equal(r.status, 200, JSON.stringify(r.data)); assert.deepEqual(r.data.paths.map(p => [p.path, p.type]), [['apps/web', 'kustomize']])
+            assert.equal((await call('operator', 'GET', '/api/clusters/h1/gitops/apps/paths?repo=http://x')).status, 400)
+            assert.equal((await call('operator', 'GET', '/api/clusters/nope/gitops/apps/paths?repo=https://github.com/acme/deploy')).status, 404)
+        } finally { paths._test.useFetch(null); paths._test.clear() }
+    })
 })

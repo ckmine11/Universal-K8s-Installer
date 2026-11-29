@@ -36,6 +36,66 @@ function ToolStatus({ tool, status, canInstall, onInstall }) {
     return <p className="flex items-start gap-1.5 text-[11px] text-amber-200"><AlertTriangle className="w-3.5 h-3.5 mt-px shrink-0" />{TOOL_NAME[tool]}: {status.message}</p>
 }
 
+// The repository's folders that can be deployed (GitHub / GitLab), best first — click one to use it
+const VERDICT = {
+    ok: { icon: CheckCircle2, tone: 'text-emerald-300', label: 'deploys' },
+    warn: { icon: AlertTriangle, tone: 'text-amber-200', label: 'deploys — read the note' },
+    no: { icon: XCircle, tone: 'text-red-300', label: 'will fail' }
+}
+const TYPE_NAME = { kustomize: 'Kustomize', helm: 'Helm chart', yaml: 'YAML' }
+function PathFinder({ clusterId, f, onPick }) {
+    const [state, setState] = useState(null)   // null | 'busy' | { error } | result
+    const [all, setAll] = useState(false)
+    const find = async () => {
+        setState('busy'); setAll(false)
+        try {
+            const qs = new URLSearchParams({ repo: f.repoURL.trim(), revision: f.targetRevision.trim() || 'HEAD', tool: f.tool })
+            const res = await apiFetch(`/api/clusters/${clusterId}/gitops/apps/paths?${qs}`)
+            const d = await res.json().catch(() => ({}))
+            setState(res.ok ? d : { error: d.error || 'Could not read the repository' })
+        } catch (e) { setState({ error: e.message }) }
+    }
+    // a new repository, revision or tool: the list found before no longer applies
+    useEffect(() => { setState(null) }, [f.repoURL, f.targetRevision, f.tool])
+    const r = state && state !== 'busy' && !state.error ? state : null
+    const chosen = r?.paths?.find(p => p.path === f.path.replace(/^\/+|\/+$/g, ''))
+    const shown = r?.paths ? (all ? r.paths : r.paths.filter(p => p.verdict !== 'no').slice(0, 8)) : []
+    return (
+        <div className="space-y-2">
+            <div className="flex flex-wrap items-center gap-2">
+                <button onClick={find} disabled={state === 'busy' || !/^https:\/\/\S+\/\S+/.test(f.repoURL.trim())} className="kz-btn-ghost !py-1 !px-2.5 !text-xs">
+                    {state === 'busy' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Search className="w-3.5 h-3.5" />} Find folders to deploy
+                </button>
+                {r && <span className="text-[11px] text-slate-500">{r.repo} @ {r.branch} — {r.paths.length ? 'click a folder to use it' : 'no folder with Kubernetes manifests found'}</span>}
+                {state?.error && <span className="text-[11px] text-red-300">{state.error}</span>}
+                {state && state.supported === false && <span className="text-[11px] text-slate-400">{state.message}</span>}
+            </div>
+            {shown.length > 0 && (
+                <ul className="rounded-lg border border-white/10 divide-y divide-white/5 max-h-72 overflow-y-auto" aria-label="Folders found">
+                    {shown.map(p => {
+                        const V = VERDICT[p.verdict], Icon = V.icon
+                        return (
+                            <li key={p.path}>
+                                <button onClick={() => onPick(p)} className={`w-full text-left px-3 py-2 hover:bg-white/5 ${p.path === f.path ? 'bg-blue-500/10' : ''}`}>
+                                    <span className="flex items-center gap-2 text-xs">
+                                        <Icon className={`w-3.5 h-3.5 shrink-0 ${V.tone}`} aria-label={V.label} />
+                                        <span className="font-mono text-slate-200">{p.path || '(repository root)'}</span>
+                                        <span className="text-[10px] px-1.5 py-px rounded border border-white/10 text-slate-400">{TYPE_NAME[p.type]}{p.chart ? ` · ${p.chart}` : ''}</span>
+                                        {p.kinds?.length > 0 && <span className="text-[10px] text-slate-500 truncate">{p.kinds.join(', ')}</span>}
+                                    </span>
+                                    {p.notes?.length > 0 && <span className={`block mt-0.5 ml-5 pl-0.5 text-[11px] ${p.verdict === 'no' ? 'text-red-300/80' : 'text-slate-400'}`}>{p.notes.join(' · ')}</span>}
+                                </button>
+                            </li>
+                        )
+                    })}
+                </ul>
+            )}
+            {r?.paths?.length > shown.length && <button onClick={() => setAll(true)} className="text-[11px] text-blue-300 hover:underline">Show all {r.paths.length} folders (also those that would fail)</button>}
+            {chosen?.verdict === 'no' && <p className="flex items-start gap-1.5 text-[11px] text-red-300"><XCircle className="w-3.5 h-3.5 mt-px shrink-0" />{chosen.path || 'The repository root'} will not deploy: {chosen.notes.join(' · ')}</p>}
+        </div>
+    )
+}
+
 // GitOps level 2: an Argo CD or Flux app from a public Git repository, locked to one namespace
 function NewApp({ clusterId, isAdmin, tools, onCreated }) {
     const { toast } = useToast()
@@ -72,6 +132,8 @@ function NewApp({ clusterId, isAdmin, tools, onCreated }) {
                 <input className="kz-input !text-xs" placeholder={flux ? 'branch (HEAD = default branch)' : 'branch / tag (HEAD)'} value={f.targetRevision} onChange={set('targetRevision')} aria-label="Revision" />
                 <input className="kz-input !text-xs" placeholder="namespace to deploy into" value={f.namespace} onChange={set('namespace')} aria-label="Namespace" />
             </div>
+            {/* a folder whose files name their namespace (Argo CD keeps it): that namespace is filled in when none is chosen */}
+            <PathFinder clusterId={clusterId} f={f} onPick={(p) => setF(x => ({ ...x, path: p.path, namespace: x.namespace || (!flux && p.namespace) || x.namespace }))} />
             <div className="flex flex-wrap items-center gap-3">
                 {!flux && <label className="flex items-center gap-1.5 text-xs text-slate-300"><input type="checkbox" checked={f.autoSync} onChange={set('autoSync')} /> Sync by itself when Git changes</label>}
                 <span className="flex-1" />

@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added — GitOps finds the folder to deploy
+- **New app → Find folders to deploy:** for a public GitHub or GitLab repository, KubeEZ lists the folders that hold Kubernetes manifests (Kustomize, Helm chart, plain YAML), best first, and says for each whether it will deploy: a skaffold.yaml or docker-compose file in the folder, a Kustomize component, cluster-wide objects (Namespace, ClusterRole, CRDs) or ResourceQuota that apps made here may not create, objects for another namespace, custom resources the cluster needs, a LoadBalancer Service that stays Progressing without MetalLB, a Helm chart chosen for Flux. Click a folder to use it (its namespace is filled in when its files name one). Nothing on the cluster is read or changed (`GET /api/clusters/:id/gitops/apps/paths`, needs gitops:create; optional `KUBEEZ_GITHUB_TOKEN` for GitHub's rate limit).
+
 ### Added — new Kubernetes versions find you
 - Every 12 hours KubeEZ asks dl.k8s.io for new Kubernetes minor versions and the newest patch of each (`services/k8sReleases.js`, `GET /api/k8s/versions`). A new version is offered in the install wizard and under Upgrade once it has a final release and its pkgs.k8s.io packages — no KubeEZ update needed; it is marked **New** until KubeEZ ships with it. The support window (newest three) and the risk score follow it.
 - **Upgrades go to the newest patch:** the upgrade installs the exact version, so it used to install x.y.0 without later security fixes. Upgrade now offers the next minor at its newest patch, and a newer patch of the current minor ("fixes for your version"). The install log page no longer lists skip-level or older versions.
