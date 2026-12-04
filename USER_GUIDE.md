@@ -256,7 +256,7 @@ The **Trivy Operator** add-on scans inside your cluster — new images within mi
 | Scanner is working | Running; version, scans running / waiting / failed, newest scan | Nothing |
 | Scanner not installed | No Trivy Operator | Install it |
 | Scanner is not working — not running | Removed, or no ready pod; results are old and no longer updated | **Open Add-ons → Trivy Operator → Repair** |
-| Image scans are failing: cannot download the vulnerability database | The nodes cannot reach mirror.gcr.io (firewall, proxy, TLS inspection) | Open it, or Trivy Operator → Settings → **Vulnerability database from**: ghcr.io or your own mirror |
+| Image scans are failing: cannot download the vulnerability database | The nodes cannot reach mirror.gcr.io (firewall, proxy, TLS inspection); the same error for ghcr.io = the network | Open HTTPS to them, or copy the database into your own registry (`oras copy ghcr.io/aquasecurity/trivy-db:2 <registry>/aquasec/trivy-db:2`, same for `trivy-java-db:1`) and pick **Your own registry** in Trivy Operator settings |
 | Scanning has stopped (few images scanned, nothing for 30+ min) | Trivy does not retry scans that failed earlier | **Repair** Trivy Operator — it restarts and scans every workload again (applying its settings does too) |
 | Scan pods could not start / results out of date | No CPU / memory for scan pods, or no access to the vulnerability database | Free resources, set scans at the same time to 1, let nodes reach ghcr.io / mirror.gcr.io |
 

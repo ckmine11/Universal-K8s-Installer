@@ -166,13 +166,22 @@ describe('Trivy reports', () => {
         const op = `==KZSEC:OPERATOR==\n${t('trivy-system', 'trivy-operator', '1', '1', 'mirror.gcr.io/aquasec/trivy-operator:0.35.0')}\n==KZSEC:DBERR==\n${line}\n==KZSEC:RUNNING==\n38\n==KZSEC:END==`
         const p = sec.parseSecurity(SEC_OUT.replace('==KZSEC:END==', op))
         assert.equal(p.tools.vulnerabilities.state, 'failing'); assert.equal(p.tools.runningImages, 38)
-        assert.match(p.tools.vulnerabilities.message, /^Image scans are failing: the scan pods cannot download Trivy's vulnerability database from mirror\.gcr\.io \(remote error: tls: internal error\)\. The results below are from older scans/)
-        assert.match(p.tools.vulnerabilities.message, /Vulnerability database from \(ghcr\.io or your own mirror\)/)
+        assert.match(p.tools.vulnerabilities.message, /^Image scans are failing: the scan pods cannot download Trivy's vulnerability database from mirror\.gcr\.io \(remote error: tls: internal error\)\. A firewall or proxy .* The results below are from older scans/)
+        assert.match(p.tools.vulnerabilities.message, /or choose another source in Trivy Operator settings → Vulnerability database from\.$/)
         const none = sec.parseSecurity(`==KZSEC:VULN==\n\n==KZSEC:AUDIT==\n${AUDIT}\n${op}`)
         assert.equal(none.tools.vulnerabilities.state, 'failing'); assert.match(none.tools.vulnerabilities.message, /0 vulnerabilities does not mean safe/)
         assert.equal(badges.securityBadge(none), null, 'no "all clear" while nothing could be scanned')
         assert.equal(sec.parseSecurity(SEC_OUT.replace('==KZSEC:END==', op.replace(/==KZSEC:DBERR==\n.*\n/, '==KZSEC:DBERR==\n\n'))).tools.vulnerabilities.state, 'ok', 'no error in the last 30 minutes')
-        assert.match(sec.SECURITY_SCRIPT, /logs deploy\/.* --since=15m .*grep -oE 'failed to download \[a-z \]\+DB/)
+        assert.match(sec.SECURITY_SCRIPT, /logs deploy\/.* --tail=20000 2>\/dev\/null \| grep -oE '"ts":"\[\^"\]\+"\.\*failed to download \[a-z \]\+DB/)
+        assert.equal(/--since=/.test(sec.SECURITY_SCRIPT.split('==KZSEC:DBERR==')[1].split('==KZSEC:RUNNING')[0]), false, 'the whole log of the operator pod, not a window')
+        // prod, later: ghcr.io fails the same way; the operator retries only every few hours or days
+        const withTs = `{"level":"error","ts":"2026-10-29T11:30:00Z","logger":"reconciler.scan job","msg":"Scan job container","status.message":"FATAL run error: ${line.replace(/mirror\.gcr\.io/g, 'ghcr.io').replace('aquasec/trivy-db', 'aquasecurity/trivy-db')}`
+        const later = sec.parseSecurity(SEC_OUT.replace('==KZSEC:END==', op.replace(/==KZSEC:DBERR==\n.*\n/, `==KZSEC:DBERR==\n${withTs}\n`)), Date.parse('2026-10-29T17:30:00Z'))
+        assert.equal(later.tools.vulnerabilities.state, 'failing'); assert.equal(later.tools.vulnerabilities.at, '2026-10-29T11:30:00.000Z')
+        assert.match(later.tools.vulnerabilities.message, /from ghcr\.io \(remote error: tls: internal error\)\. Last tried 6 h ago\. A firewall or proxy on the network interrupts HTTPS to ghcr\.io .* curl -sv https:\/\/ghcr\.io\/v2\/ -o \/dev\/null\..* or use your own registry with a copy of the database/)
+        // an image scanned after the error: the network works again
+        const fixed = sec.parseSecurity(SEC_OUT.replace('==KZSEC:END==', op.replace(/==KZSEC:DBERR==\n.*\n/, `==KZSEC:DBERR==\n${withTs.replace('2026-10-29T11:30:00Z', '2026-10-29T09:00:00Z')}\n`)))
+        assert.equal(fixed.tools.vulnerabilities.state, 'ok', 'a report from 11:00 is newer than the error at 09:00')
         // the add-on setting that fixes it
         const { HELM_ADDONS } = await import('../src/config/helmAddons.js')
         const trivy = HELM_ADDONS['trivy-operator']

@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed — a failed database download is shown however long ago Trivy last tried
+- trivy-operator retries a failed scan only after hours or days (prod: 29 Nov 17:37, then 4 Dec 06:05), so the last-15-minutes window missed it and the page said "Scanning has stopped → Repair", which cannot help. KubeEZ now reads the newest database error in the whole log of the running operator pod, says when it was ("Last tried 2 h ago"), and ignores it once an image was scanned after it.
+- "tls: internal error" / "connection reset" adds: "A firewall or proxy on the network interrupts HTTPS to ghcr.io (TLS inspection or host filtering) — check from a node: curl -sv https://ghcr.io/v2/ -o /dev/null". When ghcr.io already fails, the advice is a registry of your own with a copy of the database (the docs show the `oras copy` commands).
+
 ### Fixed — Trivy rescans after a settings change; "scanning has stopped" is shown
 - Applying Trivy Operator settings (or Repair) now restarts the operator. It does not restart by itself when its settings change, and it does not retry scans that already failed — on prod, after the database source was switched to ghcr.io, nothing was scanned again (1 of 38 images). After the restart it goes through every workload with the new settings.
 - New scanner state **Scanning has stopped**: fewer than half of the running images scanned, no scan running or waiting, and no new result for 30 minutes → "Restart it: Add-ons → Trivy Operator → Repair". The "cannot download the database" error is read from the last 15 minutes of the operator's log (was 30), so it clears soon after the cause is fixed. CVE alerts and the deploy gate keep using the older results meanwhile.
