@@ -21,7 +21,10 @@ const cpuText = (c) => !c ? 'none' : c < 1 ? `${Math.round(c * 1000)}m` : `${c} 
 const memText = (m) => !m ? 'none' : m >= 1024 ? `${(m / 1024).toFixed(1)} GiB` : `${m} MiB`
 const key = (p) => `${p.namespace}/${p.name}`
 // the app's name: a ReplicaSet "web-7d9f8c6b5" belongs to the Deployment "web"
-const appName = (p) => p.owner === 'ReplicaSet' && p.ownerName ? p.ownerName.replace(/-[a-z0-9]{6,10}$/, '') : p.ownerName || p.name
+// a static pod (etcd, kube-apiserver …) is owned by its Node: "etcd-master-1" → "etcd"
+const appName = (p) => p.owner === 'ReplicaSet' && p.ownerName ? p.ownerName.replace(/-[a-z0-9]{6,10}$/, '')
+    : p.owner === 'Node' ? (p.ownerName && p.name.endsWith(`-${p.ownerName}`) ? p.name.slice(0, -p.ownerName.length - 1) : p.name)
+        : p.ownerName || p.name
 
 function advice(p) {
     if (p.state === 'crashing') {

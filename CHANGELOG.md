@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed — node bay on prod
+- Static pods (etcd, kube-apiserver, kube-controller-manager, kube-scheduler) are owned by their Node: four slots were named "master.mine.com". The slot now shows the pod's own name without the node suffix (etcd, kube-apiserver …).
+- The CVE chip counted an image's critical findings once per package (ingress-nginx: "4 CVE" for what the weather called 1 critical vulnerability). It now counts distinct critical CVE ids per image.
+
 ### Added — the node bay (Overview)
 - The node map is now a **node bay** per node (NodeBay.jsx): node chips (worst first, "Waiting for a node" for unscheduled pods), the node's **capacity** — CPU, memory, pods in use against allocatable, with a tick for what the pods requested — and a dashed **slot per pod** (app name, state, CVE chip, restarts; wider for pods requesting ≥12 % of the node). A **Pods panel** lists the node's pods by **risk score** (state, restarts, critical CVEs of its images, missing requests) with the detail of the one picked and what to do. Filters: Needs a look, namespace, Find a pod.
 - The pulse read adds each pod's CPU / memory requests, images and owner name, and each node's pod limit and requested totals; critical CVEs per image come from the last security read (no extra cluster call).

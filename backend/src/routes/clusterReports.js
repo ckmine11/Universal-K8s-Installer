@@ -355,7 +355,18 @@ router.get('/:id/pulse', requireFeature('clusterPulse'), requirePermission('clus
         const sum = security ? summarizeSecurity(security, { match, maxCves: Infinity, maxVulns: 0, maxChecks: 0 }) : null
         const critical = sum ? sum.cves.filter(c => c.severity === 'CRITICAL').length : 0
         const canon = (i) => String(i).replace(/^(index\.)?docker\.io\//, '').replace(/^library\//, '').replace(/@sha256:.*$/, '')
-        if (sum) withCves(p, new Map(sum.images.filter(i => i.counts?.critical).map(i => [canon(i.image), i.counts.critical])))
+        // distinct critical CVE ids per image (the image's counts count a CVE once per package —
+        // the slot would say "4 CVE" for one CVE found in four binaries)
+        if (security) {
+            const ids = new Map()
+            for (const r of security.reports || []) {
+                if (!r.image || (match && !match(r.namespace))) continue
+                const set = ids.get(canon(r.image)) || new Set()
+                for (const v of r.vulns || []) if (v.severity === 'CRITICAL') set.add(v.id)
+                ids.set(canon(r.image), set)
+            }
+            withCves(p, new Map([...ids].filter(([, s]) => s.size).map(([i, s]) => [i, s.size])))
+        }
         res.json({ ...p, weather: weatherOf(p, { incidents: incidentsOf(req, cluster).length, critical }), samples: samplesOf(cluster.id) })
     } catch (e) { fail(res, e) }
 })
