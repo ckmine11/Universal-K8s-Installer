@@ -330,12 +330,21 @@ function ExportMenu({ clusterId, disabled }) {
                             <span><span className="block text-xs font-semibold text-white">Security report (PDF) <span className="ml-1 rounded bg-amber-500/15 px-1 py-0.5 text-[9px] font-bold uppercase text-amber-200">Pro</span></span><span className="block text-[11px] text-slate-400">A report to share with your team or auditor — upgrade to Pro</span></span>
                         </Link>
                     )}
-                    <p className="px-2.5 pt-2 pb-1 text-[10px] font-semibold uppercase tracking-wider text-slate-500">CSV — one list per file (tickets, other tools)</p>
+                    <p className="px-2.5 pt-2 pb-1 text-[10px] font-semibold uppercase tracking-wider text-slate-500">Each list — CSV (every column) or PDF (printable table)</p>
                     {CSV_KINDS.map(([k, label]) => (
-                        <button key={k} onClick={() => get(k, `/api/clusters/${clusterId}/security/export.csv?kind=${k}`, `security-${k}.csv`)} className="w-full flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs text-slate-200 hover:bg-white/5">
-                            {busy === k ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Download className="w-3.5 h-3.5 text-slate-400" />}{label}
-                        </button>
+                        <div key={k} className="flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs text-slate-200 hover:bg-white/5">
+                            <span className="flex-1">{label}</span>
+                            <button onClick={() => get(k, `/api/clusters/${clusterId}/security/export.csv?kind=${k}`, `security-${k}.csv`)} className="flex items-center gap-1 rounded border border-white/10 px-1.5 py-0.5 text-[11px] hover:bg-white/10" title="Every column, for tickets and other tools">
+                                {busy === k ? <Loader2 className="w-3 h-3 animate-spin" /> : <Download className="w-3 h-3 text-slate-400" />}CSV
+                            </button>
+                            {pdfOk ? (
+                                <button onClick={() => get(`${k}-pdf`, `/api/clusters/${clusterId}/security/export.pdf?kind=${k}`, `security-${k}.pdf`)} className="flex items-center gap-1 rounded border border-white/10 px-1.5 py-0.5 text-[11px] hover:bg-white/10" title="A printable table, worst first">
+                                    {busy === `${k}-pdf` ? <Loader2 className="w-3 h-3 animate-spin" /> : <FileText className="w-3 h-3 text-blue-300" />}PDF
+                                </button>
+                            ) : <Link to="/pricing" className="flex items-center gap-1 rounded border border-amber-400/20 px-1.5 py-0.5 text-[11px] text-amber-200" title="PDF downloads are part of Pro">PDF <span className="text-[9px] font-bold">PRO</span></Link>}
+                        </div>
                     ))}
+                    <p className="px-2.5 pt-1 text-[10px] text-slate-500">Every file is read from the cluster when you click — with every severity (critical, high, medium, low).</p>
                     {err && <p className="px-2.5 py-1.5 text-[11px] text-red-300">{err}</p>}
                 </div>
             )}

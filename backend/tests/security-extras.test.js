@@ -174,3 +174,20 @@ describe('weekly report', () => {
         assert.ok(x.securitySettings.get('c3').weekly.lastSent)
     })
 })
+
+describe('downloads list every severity', () => {
+    test('a full read: the page script lists critical / high, the file script every severity; medium / low reach the CSV', async () => {
+        const sec = await import('../src/services/security.js')
+        const rep = await import('../src/services/securityReport.js')
+        assert.doesNotMatch(sec.SECURITY_SCRIPT, /severity=="MEDIUM"/)
+        assert.match(sec.FULL_SECURITY_SCRIPT, /severity=="MEDIUM".*severity=="LOW"/s)
+        const v = (severity, id) => ({ severity, id, pkg: 'openssl', installed: '1', fixed: severity === 'LOW' ? '' : '2', score: 5, title: id })
+        const report = { namespace: 'shop', report: 'r', kind: 'Deployment', name: 'web', container: 'app', image: 'nginx:1', counts: { critical: 1, high: 0, medium: 1, low: 1 }, updatedAt: '2026-12-04T10:00:00Z', vulns: [v('CRITICAL', 'CVE-1')], more: [v('MEDIUM', 'CVE-2'), v('LOW', 'CVE-3')] }
+        const s = sec.summarizeSecurity({ reports: [report], audits: [], rbac: [], secrets: [], tools: {} }, { maxVulns: Infinity, maxChecks: Infinity })
+        assert.equal(s.totals.cves, 1, 'the page numbers stay critical / high')
+        const csv = rep.securityCsv(s, 'vulnerabilities').split('\r\n').filter(Boolean)
+        assert.equal(csv.length, 4)
+        assert.deepEqual(csv.slice(1).map(l => /"(CRITICAL|MEDIUM|LOW)"/.exec(l)[1]), ['CRITICAL', 'MEDIUM', 'LOW'])
+        assert.match(csv[3], /"no fix yet"/)
+    })
+})

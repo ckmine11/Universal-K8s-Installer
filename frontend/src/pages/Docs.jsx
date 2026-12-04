@@ -718,9 +718,11 @@ curl -fsS -X DELETE https://<your-kubeez>/api/hooks/preview -H "Authorization: B
                         <H4>Downloads</H4>
                         <Table head={['File', 'What is in it', 'Plan']} rows={[
                             [<B>Excel workbook (.xlsx)</B>, 'Sheets Summary (totals, scanner state, change in 7 days, what each sheet holds), Fix first, Vulnerabilities, Images, Misconfigurations, RBAC, Secrets — worst first, severity in colour, header frozen with filters.', 'Free'],
-                            [<B>CSV</B>, 'One list per file with readable headers, worst first — for tickets and other tools.', 'Free'],
+                            [<B>CSV per list</B>, 'One list per file with every column, worst first — for tickets and other tools.', 'Free'],
+                            [<B>PDF per list</B>, 'Vulnerabilities, Images, Misconfigurations, RBAC, Secrets — and Compliance — each as a printable table, worst first, severity in colour.', 'Pro'],
                             [<B>PDF report</B>, 'Cover with totals, severity bar, change in 7 days and contents with page numbers; numbered sections with every critical / high finding and its fix; tables keep their header across pages.', 'Pro']
                         ]} />
+                        <Note>Every download is read from the cluster when you click, with <B>every severity</B> (critical, high, medium, low) — the page itself lists critical / high one by one to stay fast.</Note>
                         <Note>A workload under <B>Not scanned yet</B> that stays there was skipped or its scan failed — the Trivy Operator never retries it by itself. Click <B>Scan this namespace</B> next to it; if it then shows Failed, the Why column says why.</Note>
                         <H4>Trend</H4>
                         <P>Critical and high CVEs per day for 30, 90 or 365 days (hover for the day's numbers, or switch to the table), and the change in the last 7 and 30 days — green when they go down. KubeEZ records one point a day by itself (hourly check, and every read of the page); the first line appears after two days. Not shown to members limited to some namespaces (it covers the whole cluster).</P>

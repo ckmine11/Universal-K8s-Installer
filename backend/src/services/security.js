@@ -14,17 +14,18 @@ const T = '{"\\t"}'
 const N = '{"\\n"}'
 // trivy-operator's labels on a report: trivy-operator.resource.kind …
 const L = (k) => `{.metadata.labels.trivy-operator\\.${k.replace(/\./g, '\\.')}}`
-const each = (path, sev, fields) => ['CRITICAL', 'HIGH'].map(s => `{range ${path}[?(@.severity=="${s}")]}${sev}${T}${fields.join(T)}${N}{end}`).join('')
+// the page lists critical / high one by one (fast); a download every severity (FULL_SECURITY_SCRIPT)
+export const PAGE_SEVERITIES = ['CRITICAL', 'HIGH']
+export const ALL_SEVERITIES = ['CRITICAL', 'HIGH', 'MEDIUM', 'LOW', 'UNKNOWN']
+const each = (path, sev, fields, sevs = PAGE_SEVERITIES) => sevs.map(s => `{range ${path}[?(@.severity=="${s}")]}${sev}${T}${fields.join(T)}${N}{end}`).join('')
 
-const VULN_PATH = `jsonpath='{range .items[*]}R${T}{.metadata.namespace}${T}{.metadata.name}${T}${L('resource.kind')}${T}${L('resource.name')}${T}${L('container.name')}${T}{.report.registry.server}${T}{.report.artifact.repository}${T}{.report.artifact.tag}${T}{.report.summary.criticalCount}${T}{.report.summary.highCount}${T}{.report.summary.mediumCount}${T}{.report.summary.lowCount}${T}{.report.updateTimestamp}${N}${each('.report.vulnerabilities', 'V', ['{.severity}', '{.vulnerabilityID}', '{.resource}', '{.installedVersion}', '{.fixedVersion}', '{.score}', '{.title}'])}{end}'`
+const vulnPath = (sevs) => `jsonpath='{range .items[*]}R${T}{.metadata.namespace}${T}{.metadata.name}${T}${L('resource.kind')}${T}${L('resource.name')}${T}${L('container.name')}${T}{.report.registry.server}${T}{.report.artifact.repository}${T}{.report.artifact.tag}${T}{.report.summary.criticalCount}${T}{.report.summary.highCount}${T}{.report.summary.mediumCount}${T}{.report.summary.lowCount}${T}{.report.updateTimestamp}${N}${each('.report.vulnerabilities', 'V', ['{.severity}', '{.vulnerabilityID}', '{.resource}', '{.installedVersion}', '{.fixedVersion}', '{.score}', '{.title}'], sevs)}{end}'`
 // a check line K, then its fix on an F line (Trivy's remediation text)
-const checks = ['CRITICAL', 'HIGH'].map(s => `{range .report.checks[?(@.severity=="${s}")]}K${T}{.severity}${T}{.checkID}${T}{.success}${T}{.title}${N}F${T}{.remediation}${N}{end}`).join('')
+const checksOf = (sevs) => sevs.map(s => `{range .report.checks[?(@.severity=="${s}")]}K${T}{.severity}${T}{.checkID}${T}{.success}${T}{.title}${N}F${T}{.remediation}${N}{end}`).join('')
 // configuration (C) and RBAC (B) reports: namespace, kind, name, counts, then the failed checks
 // (+ the report's own name: a resource name that is not a valid label value, such
 // as "system:controller:…", is not in the labels)
-const checkPath = (row) => `jsonpath='{range .items[*]}${row}${T}{.metadata.namespace}${T}${L('resource.kind')}${T}${L('resource.name')}${T}{.report.summary.criticalCount}${T}{.report.summary.highCount}${T}{.report.summary.mediumCount}${T}{.report.summary.lowCount}${T}{.metadata.name}${N}${checks}{end}'`
-const AUDIT_PATH = checkPath('C')
-const RBAC_PATH = checkPath('B')
+const checkPath = (row, sevs = PAGE_SEVERITIES) => `jsonpath='{range .items[*]}${row}${T}{.metadata.namespace}${T}${L('resource.kind')}${T}${L('resource.name')}${T}{.report.summary.criticalCount}${T}{.report.summary.highCount}${T}{.report.summary.mediumCount}${T}{.report.summary.lowCount}${T}{.metadata.name}${N}${checksOf(sevs)}{end}'`
 // exposed secrets: where and how many — never the findings (they quote the secret)
 const SECRET_PATH = `jsonpath='{range .items[*]}S${T}{.metadata.namespace}${T}${L('resource.kind')}${T}${L('resource.name')}${T}${L('container.name')}${T}{.report.registry.server}${T}{.report.artifact.repository}${T}{.report.artifact.tag}${T}{.report.summary.criticalCount}${T}{.report.summary.highCount}${T}{.report.summary.mediumCount}${T}{.report.summary.lowCount}${N}{end}'`
 
@@ -36,11 +37,11 @@ const OPERATOR_PATH = `jsonpath='{range .items[*]}{.metadata.namespace}${T}{.met
 // every scan pod of the operator (namespace, name, phase, started) — the scanner at work
 const SCANS_PATH = `jsonpath='{range .items[*]}{.metadata.namespace}${T}{.metadata.name}${T}{.status.phase}${T}{.metadata.creationTimestamp}${N}{end}'`
 
-export const SECURITY_SCRIPT = [
-    crdSection(TAG, 'VULN', 'vulnerabilityreports.aquasecurity.github.io', `-o ${VULN_PATH}`, 20_000_000),
-    crdSection(TAG, 'AUDIT', 'configauditreports.aquasecurity.github.io', `-o ${AUDIT_PATH}`, 8_000_000),
-    crdSection(TAG, 'RBAC', 'rbacassessmentreports.aquasecurity.github.io', `-o ${RBAC_PATH}`, 4_000_000),
-    crdSection(TAG, 'CRBAC', 'clusterrbacassessmentreports.aquasecurity.github.io', `-o ${RBAC_PATH}`, 4_000_000),
+const securityScript = (sevs, big = 1) => [
+    crdSection(TAG, 'VULN', 'vulnerabilityreports.aquasecurity.github.io', `-o ${vulnPath(sevs)}`, 20_000_000 * big),
+    crdSection(TAG, 'AUDIT', 'configauditreports.aquasecurity.github.io', `-o ${checkPath('C', sevs)}`, 8_000_000 * big),
+    crdSection(TAG, 'RBAC', 'rbacassessmentreports.aquasecurity.github.io', `-o ${checkPath('B', sevs)}`, 4_000_000 * big),
+    crdSection(TAG, 'CRBAC', 'clusterrbacassessmentreports.aquasecurity.github.io', `-o ${checkPath('B', sevs)}`, 4_000_000 * big),
     crdSection(TAG, 'SECRETS', 'exposedsecretreports.aquasecurity.github.io', `-o ${SECRET_PATH}`, 1_000_000),
     `echo '==${TAG}:SCANS=='; ${KUBECTL} get pods -A -o ${SCANS_PATH} --request-timeout=20s 2>/dev/null | grep -F 'scan-vulnerabilityreport-' | head -c 20000; echo`,
     `echo '==${TAG}:PENDING=='; ${KUBECTL} get pods -A --field-selector=status.phase=Pending -o ${PENDING_PATH} --request-timeout=20s 2>/dev/null | grep -F 'scan-vulnerabilityreport-' | head -c 20000; echo`,
@@ -56,13 +57,16 @@ export const SECURITY_SCRIPT = [
     `echo '==${TAG}:RUNNING=='; ${KUBECTL} get pods -A --field-selector=status.phase=Running -o jsonpath='{range .items[*]}{range .spec.containers[*]}{.image}${N}{end}{end}' --request-timeout=20s 2>/dev/null | sort -u | wc -l`,
     `echo '==${TAG}:END=='`
 ].join('; ')
+export const SECURITY_SCRIPT = securityScript(PAGE_SEVERITIES)
+export const FULL_SECURITY_SCRIPT = securityScript(ALL_SEVERITIES, 4)
 const STUCK_AFTER_MS = 10 * 60_000
 const NO_RESULT_STUCK_MS = 2 * 60_000
 
 const str = (v, n = 200) => v == null || v === '' ? null : String(v).replace(/[\t\r\n]+/g, ' ').trim().slice(0, n) || null
 const num = (v) => Number.isFinite(Number(v)) && v !== '' ? Number(v) : 0
 const at = (v) => { const t = Date.parse(v); return Number.isNaN(t) ? null : new Date(t).toISOString() }
-const SEV_RANK = { CRITICAL: 0, HIGH: 1 }
+const SEV_RANK = { CRITICAL: 0, HIGH: 1, MEDIUM: 2, LOW: 3, UNKNOWN: 4 }
+const PAGE_RANK = 1   // critical / high: what the page and its numbers are built from
 
 /**
  * The workload a report is about. trivy-operator scans a Deployment through
@@ -98,11 +102,11 @@ export function parseSecurity(out, now = Date.now()) {
                     namespace: f[1], report: f[2], kind: w.kind, name: w.name, container: str(f[5], 100) || '?',
                     image: str(imageName(f[6], f[7], f[8]), 300),
                     counts: { critical: num(f[9]), high: num(f[10]), medium: num(f[11]), low: num(f[12]) },
-                    updatedAt: at(f[13]), vulns: []
+                    updatedAt: at(f[13]), vulns: [], more: []
                 }
                 reports.push(cur)
             } else if (f[0] === 'V' && cur && f.length >= 8 && SEV_RANK[f[1]] != null) {
-                cur.vulns.push({ severity: f[1], id: str(f[2], 60), pkg: str(f[3], 120), installed: str(f[4], 80), fixed: str(f[5], 120), score: f[6] ? Number(f[6]) || null : null, title: str(f.slice(7).join(' '), 200) })
+                (SEV_RANK[f[1]] <= PAGE_RANK ? cur.vulns : cur.more).push({ severity: f[1], id: str(f[2], 60), pkg: str(f[3], 120), installed: str(f[4], 80), fixed: str(f[5], 120), score: f[6] ? Number(f[6]) || null : null, title: str(f.slice(7).join(' '), 200) })
             }
         }
     }
@@ -259,7 +263,7 @@ const vulnOrder = (a, b) => SEV_RANK[a.severity] - SEV_RANK[b.severity] || (b.sc
  * Per workload and per CVE, for the page. `match(ns)` limits it to the
  * namespaces a member may see (null = whole cluster).
  */
-export function summarizeSecurity({ reports, audits, rbac = [], secrets = [], tools }, { match = null, maxVulns = 40, maxCves = 100, addonNamespaces = {} } = {}) {
+export function summarizeSecurity({ reports, audits, rbac = [], secrets = [], tools }, { match = null, maxVulns = 40, maxCves = 100, maxChecks = 20, addonNamespaces = {} } = {}) {
     const ok = (ns) => !match || match(ns)
     // newest report per workload container (old ReplicaSets keep theirs for a while)
     const latest = new Map()
@@ -273,8 +277,9 @@ export function summarizeSecurity({ reports, audits, rbac = [], secrets = [], to
     const images = new Set()
     for (const r of latest.values()) {
         const k = `${r.namespace}|${r.kind}|${r.name}`
-        const w = workloads.get(k) || { id: k, namespace: r.namespace, kind: r.kind, name: r.name, counts: zero(), fixable: 0, containers: [], vulns: [], misconfig: null, updatedAt: null }
+        const w = workloads.get(k) || { id: k, namespace: r.namespace, kind: r.kind, name: r.name, counts: zero(), fixable: 0, containers: [], vulns: [], more: [], misconfig: null, updatedAt: null }
         add(w.counts, r.counts)
+        for (const v of r.more || []) w.more.push({ ...v, container: r.container })
         w.containers.push({ container: r.container, image: r.image, counts: r.counts, updatedAt: r.updatedAt })
         if (!w.updatedAt || (r.updatedAt || '') > w.updatedAt) w.updatedAt = r.updatedAt
         for (const v of r.vulns) {
@@ -291,7 +296,7 @@ export function summarizeSecurity({ reports, audits, rbac = [], secrets = [], to
     for (const a of audits.filter(a => ok(a.namespace))) {
         const k = `${a.namespace}|${a.kind}|${a.name}`
         const w = workloads.get(k) || { id: k, namespace: a.namespace, kind: a.kind, name: a.name, counts: zero(), fixable: 0, containers: [], vulns: [], misconfig: null, updatedAt: null }
-        w.misconfig = { counts: a.counts, checks: a.checks.sort(vulnOrder).slice(0, 20) }
+        w.misconfig = { counts: a.counts, checks: a.checks.sort(vulnOrder).slice(0, maxChecks) }
         workloads.set(k, w)
     }
     // an object with no image and no failed check (a Service, a NetworkPolicy that
@@ -311,7 +316,7 @@ export function summarizeSecurity({ reports, audits, rbac = [], secrets = [], to
     const imageList = imagesOf(latest.values(), addonNamespaces)
     // RBAC: a member limited to namespaces sees their Roles, not cluster-wide ClusterRoles
     const rbacList = (rbac || []).filter(r => r.namespace ? ok(r.namespace) : !match).filter(r => findings(r.counts))
-        .map(r => ({ ...r, checks: r.checks.sort(vulnOrder).slice(0, 20) })).sort((a, b) => (a.builtin ? 1 : 0) - (b.builtin ? 1 : 0) || byRisk(a, b))
+        .map(r => ({ ...r, checks: r.checks.sort(vulnOrder).slice(0, maxChecks) })).sort((a, b) => (a.builtin ? 1 : 0) - (b.builtin ? 1 : 0) || byRisk(a, b))
     const secretList = (secrets || []).filter(x => ok(x.namespace)).sort(byRisk)
     return {
         tools,
@@ -389,16 +394,17 @@ const cache = new Map()   // clusterId → { at, value }
 const TTL = 2 * 60e3
 
 /** The Trivy reports of a cluster (cached 2 minutes) → parseSecurity() + at */
-export async function readSecurity(cluster, { connect, fresh = false } = {}) {
+export async function readSecurity(cluster, { connect, fresh = false, full = false } = {}) {
     const hit = cache.get(cluster.id)
-    if (!fresh && hit && Date.now() - hit.at < TTL) return { ...hit.value, cached: true }
+    if (!fresh && !full && hit && Date.now() - hit.at < TTL) return { ...hit.value, cached: true }
     const ssh = await (connect || defaultConnect)(cluster)
     let r
-    try { r = await ssh.execCommand(SECURITY_SCRIPT, { timeoutMs: 150e3 }) } finally { ssh.dispose?.() }
+    try { r = await ssh.execCommand(full ? FULL_SECURITY_SCRIPT : SECURITY_SCRIPT, { timeoutMs: 150e3 }) } finally { ssh.dispose?.() }
     const out = r?.stdout || ''
     if (!out.includes(`==${TAG}:END==`)) throw Object.assign(new Error(`Could not read the cluster${r?.stderr ? `: ${String(r.stderr).trim().slice(0, 200)}` : ''}`), { status: 502 })
     const value = { ...parseSecurity(out), at: new Date().toISOString() }
-    cache.set(cluster.id, { at: Date.now(), value })
+    // a full read (for a file) is not kept: the page lists critical / high only
+    if (!full) cache.set(cluster.id, { at: Date.now(), value })
     return value
 }
 

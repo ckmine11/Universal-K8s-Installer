@@ -431,6 +431,7 @@ describe('API: who sees security and DORA', () => {
         // PDF: Free → 402 with the upgrade answer; Pro → a PDF
         const free = await get('admin', '/api/clusters/s1/security/report.pdf')
         assert.equal(free.status, 402); assert.equal(free.data.feature, 'securityReports')
+        assert.equal((await get('admin', '/api/clusters/s1/security/export.pdf?kind=images')).status, 402)
         const { authService } = await import('../src/services/authService.js')
         const prev = authService.getOrgPlan
         authService.getOrgPlan = (o) => o === 'org-s' ? 'PRO' : prev.call(authService, o)
@@ -439,6 +440,12 @@ describe('API: who sees security and DORA', () => {
             assert.equal(pdf.status, 200); assert.equal(pdf.type, 'application/pdf'); assert.equal(pdf.buf.subarray(0, 5).toString(), '%PDF-')
             assert.match(pdf.disp, /kubeez-security-report-prod-/); assert.ok(pdf.buf.length > 3000)
             assert.equal((await get('custom', '/api/clusters/s1/security/report.pdf')).status, 403)
+            // every list as its own PDF table
+            for (const kind of ['vulnerabilities', 'images', 'misconfigurations', 'rbac', 'secrets']) {
+                const lp = await raw('admin', '/api/clusters/s1/security/export.pdf?kind=' + kind)
+                assert.equal(lp.status, 200, kind); assert.equal(lp.buf.subarray(0, 5).toString(), '%PDF-'); assert.match(lp.disp, new RegExp('kubeez-security-' + kind + '-prod-'))
+            }
+            assert.equal((await get('admin', '/api/clusters/s1/security/export.pdf?kind=passwords')).status, 400)
         } finally { authService.getOrgPlan = prev }
     })
 

@@ -30,7 +30,8 @@ export function securityTable(s, kind) {
     if (kind === 'vulnerabilities') return {
         head: ['Namespace', 'Kind', 'Workload', 'Container', 'Image', 'Severity', 'CVE', 'Score', 'Package', 'Installed version', 'Fixed in', 'Title', 'Scanned at', 'Advisory'],
         widths: [16, 12, 26, 16, 40, 10, 18, 7, 22, 18, 18, 50, 18, 45], sev: 5,
-        rows: s.workloads.flatMap(w => w.vulns.map(v => {
+        // a full read brings the medium / low findings too (w.more)
+        rows: s.workloads.flatMap(w => [...w.vulns, ...(w.more || [])].map(v => {
             const c = w.containers.find(x => x.container === v.container)
             return [w.namespace, w.kind, w.name, v.container, c?.image, v.severity, v.id, v.score, v.pkg, v.installed, v.fixed || 'no fix yet', v.title, dt(c?.updatedAt), advisoryUrl(v.id)]
         })).sort((a, b) => bySeverity(a[5], b[5]) || (b[7] || 0) - (a[7] || 0) || (a[10] === 'no fix yet') - (b[10] === 'no fix yet'))
@@ -82,7 +83,7 @@ export function securityXlsx(s, { clusterName, by, at = new Date().toISOString()
         ['Critical CVEs', { v: tt.critical, style: tt.critical ? 'critical' : 'normal' }],
         ['High CVEs', { v: tt.high, style: tt.high ? 'high' : 'normal' }],
         ['Medium CVEs', tt.medium], ['Low CVEs', tt.low],
-        ['Different CVEs', tt.cves], ['CVEs with a fix', { v: tt.fixableCves, style: 'ok' }],
+        ['Different critical / high CVEs', tt.cves], ['… of them with a fix', { v: tt.fixableCves, style: 'ok' }],
         ['Images scanned', tt.images], ...(s.tools?.runningImages != null ? [['Images running', s.tools.runningImages]] : []),
         ['Misconfigured workloads (critical / high)', s.misconfig.workloads],
         ['Risky roles (yours)', s.rbacTotals?.roles || 0],
@@ -302,5 +303,78 @@ export function securityPdf(s, { clusterName, by, at = new Date().toISOString(),
                 .text(`${i + 1} / ${range.count}`, L + W - 60, y, { width: 60, align: 'right', lineBreak: false })
         }
         doc.end()
+    })
+}
+
+// ── One list as a PDF (landscape table): every list of the Security page, and compliance ──
+const LIST_PDF = {
+    vulnerabilities: { title: 'Vulnerabilities', cols: [['Severity', 58, 5], ['CVE', 100, 6], ['Score', 34, 7], ['Package', 100, 8], ['Installed', 78, 9], ['Fixed in', 82, 10], ['Workload', 130, (r) => `${r[0]}/${r[2]} (${r[3]})`], ['Image', 200, 4]] },
+    images: { title: 'Images', cols: [['Image', 190, 0], ['Crit', 32, 1], ['High', 32, 2], ['Med', 32, 3], ['Low', 32, 4], ['Fixable C/H', 52, (r) => `${r[5]} / ${r[6]}`], ['Workloads', 150, 8], ['Package upgrades', 262, 9]] },
+    misconfigurations: { title: 'Misconfigurations', cols: [['Severity', 58, 3], ['Workload', 150, (r) => `${r[0]}/${r[2]} (${r[1]})`], ['Check', 50, 4], ['Title', 200, 5], ['How to fix', 324, 6]] },
+    rbac: { title: 'RBAC risks', cols: [['Severity', 58, 4], ['Role', 190, (r) => `${r[0]} / ${r[1]} ${r[2]}${r[3] === 'yes' ? ' (built-in)' : ''}`], ['Check', 50, 5], ['Title', 190, 6], ['How to fix', 294, 7]] },
+    secrets: { title: 'Secrets in images', cols: [['Workload', 200, (r) => `${r[0]}/${r[2]} (${r[1]})`], ['Container', 100, 3], ['Image', 302, 4], ['Crit', 45, 5], ['High', 45, 6], ['Med / Low', 90, (r) => `${r[7]} / ${r[8]}`]] }
+}
+export const LIST_PDF_KINDS = Object.keys(LIST_PDF)
+
+/** A landscape table PDF: title, subtitle lines, columns [[title, width]], rows of cells; sev = the severity column */
+export function tablePdf({ title, subtitle = [], cols, rows, sev = -1, footer }) {
+    return new Promise((resolve, reject) => {
+        const doc = new PDFDocument({ size: 'A4', layout: 'landscape', margins: { top: 40, bottom: 40, left: 30, right: 30 }, bufferPages: true, info: { Title: t(title), Author: 'KubeEZ' } })
+        const chunks = []
+        doc.on('data', c => chunks.push(c)); doc.on('end', () => resolve(Buffer.concat(chunks))); doc.on('error', reject)
+        const L = 30, W = doc.page.width - 60, bottom = doc.page.height - 50
+        const scale = W / cols.reduce((a, c) => a + c[1], 0)
+        const widths = cols.map(c => c[1] * scale)
+        doc.rect(0, 0, doc.page.width, 70).fill(C.band)
+        doc.fillColor('#67e8f9').font('Helvetica-Bold').fontSize(8.5).text('KUBEEZ', L, 18, { characterSpacing: 1.5 })
+        doc.fillColor('#ffffff').fontSize(17).text(t(title), L, 31, { width: W })
+        doc.y = 82
+        for (const line of subtitle) doc.fillColor(C.muted).font('Helvetica').fontSize(8.5).text(t(line), L, doc.y, { width: W })
+        doc.moveDown(0.6)
+        let zebra = 0
+        const line = (cells, head) => {
+            doc.font(head ? 'Helvetica-Bold' : 'Helvetica').fontSize(7.6)
+            const h = Math.max(...cells.map((c, i) => doc.heightOfString(t(c), { width: widths[i] - 6 }))) + 6
+            if (doc.y + h > bottom) { doc.addPage(); doc.y = 40; if (!head) line(cols.map(c => c[0]), true) }
+            const y = doc.y
+            if (head) doc.rect(L, y - 2, W, h).fill('#e2e8f0')
+            else if (zebra++ % 2) doc.rect(L, y - 2, W, h).fill('#f8fafc')
+            let x = L
+            cells.forEach((c, i) => {
+                const sv = !head && i === sev ? String(c) : null
+                doc.font(head || sv ? 'Helvetica-Bold' : 'Helvetica').fontSize(7.6).fillColor(head ? C.ink : sv ? ({ CRITICAL: C.crit, HIGH: C.high, MEDIUM: C.med, LOW: C.low })[sv] || C.ink : c === 'no fix yet' ? C.muted : C.ink)
+                doc.text(t(c), x + 3, y, { width: widths[i] - 6 })
+                x += widths[i]
+            })
+            doc.y = y + h
+        }
+        line(cols.map(c => c[0]), true)
+        if (!rows.length) doc.fillColor(C.muted).font('Helvetica').fontSize(9).text('Nothing found.', L, doc.y + 6)
+        for (const r of rows) line(r.map(c => String(c ?? '')))
+        const range = doc.bufferedPageRange()
+        for (let i = range.start; i < range.start + range.count; i++) {
+            doc.switchToPage(i)
+            doc.page.margins.bottom = 0
+            doc.fillColor(C.muted).font('Helvetica').fontSize(7).text(t(footer || title), L, doc.page.height - 26, { width: W - 60, lineBreak: false })
+                .text(`${i + 1} / ${range.count}`, L + W - 60, doc.page.height - 26, { width: 60, align: 'right', lineBreak: false })
+        }
+        doc.end()
+    })
+}
+
+/** One list of the Security page as a PDF table — the same rows as its CSV, worst first */
+export function securityListPdf(s, kind, { clusterName, by, at = new Date().toISOString(), limited = false } = {}) {
+    const spec = LIST_PDF[kind]
+    if (!spec) throw Object.assign(new Error(`kind: ${LIST_PDF_KINDS.join(', ')}`), { status: 400 })
+    const tb = securityTable(s, kind)
+    const pick = (r) => spec.cols.map(([, , k]) => typeof k === 'function' ? k(r) : r[k])
+    const sevAt = spec.cols.findIndex(c => c[0] === 'Severity')
+    const counts = {}
+    if (sevAt >= 0) for (const r of tb.rows) { const v = pick(r)[sevAt]; counts[v] = (counts[v] || 0) + 1 }
+    return tablePdf({
+        title: `${spec.title} — ${clusterName}`,
+        subtitle: [`${tb.rows.length} rows${Object.keys(counts).length ? ` · ${SEV_ORDER.filter(k => counts[k]).map(k => `${k.toLowerCase()} ${counts[k]}`).join(' · ')}` : ''} · worst first · read from the cluster ${dt(at)} by ${by || 'KubeEZ'}${limited ? ' · your namespaces only' : ''}`,
+            'Every column (advisory links, scan times) is in the Excel workbook / CSV of the same list.'],
+        cols: spec.cols, rows: tb.rows.map(pick), sev: sevAt, footer: `KubeEZ · ${spec.title} · ${clusterName} · ${dt(at)}`
     })
 }

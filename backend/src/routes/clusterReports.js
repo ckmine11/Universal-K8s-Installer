@@ -9,7 +9,7 @@ import { readSecurity, summarizeSecurity, runOnCluster, rescanScript, parseResca
 import { testScript, parseTest, recommend, validateDb } from '../config/addons/trivyDb.js'
 import { randomBytes } from 'crypto'
 import { relayUrl } from '../services/trivyDbRelay.js'
-import { securityCsv, securityPdf, securityXlsx, CSV_KINDS } from '../services/securityReport.js'
+import { securityCsv, securityPdf, securityXlsx, securityListPdf, tablePdf, LIST_PDF_KINDS, CSV_KINDS } from '../services/securityReport.js'
 import { PROGRESS_SCRIPT, parseProgress, recordTrend, trendOf, COMPLIANCE_SCRIPT, parseCompliance, securitySettings, validatePolicy, validateWeekly, syncPolicy, sendWeekly } from '../services/securityExtras.js'
 import { notifier } from '../services/notifier.js'
 import { addonSettingsStore } from '../services/addonSettings.js'
@@ -74,11 +74,11 @@ router.get('/:id/security', requirePermission('security:view'), async (req, res)
 async function fullSummary(req, res) {
     const cluster = await visibleCluster(req, res)
     if (!cluster) return null
-    // a file is always read fresh from the cluster (the page may be minutes old; another server process has its own cache)
-    const r = await withTimeout(readSecurity(cluster, { fresh: true }), 160e3, 'The cluster did not answer in time')
+    // a file is always read fresh from the cluster, with every severity (the page lists critical / high one by one)
+    const r = await withTimeout(readSecurity(cluster, { full: true }), 160e3, 'The cluster did not answer in time')
     res.setHeader('Cache-Control', 'no-store')
     const match = matcherFor(req.user, cluster)
-    return { cluster, r, match, s: summarizeSecurity(r, { match, maxVulns: Infinity, maxCves: Infinity, addonNamespaces: ADDON_NAMESPACES }) }
+    return { cluster, r, match, s: summarizeSecurity(r, { match, maxVulns: Infinity, maxCves: Infinity, maxChecks: Infinity, addonNamespaces: ADDON_NAMESPACES }) }
 }
 const fileName = (cluster, what, ext) => `kubeez-${what}-${String(cluster.clusterName || cluster.id).replace(/[^A-Za-z0-9._-]/g, '_')}-${new Date().toISOString().slice(0, 16).replace(':', '').replace('T', '-')}.${ext}`
 
@@ -203,9 +203,21 @@ router.get('/:id/security/compliance', requireFeature('securityCompliance'), req
     if (!cluster) return
     try {
         let hit = complianceCache.get(cluster.id)
-        if (!hit || req.query.fresh === '1' || Date.now() - hit.at > 5 * 60e3) {
+        if (!hit || req.query.fresh === '1' || req.query.format || Date.now() - hit.at > 5 * 60e3) {
             hit = { at: Date.now(), value: parseCompliance((await withTimeout(runOnCluster(cluster, COMPLIANCE_SCRIPT, { timeoutMs: 60e3 }), 70e3, 'The cluster did not answer in time'))?.stdout) }
             complianceCache.set(cluster.id, hit)
+        }
+        res.setHeader('Cache-Control', 'no-store')
+        if (req.query.format === 'pdf') {
+            const rows = hit.value.reports.flatMap(r => r.controls.map(c => [r.title, c.id, c.name, c.severity, c.failed ? `FAIL (${c.failed})` : 'PASS']))
+            const pdf = await tablePdf({
+                title: `Kubernetes compliance — ${cluster.clusterName || cluster.id}`,
+                subtitle: [hit.value.reports.map(r => `${r.title}: ${r.score ?? '—'}% (${r.pass} pass, ${r.fail} fail)`).join(' · ') || 'No compliance reports yet.', `Trivy Operator ClusterComplianceReports · read ${new Date(hit.at).toISOString().slice(0, 16).replace('T', ' ')} UTC by ${req.user.username}`],
+                cols: [['Framework', 210], ['Control', 50], ['Name', 330], ['Severity', 70], ['Result', 80]], rows, sev: 3, footer: `KubeEZ · compliance · ${cluster.clusterName || cluster.id}`
+            })
+            res.setHeader('Content-Type', 'application/pdf')
+            res.setHeader('Content-Disposition', `attachment; filename="${fileName(cluster, 'compliance', 'pdf')}"`)
+            return res.send(pdf)
         }
         if (req.query.format === 'csv') {
             const q = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`
@@ -260,6 +272,20 @@ router.post('/:id/security/weekly/send', requireFeature('securityWeekly'), requi
 })
 
 // The PDF report (Pro)
+// One list as a PDF table (Pro, like the report): the same rows as its CSV
+router.get('/:id/security/export.pdf', requireFeature('securityReports'), requirePermission('security:view'), async (req, res) => {
+    const kind = String(req.query.kind || 'vulnerabilities')
+    if (!LIST_PDF_KINDS.includes(kind)) return res.status(400).json({ error: `kind: ${LIST_PDF_KINDS.join(', ')}` })
+    try {
+        const x = await fullSummary(req, res); if (!x) return
+        const pdf = await securityListPdf(x.s, kind, { clusterName: x.cluster.clusterName || x.cluster.id, by: req.user.username, at: x.r.at, limited: !!x.match })
+        auditLog.record({ orgId: req.user.orgId, actor: req.user, ip: req.ip, action: 'security.exported', target: { clusterId: x.cluster.id, clusterName: x.cluster.clusterName }, detail: `${kind} (PDF)` })
+        res.setHeader('Content-Type', 'application/pdf')
+        res.setHeader('Content-Disposition', `attachment; filename="${fileName(x.cluster, `security-${kind}`, 'pdf')}"`)
+        res.send(pdf)
+    } catch (e) { fail(res, e) }
+})
+
 // Every list in one Excel workbook (summary, fix first, vulnerabilities, images, misconfigurations, RBAC, secrets)
 router.get('/:id/security/report.xlsx', requirePermission('security:view'), async (req, res) => {
     try {

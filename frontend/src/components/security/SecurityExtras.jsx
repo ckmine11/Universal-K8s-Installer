@@ -272,11 +272,13 @@ export function TrivyCompliance({ clusterId }) {
         try { setC(await getJson(`/api/clusters/${clusterId}/security/compliance${fresh ? '?fresh=1' : ''}`)) } catch (e) { setErr(e.message) } finally { setLoading(false) }
     }, [clusterId])
     useEffect(() => { if (usable) load() }, [usable, load])
-    const csv = async () => {
-        const res = await apiFetch(`/api/clusters/${clusterId}/security/compliance?format=csv`)
+    // CSV or PDF, read fresh from the cluster
+    const file = async (format) => {
+        const res = await apiFetch(`/api/clusters/${clusterId}/security/compliance?format=${format}`, { cache: 'no-store' })
         if (!res.ok) return setErr('Download failed')
+        const name = /filename="([^"]+)"/.exec(res.headers.get('content-disposition') || '')?.[1] || `kubeez-compliance.${format}`
         const href = URL.createObjectURL(await res.blob())
-        const a = document.createElement('a'); a.href = href; a.download = 'kubeez-compliance.csv'; a.click(); setTimeout(() => URL.revokeObjectURL(href), 5000)
+        const a = document.createElement('a'); a.href = href; a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(href), 5000)
     }
     if (featuresKnown() && !featureIncluded('securityCompliance')) return <ProLock feature="securityCompliance">Kubernetes compliance from the Trivy Operator: NSA / CISA hardening, Pod Security Standards (baseline and restricted) and CIS — a score per framework and every control that fails, with CSV export.</ProLock>
     if (!usable) return null
@@ -286,7 +288,8 @@ export function TrivyCompliance({ clusterId }) {
                 <ClipboardCheck className="w-5 h-5 text-blue-300" />
                 <div className="flex-1 min-w-[200px]"><h3 className="text-base font-semibold text-white">Kubernetes compliance</h3><p className="text-xs text-slate-400">The Trivy Operator checks the cluster against NSA / CISA hardening, the Pod Security Standards and CIS, every 6 hours. For audits with evidence (ISO, CERT-In, CIS with kube-bench) see the <Link to="/compliance" className="text-blue-300 hover:underline">Compliance page</Link>.</p></div>
                 <label className="flex items-center gap-1.5 text-[11px] text-slate-300"><input type="checkbox" checked={failedOnly} onChange={e => setFailedOnly(e.target.checked)} /> failing controls only</label>
-                <button onClick={csv} disabled={!c?.reports?.length} className="kz-btn-ghost !py-1 !text-[11px]"><Download className="w-3.5 h-3.5" /> CSV</button>
+                <button onClick={() => file('csv')} disabled={!c?.reports?.length} className="kz-btn-ghost !py-1 !text-[11px]"><Download className="w-3.5 h-3.5" /> CSV</button>
+                <button onClick={() => file('pdf')} disabled={!c?.reports?.length} className="kz-btn-ghost !py-1 !text-[11px]"><Download className="w-3.5 h-3.5" /> PDF</button>
                 <button onClick={() => load(true)} disabled={loading} className="kz-btn-ghost !py-1 !text-[11px]">{loading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : 'Read again'}</button>
             </div>
             <HowTo id="compliance" steps={[

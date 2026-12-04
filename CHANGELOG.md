@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed — downloads had only critical / high; a PDF of every list
+- prod: the page showed 2034 vulnerabilities (8 critical, 63 high, 1769 medium, 194 low) but the vulnerabilities CSV had 66 rows: the cluster read lists only critical / high one by one (to keep the page fast). Every download now does a **full read** (FULL_SECURITY_SCRIPT: every severity, misconfiguration checks of every severity, no 20-checks limit, never cached) — Excel, CSV and PDF carry all of it; the page and its numbers are unchanged.
+- **PDF of every list** (Pro): Vulnerabilities, Images, Misconfigurations, RBAC, Secrets as a landscape table, worst first, severity in colour, header repeated on every page (`GET …/security/export.pdf?kind=`), and **Compliance as PDF** (`…/security/compliance?format=pdf`). Download menu: CSV and PDF next to each list.
+
 ### Fixed — a workload never scanned; downloads with old data
 - prod: kubeez-explorer (radar) was never scanned: its scan job failed at once with "open trivy.yaml: permission denied" — with "images on the nodes" the scan runs as root inside the workload's image with every capability dropped, and radar's working directory is not root's. The scan now keeps **DAC_READ_SEARCH** (read any file; still read-only, no DAC_OVERRIDE). Apply the Trivy settings again to get it.
 - **Scan errors in the last 3 hours** in Scan progress, from the operator's log — the operator deletes a failed scan job at once, so "Failed" showed 0 while scans failed. Known errors come with their fix.
