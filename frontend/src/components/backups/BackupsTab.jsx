@@ -141,7 +141,7 @@ const CLOUD = new Set(['eks', 'aks', 'gke', 'oke', 'doks', 'lke', 'vke', 'iks', 
 function ImportedBackups({ clusterId, clusterName, canManage, provider }) {
     return (
         <div className="space-y-6">
-            <div className="glass rounded-2xl border border-white/8 p-5 flex items-start gap-3">
+            <div className="kz-bay rounded-2xl p-5 flex items-start gap-3">
                 <ShieldCheck className="w-5 h-5 text-sky-300 shrink-0 mt-0.5" />
                 <div className="text-sm text-slate-300 leading-relaxed">
                     <p className="font-bold text-white">Cluster state (etcd)</p>
@@ -177,7 +177,7 @@ function InstalledBackups({ clusterId, clusterName, masterIp, canManage, explore
     return (
         <div className="space-y-6">
             {/* ── Overview ── */}
-            <div className="glass rounded-2xl border border-white/8 p-6 relative overflow-hidden">
+            <div className="kz-bay rounded-2xl p-4 sm:p-6 relative overflow-hidden">
                 <div className="relative flex flex-col lg:flex-row gap-6">
                     <div className="flex items-center gap-5 lg:w-80 shrink-0">
                         <ScoreRing score={score} />

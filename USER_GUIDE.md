@@ -136,6 +136,16 @@ Open a cluster. The buttons at the top act on the whole cluster; the tabs hold t
 
 Members limited to some namespaces see only their pods, events and incidents in all three.
 
+### Every tab in the same "bay" look
+
+Apps, GitOps, Security, Certificates, Delivery metrics and Add-ons start the same way as the Overview:
+- **A header with status lights** — green (all fine), amber (watch it) or red (something is broken), and what it is ("2 failed", "1 expiring soon", "All in sync").
+- **Numbers along the top**, like a bay's capacity — e.g. *Releases deployed 6 / 6 · 100 %*, *Certificates valid*, *Add-ons healthy*, *Apps in sync*.
+- **A slot per item** — a Helm release, a GitOps app, an image, a certificate, a workload, an add-on — with its state (green, blue working, amber, red) and chips (revision, drift, days left, fixable CVEs, pods ready, updates). **All / Needs a look**, the tab's own filters (Add-ons, Argo CD / Flux, Has a fix, Installed, Updates) and **Find** narrow it.
+- **Click a slot** and the tab jumps to that item in its detailed list below (it lights up for a moment) — where its history, values, logs and actions (Upgrade, Sync now, Renew now, Settings, Repair …) are. On Security, an image slot opens the Images list filtered to that image.
+
+Backups and the Explorer use the same surfaces.
+
 ---
 
 ## 6. Add-ons

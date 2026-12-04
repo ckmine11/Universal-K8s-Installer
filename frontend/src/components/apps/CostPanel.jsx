@@ -13,7 +13,7 @@ export default function CostPanel({ clusterId }) {
     }
     const money = (n) => n == null ? '—' : new Intl.NumberFormat(undefined, { style: 'currency', currency: data?.rates?.currency || 'INR', maximumFractionDigits: 0 }).format(n)
     return (
-        <div className="kz-card p-5 space-y-3">
+        <div className="kz-bay rounded-2xl p-4 sm:p-5 space-y-3">
             <div className="flex items-center gap-2">
                 <IndianRupee className="w-4 h-4 text-blue-300" /><h3 className="flex-1 text-sm font-semibold text-white">Cost per app (per month)</h3>
                 <button onClick={load} disabled={loading} className="kz-btn-primary !py-1 !px-2 !text-[11px]">{loading ? <Loader2 className="w-3 h-3 animate-spin" /> : data ? 'Refresh' : 'Show costs'}</button>

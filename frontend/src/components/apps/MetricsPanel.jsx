@@ -54,7 +54,7 @@ export default function MetricsPanel({ clusterId }) {
         } catch (e) { setData({ why: e.message }) } finally { setLoading(false) }
     }
     return (
-        <div className="kz-card p-5 space-y-3 kz-met">
+        <div className="kz-bay rounded-2xl p-4 sm:p-5 space-y-3 kz-met">
             <style>{CSS}</style>
             <div className="flex flex-wrap items-center gap-2">
                 <Activity className="w-4 h-4 text-blue-300" /><h3 className="text-sm font-semibold text-white mr-auto">App metrics</h3>

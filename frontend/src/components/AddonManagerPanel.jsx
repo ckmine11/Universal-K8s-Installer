@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef } from 'react'
+import { SlotBoard, BayStats, scrollToItem, domId } from './ui/Bay'
 import { useNavigate } from 'react-router-dom'
 import { createPortal } from 'react-dom'
 import { apiFetch } from '../context/AuthContext'
@@ -262,8 +263,8 @@ export default function AddonManagerPanel({ clusterId, canManage = false }) {
     const btn = 'flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[11px] font-bold border transition-all active:scale-95 disabled:opacity-40 disabled:pointer-events-none'
 
     return (
-        <div className="glass rounded-2xl border border-white/8 p-6">
-            <div className="flex items-center justify-between mb-5">
+        <div className="kz-bay rounded-2xl p-4 sm:p-6">
+            <div className="flex flex-wrap items-center justify-between gap-3 mb-5">
                 <div className="flex items-center gap-3">
                     <Settings2 className="w-5 h-5 text-blue-400" />
                     <div>
@@ -308,6 +309,36 @@ export default function AddonManagerPanel({ clusterId, canManage = false }) {
                 </div>
             )}
 
+            {data && (() => {
+                const inst = data.addons.filter(a => a.health !== 'not-installed')
+                const healthy = inst.filter(a => a.health === 'healthy').length
+                const failed = inst.filter(a => a.health === 'failed').length
+                const updates = inst.filter(a => a.updateAvailable).length
+                return (
+                    <div className="space-y-3 mb-4">
+                        <BayStats items={[
+                            { label: 'Add-ons healthy', value: healthy, total: inst.length, pct: inst.length ? 100 * healthy / inst.length : 0, tone: inst.length && healthy === inst.length ? 'ok' : 'warn' },
+                            { label: 'Failing', value: failed, tone: failed ? 'bad' : undefined },
+                            { label: 'Updates available', value: updates, tone: updates ? 'blue' : undefined },
+                            { label: 'Not installed', value: data.addons.length - inst.length }
+                        ]} />
+                        <SlotBoard placeholder="Find an add-on" maxHeight="22rem" picked={null}
+                            onPick={(i) => { setOpen(o => ({ ...o, [i.id]: true })); setTimeout(() => scrollToItem(domId('addon', i.id)), 50) }}
+                            extraFilters={[['installed', 'Installed', i => i.state !== 'off'], ['updates', 'Updates', i => i.update]]}
+                            items={data.addons.map(a => {
+                                const live = a.pods.filter(p => p.phase !== 'Succeeded')
+                                const ready = live.filter(p => p.phase === 'Running' && p.allReady).length
+                                const st = a.health === 'healthy' ? 'ok' : a.health === 'failed' ? 'bad' : a.health === 'not-installed' ? 'off' : ['installing', 'removing', 'progressing', 'starting'].includes(a.health) ? 'busy' : 'warn'
+                                return {
+                                    id: a.key, title: a.label, sub: a.health === 'not-installed' ? 'not installed' : `${a.namespace}${a.version || a.runningApp ? ' · ' + (a.version || a.runningApp) : ''}`, update: !!a.updateAvailable,
+                                    state: st, stateLabel: (HEALTH[a.health] || HEALTH['not-installed']).label,
+                                    chips: [a.health !== 'not-installed' && live.length ? { label: `${ready}/${live.length} pods`, tone: ready === live.length ? 'green' : 'amber' } : null, a.updateAvailable && { label: 'update', tone: 'sky' }]
+                                }
+                            })} />
+                        <p className="pt-2 text-[10px] font-bold uppercase tracking-[0.2em] text-slate-500 border-t border-white/[0.06]">Add-ons — pods, Settings, Logs, Repair, Uninstall</p>
+                    </div>
+                )
+            })()}
             {data && (
                 <div className="divide-y divide-white/5">
                     {data.addons.map(a => {
@@ -320,7 +351,7 @@ export default function AddonManagerPanel({ clusterId, canManage = false }) {
                         const present = a.health !== 'not-installed'
                         const disabled = !!job || a.health === 'removing' || starting === a.key
                         return (
-                            <div key={a.key} className="py-3">
+                            <div key={a.key} id={domId('addon', a.key)} className="scroll-mt-24 py-3 px-1">
                                 <div className="flex flex-wrap items-center gap-3">
                                     <div className="p-2 rounded-xl bg-blue-500/10 border border-blue-500/20"><Icon className="w-4 h-4 text-blue-400" /></div>
                                     <div className="min-w-0 flex-1">
@@ -343,7 +374,7 @@ export default function AddonManagerPanel({ clusterId, canManage = false }) {
                                     </div>
 
                                     {canManage && (
-                                        <div className="flex items-center gap-1.5">
+                                        <div className="flex flex-wrap items-center gap-1.5">
                                             {present ? (
                                                 <>
                                                     {a.helm && (

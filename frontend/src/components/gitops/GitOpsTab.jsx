@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback } from 'react'
+import { BayHeader, BayStats, SlotBoard, scrollToItem, domId } from '../ui/Bay'
 import { GitBranch, RefreshCw, Loader2, AlertTriangle, CheckCircle2, XCircle, PauseCircle, CircleDashed, ChevronDown, ChevronRight, Search, Lock, ExternalLink, Play } from 'lucide-react'
 import { apiFetch, useAuth } from '../../context/AuthContext'
 import { can } from '../../config/permissions'
@@ -177,7 +178,7 @@ function AppRow({ app, busy, onAct, clusterId, canAi }) {
     const explain = canAi && hasProblem(app)
     const detail = app.drift?.length || app.operation || app.message || explain
     return (
-        <li className="rounded-xl border border-white/[0.07] bg-white/[0.02] p-3">
+        <li id={domId('gitops', app.id)} className="scroll-mt-24 rounded-xl border border-white/[0.07] bg-white/[0.02] p-3">
             <div className="flex flex-wrap items-center gap-3">
                 <button onClick={() => setOpen(o => !o)} disabled={!detail} className="text-slate-500 disabled:opacity-30" aria-label={open ? 'Hide details' : 'Show details'}>
                     {open ? <ChevronDown className="w-4 h-4" /> : <ChevronRight className="w-4 h-4" />}
@@ -250,6 +251,7 @@ export default function GitOpsTab({ clusterId, canInstall, onOpenAddons }) {
     const [filter, setFilter] = useState('all')
     const [q, setQ] = useState('')
     const [busy, setBusy] = useState(null)
+    const [picked, setPicked] = useState(null)
 
     const load = useCallback(async (fresh = false) => {
         setLoading(true); setError(null)
@@ -305,26 +307,32 @@ export default function GitOpsTab({ clusterId, canInstall, onOpenAddons }) {
 
     return (
         <div className="space-y-5">
-            <div className="kz-card p-5 space-y-4">
-                <div className="flex flex-wrap items-center gap-3">
-                    <GitBranch className="w-5 h-5 text-blue-300" />
-                    <div className="flex-1 min-w-[200px]">
-                        <h3 className="text-base font-semibold text-white">GitOps</h3>
-                        <p className="text-xs text-slate-400">Argo CD and Flux apps on this cluster — are they in sync with Git and healthy, from which repo and revision, and what drifted.</p>
-                    </div>
+            <div className="kz-bay rounded-2xl p-4 sm:p-5 space-y-4">
+                <BayHeader icon={GitBranch} title="GitOps" subtitle="Argo CD and Flux apps on this cluster — are they in sync with Git and healthy, from which repo and revision, and what drifted."
+                    status={s?.total ? (Math.max(s.failed, s.degraded) ? 'bad' : s.outOfSync ? 'warn' : 'ok') : null}
+                    statusLabel={s?.total ? (Math.max(s.failed, s.degraded) ? `${Math.max(s.failed, s.degraded)} failing` : s.outOfSync ? `${s.outOfSync} out of sync` : 'All in sync') : null}>
                     {data?.at && <span className="text-[11px] text-slate-500">read {ago(data.at)}</span>}
                     <button onClick={() => load(true)} disabled={loading} className="kz-btn-ghost !py-1.5 !text-xs" aria-label="Read again"><RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} /></button>
-                </div>
+                </BayHeader>
 
                 {s && s.total > 0 && (
-                    <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
-                        {[['Apps', s.total, 'text-white'], ['Synced', s.synced, 'text-emerald-300'], ['Out of sync', s.outOfSync, 'text-amber-200'], ['Failed / degraded', Math.max(s.failed, s.degraded), 'text-red-300'], ['Progressing', s.progressing, 'text-blue-300']].map(([l, n, tone]) => (
-                            <div key={l} className="rounded-xl border border-white/[0.07] bg-white/[0.02] p-3">
-                                <p className={`text-xl font-bold ${tone}`}>{n}</p>
-                                <p className="text-[11px] text-slate-500">{l}</p>
-                            </div>
-                        ))}
-                    </div>
+                    <BayStats items={[
+                        { label: 'Apps in sync', value: s.synced, total: s.total, pct: 100 * s.synced / s.total, tone: s.synced === s.total ? 'ok' : 'warn' },
+                        { label: 'Out of sync', value: s.outOfSync, tone: s.outOfSync ? 'warn' : undefined },
+                        { label: 'Failed / degraded', value: Math.max(s.failed, s.degraded), tone: Math.max(s.failed, s.degraded) ? 'bad' : undefined },
+                        { label: 'Progressing', value: s.progressing }
+                    ]} />
+                )}
+                {apps.length > 0 && (
+                    <SlotBoard placeholder="Find an app, repo or namespace" picked={picked} onPick={(i) => { setPicked(i.id); setFilter('all'); setQ(''); setTimeout(() => scrollToItem(domId('gitops', i.id)), 50) }}
+                        extraFilters={[['argocd', 'Argo CD', i => i.tool === 'argocd'], ['flux', 'Flux', i => i.tool === 'flux']]}
+                        items={apps.map(a => ({
+                            id: a.id, tool: a.tool, title: a.name, sub: `${a.namespace} · ${TOOL_NAME[a.tool] || a.tool}`,
+                            search: [a.source?.repo, a.source?.path, a.source?.chart, ...(a.targetNamespaces || [])].filter(Boolean).join(' '),
+                            state: a.suspended ? 'off' : hasProblem(a) ? (a.sync === 'Failed' || ['Degraded', 'Missing'].includes(a.health) ? 'bad' : 'warn') : (a.health === 'Progressing' || a.running) ? 'busy' : a.sync === 'Synced' ? 'ok' : 'unknown',
+                            stateLabel: a.suspended ? 'Suspended' : a.sync,
+                            chips: [a.health && { label: a.health, tone: a.health === 'Healthy' ? 'green' : ['Degraded', 'Missing'].includes(a.health) ? 'red' : 'plain' }, a.drift?.length && { label: `drift ${a.drift.length}`, tone: 'amber' }]
+                        }))} />
                 )}
 
                 {data && (
@@ -348,13 +356,14 @@ export default function GitOpsTab({ clusterId, canInstall, onOpenAddons }) {
 
                 {apps.length > 0 && (
                     <>
+                        <p className="pt-2 text-[10px] font-bold uppercase tracking-[0.2em] text-slate-500 border-t border-white/[0.06]">Apps — source, revision, drift and Sync now</p>
                         <div className="flex flex-wrap items-center gap-2">
                             {FILTERS.map(([k, l, f]) => (
                                 <button key={k} onClick={() => setFilter(k)} className={`rounded-lg px-2.5 py-1 text-[11px] font-semibold ${filter === k ? 'bg-blue-500/20 text-white' : 'text-slate-400 hover:bg-white/5'}`}>{l} {apps.filter(f).length}</button>
                             ))}
                             <div className="relative ml-auto">
                                 <Search className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-500" />
-                                <input value={q} onChange={e => setQ(e.target.value)} placeholder="Search apps, repos, namespaces" className="kz-input !py-1.5 !pl-8 !text-xs !w-56" aria-label="Search apps" />
+                                <input value={q} onChange={e => setQ(e.target.value)} placeholder="Search apps, repos, namespaces" className="kz-input !py-1.5 !pl-8 !text-xs !w-56 max-w-full" aria-label="Search apps" />
                             </div>
                         </div>
                         {shown.length ? (

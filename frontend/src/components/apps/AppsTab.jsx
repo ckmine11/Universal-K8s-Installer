@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback, useRef } from 'react'
+import { BayHeader, BayStats, SlotBoard, scrollToItem, domId } from '../ui/Bay'
 import { Boxes, RefreshCw, Loader2, AlertTriangle, Plus, ChevronDown, ChevronRight, Undo2, Trash2, ArrowUpCircle, Eye, Lock, Snowflake, Search, X, CheckCircle2, XCircle, Gauge, Sparkles, GitCompare } from 'lucide-react'
 import { apiFetch, useAuth } from '../../context/AuthContext'
 import { useToast } from '../ToastProvider'
@@ -279,7 +280,7 @@ function ReleaseRow({ clusterId, r, can: canAll, isAdmin, freeze, drift, onJob, 
         } catch (e) { toast({ title: kind === 'uninstall' ? 'Not uninstalled' : kind === 'restore' ? 'Not restored' : 'Not rolled back', message: e.message, type: 'error' }) } finally { setBusy(null) }
     }
     return (
-        <li className="rounded-xl border border-white/[0.07] bg-white/[0.02] p-3">
+        <li id={domId('rel', r.namespace, r.name)} className="scroll-mt-24 rounded-xl border border-white/[0.07] bg-white/[0.02] p-3">
             <div className="flex flex-wrap items-center gap-3">
                 <button onClick={toggle} className="text-slate-500" aria-expanded={open} aria-label={open ? 'Hide details' : 'Show details'}>{open ? <ChevronDown className="w-4 h-4" /> : <ChevronRight className="w-4 h-4" />}</button>
                 <div className="flex-1 min-w-[200px]">
@@ -364,22 +365,46 @@ export default function AppsTab({ clusterId }) {
 
     const needle = q.trim().toLowerCase()
     const releases = (data?.releases || []).filter(r => !needle || [r.name, r.namespace, r.chart, r.environment?.name].some(v => v && String(v).toLowerCase().includes(needle)))
+    // the bay: a slot per release, numbers along the top
+    const [picked, setPicked] = useState(null)
+    const stateOf = (r) => r.status === 'deployed' ? (driftOf(r)?.drifted ? 'warn' : 'ok') : r.status === 'failed' ? 'bad' : /^pending-|uninstalling/.test(r.status) ? 'busy' : 'warn'
+    const all = data?.releases || []
+    const bay = data && all.length ? (() => {
+        const items = all.map(r => ({
+            id: `${r.namespace}/${r.name}`, dom: domId('rel', r.namespace, r.name), addon: !!r.addon,
+            title: r.name, sub: `${r.namespace} · ${r.chart}${r.version ? ' ' + r.version : ''}`, search: `${r.chart} ${r.environment?.name || ''}`,
+            state: stateOf(r), stateLabel: r.status === 'deployed' ? 'Deployed' : r.status,
+            chips: [{ label: `rev ${r.revision}`, tone: 'plain' }, driftOf(r)?.drifted && { label: 'drift', tone: 'amber' }, r.addon && { label: 'add-on', tone: 'violet' }, r.environment && { label: r.environment.name, tone: r.environment.protected ? 'amber' : 'sky' }]
+        }))
+        const n = (st) => items.filter(i => i.state === st).length
+        const ok = items.filter(i => i.state === 'ok').length
+        const broken = n('bad'), working = n('busy')
+        return {
+            items, status: broken ? 'bad' : working || n('warn') ? 'warn' : 'ok', statusLabel: broken ? `${broken} failed` : working ? `${working} in progress` : 'All deployed',
+            stats: [
+                { label: 'Releases deployed', value: ok, total: items.length, pct: 100 * ok / items.length, tone: ok === items.length ? 'ok' : 'warn' },
+                { label: 'Failed', value: broken, tone: broken ? 'bad' : undefined },
+                { label: 'In progress / stuck', value: working, tone: working ? 'warn' : undefined },
+                { label: drift?.releases ? 'Changed by hand' : 'Drift — not checked yet', value: drift?.releases ? drift.drifted : '—', tone: drift?.drifted ? 'warn' : undefined },
+                { label: 'Add-on releases', value: items.filter(i => i.addon).length }
+            ]
+        }
+    })() : null
     const upgrade = (r, detail) => setDialog({ release: r.name, namespace: r.namespace, chart: r.chart, version: '', values: detail?.values ? yamlOf(detail.values) : '' })
 
     return (
         <div className="space-y-5">
-            <div className="kz-card p-5 space-y-4">
-                <div className="flex flex-wrap items-center gap-3">
-                    <Boxes className="w-5 h-5 text-blue-300" />
-                    <div className="flex-1 min-w-[200px]">
-                        <h3 className="text-base font-semibold text-white">Apps</h3>
-                        <p className="text-xs text-slate-400">Helm releases on this cluster — install and upgrade with a preview of what changes, roll back to any revision, see the values.</p>
-                    </div>
+            <div className="kz-bay rounded-2xl p-4 sm:p-5 space-y-4">
+                <BayHeader icon={Boxes} title="Apps" subtitle="Helm releases on this cluster — install and upgrade with a preview of what changes, roll back to any revision, see the values."
+                    status={bay ? bay.status : null} statusLabel={bay?.statusLabel}>
                     {featureOn('helmDrift') && data?.releases?.length > 0 && <button onClick={checkDrift} disabled={drift?.loading} className="kz-btn-ghost !py-1.5 !text-xs" title="Compare every release with what Helm deployed (a dry run — nothing changes)">{drift?.loading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <GitCompare className="w-3.5 h-3.5" />} Check drift</button>}
                     {data?.can?.deploy && <button onClick={() => setDialog({})} className="kz-btn-primary !py-1.5 !text-xs"><Plus className="w-3.5 h-3.5" /> Install an app</button>}
                     <button onClick={load} disabled={loading} className="kz-btn-ghost !py-1.5 !text-xs" aria-label="Read again"><RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} /></button>
-                </div>
+                </BayHeader>
                 <JobBar job={job} onClose={clearJob} />
+                {bay && <BayStats items={bay.stats} />}
+                {bay && <SlotBoard items={bay.items} picked={picked} onPick={(i) => { setPicked(i.id); scrollToItem(i.dom) }} placeholder="Find a release" empty="No releases yet."
+                    extraFilters={[['addons', 'Add-ons', i => i.addon], ['mine', 'Your apps', i => !i.addon]]} />}
                 {drift?.error && <p className="flex items-center gap-1.5 text-xs text-red-300"><AlertTriangle className="w-3.5 h-3.5" />Drift: {drift.error}</p>}
                 {drift?.releases && <p className={`flex items-center gap-1.5 rounded-xl border p-2.5 text-xs ${drift.drifted ? 'border-amber-400/25 text-amber-100' : 'border-emerald-400/25 text-emerald-100'}`}><GitCompare className="w-3.5 h-3.5" />{drift.drifted ? `${drift.drifted} of ${drift.checked} release${drift.checked === 1 ? '' : 's'} changed by hand — open one to see what and restore it.` : `No drift: all ${drift.checked} release${drift.checked === 1 ? ' is' : 's are'} as Helm deployed them.`}{drift.skipped ? ` (${drift.skipped} not checked — up to 40 at a time)` : ''}</p>}
                 {data?.freeze && <p className="flex items-center gap-1.5 rounded-xl border border-sky-400/25 bg-sky-500/[0.05] p-2.5 text-xs text-sky-100"><Snowflake className="w-3.5 h-3.5" />Change freeze until {new Date(data.freeze.until).toLocaleString()}: {data.freeze.reason}{isAdmin ? ' — admins may override with a reason.' : ''}</p>}
@@ -389,7 +414,8 @@ export default function AppsTab({ clusterId }) {
                 {loading && !data && <div className="flex justify-center py-8"><Loader2 className="w-5 h-5 animate-spin text-blue-400" /></div>}
                 {data && (data.releases.length ? (
                     <>
-                        <div className="relative w-64"><Search className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-500" /><input value={q} onChange={e => setQ(e.target.value)} placeholder="Search releases" className="kz-input !py-1.5 !pl-8 !text-xs" aria-label="Search releases" /></div>
+                        <p className="pt-2 text-[10px] font-bold uppercase tracking-[0.2em] text-slate-500 border-t border-white/[0.06]">Releases — details, history, values and actions</p>
+                        <div className="relative w-64 max-w-full"><Search className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-500" /><input value={q} onChange={e => setQ(e.target.value)} placeholder="Search releases" className="kz-input !py-1.5 !pl-8 !text-xs" aria-label="Search releases" /></div>
                         <ul className="space-y-2">{releases.map(r => <ReleaseRow key={`${r.namespace}/${r.name}`} clusterId={clusterId} r={r} can={data.can} isAdmin={isAdmin} freeze={data.freeze} drift={driftOf(r)} onJob={follow} onUpgrade={upgrade} />)}</ul>
                     </>
                 ) : <p className="text-sm text-slate-500 py-2">No Helm releases{data.hidden ? ' you can see' : ''} on this cluster yet.</p>)}

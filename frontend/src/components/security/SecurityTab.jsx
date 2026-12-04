@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback, useRef } from 'react'
+import { BayHeader, SlotBoard } from '../ui/Bay'
 import { Link } from 'react-router-dom'
 import { ShieldAlert, RefreshCw, Loader2, AlertTriangle, ChevronDown, ChevronRight, Search, ExternalLink, Wrench, Download, FileText, CheckCircle2, XCircle, Activity, Box, KeyRound, Users, Sparkles, Table2 } from 'lucide-react'
 import { apiFetch } from '../../context/AuthContext'
@@ -402,8 +403,8 @@ export default function SecurityTab({ clusterId, canInstall, onOpenAddons }) {
         ['secrets', `Secrets ${data.secrets?.length || 0}`]
     ] : []
     const cards = t ? [
-        ['Critical CVEs', t.critical, t.critical ? 'text-red-300' : 'text-white', 'cves', ShieldAlert],
-        ['High CVEs', t.high, t.high ? 'text-orange-200' : 'text-white', 'cves', ShieldAlert],
+        ['Critical findings', t.critical, t.critical ? 'text-red-300' : 'text-white', 'cves', ShieldAlert],
+        ['High findings', t.high, t.high ? 'text-orange-200' : 'text-white', 'cves', ShieldAlert],
         ['CVEs with a fix', `${t.fixableCves} / ${t.cves}`, 'text-emerald-300', 'fix', Wrench],
         ['Images scanned', data.tools?.runningImages != null ? `${t.images} of ${data.tools.runningImages}` : t.images, data.tools?.runningImages && t.images < data.tools.runningImages / 2 ? 'text-amber-200' : 'text-white', 'images', Box],
         ['Misconfigured workloads', data.misconfig.workloads, data.misconfig.workloads ? 'text-amber-200' : 'text-white', 'misconfig', Activity],
@@ -414,17 +415,14 @@ export default function SecurityTab({ clusterId, canInstall, onOpenAddons }) {
 
     return (
         <div className="space-y-5">
-            <div className="kz-card p-5 space-y-4">
-                <div className="flex flex-wrap items-center gap-3">
-                    <ShieldAlert className="w-5 h-5 text-blue-300" />
-                    <div className="flex-1 min-w-[200px]">
-                        <h3 className="text-base font-semibold text-white">Security</h3>
-                        <p className="text-xs text-slate-400">What the Trivy Operator finds in the images that run here, in how workloads and roles are configured — worst first, with the fix for each.</p>
-                    </div>
+            <div className="kz-bay rounded-2xl p-4 sm:p-5 space-y-4">
+                <BayHeader icon={ShieldAlert} title="Security" subtitle="What the Trivy Operator finds in the images that run here, in how workloads and roles are configured — worst first, with the fix for each."
+                    status={t && !missing ? (t.critical ? 'bad' : t.high ? 'warn' : 'ok') : null}
+                    statusLabel={t && !missing ? (t.critical ? `${data.cves.filter(c => c.severity === 'CRITICAL').length || t.critical} critical CVE${data.cves.filter(c => c.severity === 'CRITICAL').length === 1 ? '' : 's'}` : t.high ? `${t.high} high` : 'No critical or high') : null}>
                     {data?.at && <span className="text-[11px] text-slate-500">read {ago(data.at)}</span>}
                     <ExportMenu clusterId={clusterId} disabled={!data || missing} />
                     <button onClick={() => load(true)} disabled={loading} className="kz-btn-ghost !py-1.5 !text-xs" aria-label="Read again"><RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} /></button>
-                </div>
+                </BayHeader>
 
                 {error && <p className="flex items-center gap-1.5 text-xs text-red-300"><AlertTriangle className="w-3.5 h-3.5" />{error}</p>}
                 {loading && !data && <div className="flex justify-center py-8"><Loader2 className="w-5 h-5 animate-spin text-blue-400" /></div>}
@@ -445,9 +443,9 @@ export default function SecurityTab({ clusterId, canInstall, onOpenAddons }) {
 
                 {t && !missing && (
                     <>
-                        <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2">
+                        <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2 rounded-xl border border-white/[0.06] bg-black/10 p-2">
                             {cards.map(([l, n, tone, v, Icon]) => (
-                                <button key={l} onClick={() => setView(v)} className={`rounded-xl border p-3 text-left transition-colors ${view === v ? 'border-blue-400/40 bg-blue-500/10' : 'border-white/[0.07] bg-white/[0.02] hover:bg-white/[0.05]'}`}>
+                                <button key={l} onClick={() => setView(v)} className={`rounded-xl border p-3 text-left transition-colors ${view === v ? 'border-blue-400/40 bg-blue-500/10' : 'border-transparent hover:bg-white/[0.05]'}`}>
                                     <Icon className="w-3.5 h-3.5 text-slate-500 mb-1" />
                                     <p className={`text-xl font-bold ${tone}`}>{n}</p>
                                     <p className="text-[11px] text-slate-500">{l}</p>
@@ -459,19 +457,36 @@ export default function SecurityTab({ clusterId, canInstall, onOpenAddons }) {
                             <SeverityBar c={data.misconfig} label="Failed configuration checks" />
                             <SeverityBar c={data.rbacTotals || { critical: 0, high: 0, medium: 0, low: 0 }} label="RBAC findings" />
                         </div>
+                        {data.images?.length > 0 && (
+                            <div className="space-y-1.5">
+                                <p className="text-[10px] font-bold uppercase tracking-[0.2em] text-slate-500">Images — a slot each, worst first · click one for its fixes</p>
+                                <SlotBoard placeholder="Find an image" maxHeight="20rem" picked={null}
+                                    onPick={(i) => { setView('images'); setQ(i.id); setTimeout(() => document.getElementById('security-list')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 50) }}
+                                    extraFilters={[['fix', 'Has a fix', i => i.fixable > 0]]}
+                                    items={data.images.map(i => {
+                                        const c = i.counts || {}
+                                        const name = i.image.replace(/^(index\.)?docker\.io\/(library\/)?/, '').replace(/@sha256:.*$/, '')
+                                        return {
+                                            id: i.image, title: name.split('/').pop(), sub: name.split('/').slice(0, -1).join('/') || 'docker.io', search: (i.workloads || []).join(' '), fixable: (i.fixableCritical || 0) + (i.fixableHigh || 0),
+                                            state: c.critical ? 'bad' : c.high ? 'warn' : 'ok', stateLabel: c.critical ? `${c.critical} critical` : c.high ? `${c.high} high` : 'Clean',
+                                            chips: [c.critical && c.high ? { label: `${c.high} high`, tone: 'orange' } : null, (i.fixableCritical || i.fixableHigh) ? { label: `${(i.fixableCritical || 0) + (i.fixableHigh || 0)} fixable`, tone: 'green' } : null, { label: `${i.workloadCount || (i.workloads || []).length} workload${(i.workloadCount || (i.workloads || []).length) === 1 ? '' : 's'}`, tone: 'plain' }]
+                                        }
+                                    }).sort((a, b) => ({ bad: 0, warn: 1, ok: 2 }[a.state] - { bad: 0, warn: 1, ok: 2 }[b.state]))} />
+                            </div>
+                        )}
                     </>
                 )}
 
                 {data && !missing && (
                     <>
-                        <div className="flex flex-wrap items-center gap-2 border-t border-white/[0.06] pt-3">
+                        <div id="security-list" className="scroll-mt-24 flex flex-wrap items-center gap-2 border-t border-white/[0.06] pt-3">
                             {VIEWS.map(([k, l]) => (
                                 <button key={k} onClick={() => setView(k)} className={`rounded-lg px-2.5 py-1 text-[11px] font-semibold ${view === k ? 'bg-blue-500/20 text-white' : 'text-slate-400 hover:bg-white/5'}`}>{l}</button>
                             ))}
                             {['workloads', 'images', 'cves'].includes(view) && <label className="flex items-center gap-1.5 text-[11px] text-slate-400 ml-2"><input type="checkbox" checked={fixable} onChange={e => setFixable(e.target.checked)} /> Only with a fix</label>}
                             <div className="relative ml-auto">
                                 <Search className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-500" />
-                                <input value={q} onChange={e => setQ(e.target.value)} placeholder="Search workloads, images, CVEs, checks" className="kz-input !py-1.5 !pl-8 !text-xs !w-60" aria-label="Search" />
+                                <input value={q} onChange={e => setQ(e.target.value)} placeholder="Search workloads, images, CVEs, checks" className="kz-input !py-1.5 !pl-8 !text-xs !w-60 max-w-full" aria-label="Search" />
                             </div>
                         </div>
 

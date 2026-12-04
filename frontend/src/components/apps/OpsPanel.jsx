@@ -58,7 +58,7 @@ export default function OpsPanel({ clusterId, hibernate: hibernateOn = true, deb
 
     return (
         <div className="grid lg:grid-cols-2 gap-4">
-            <div className="kz-card p-5 space-y-3">
+            <div className="kz-bay rounded-2xl p-4 sm:p-5 space-y-3">
                 <h3 className="flex items-center gap-2 text-sm font-semibold text-white"><Moon className="w-4 h-4 text-blue-300" /> Hibernate</h3>
                 <p className="text-[11px] text-slate-400">Scale a namespace's Deployments and StatefulSets to 0 (dev and test at night, a paused project) — each remembers its replicas for Wake.</p>
                 {sleeping === null ? <Loader2 className="w-4 h-4 animate-spin text-blue-400" /> : sleeping.length > 0 && (
@@ -91,7 +91,7 @@ export default function OpsPanel({ clusterId, hibernate: hibernateOn = true, deb
                 )}
             </div>
             {canDebug && (
-                <div className="kz-card p-5 space-y-3">
+                <div className="kz-bay rounded-2xl p-4 sm:p-5 space-y-3">
                     <h3 className="flex items-center gap-2 text-sm font-semibold text-white"><Bug className="w-4 h-4 text-blue-300" /> Debug a pod</h3>
                     <p className="text-[11px] text-slate-400">Adds a debug container with a shell and network tools to a running pod — for images without them. It ends by itself after an hour; the pod is not restarted.</p>
                     <div className="grid grid-cols-2 gap-2">

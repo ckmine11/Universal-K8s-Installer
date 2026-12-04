@@ -28,7 +28,7 @@ function Rollouts({ clusterId, isAdmin, canAct }) {
     }
     if (!data || (!data.error && !data.installed)) return null
     return (
-        <div className="kz-card p-5 space-y-3">
+        <div className="kz-bay rounded-2xl p-4 sm:p-5 space-y-3">
             <h3 className="flex items-center gap-2 text-sm font-semibold text-white"><GitMerge className="w-4 h-4 text-blue-300" /> Rollouts (canary / blue-green)</h3>
             {data.error && <p className="text-xs text-amber-200">{data.error}</p>}
             {data.rollouts?.length ? <ul className="space-y-2">{data.rollouts.map(r => {
@@ -91,7 +91,7 @@ function Autoscale({ clusterId, canManage }) {
     }
     if (!data || (!data.error && !data.installed)) return null
     return (
-        <div className="kz-card p-5 space-y-3">
+        <div className="kz-bay rounded-2xl p-4 sm:p-5 space-y-3">
             <div className="flex items-center gap-2">
                 <Zap className="w-4 h-4 text-blue-300" /><h3 className="flex-1 text-sm font-semibold text-white">Autoscaling (KEDA)</h3>
                 {canManage && !open && <button onClick={() => setOpen(true)} className="kz-btn-primary !py-1 !px-2 !text-[11px]"><Plus className="w-3 h-3" /> Scale a workload</button>}

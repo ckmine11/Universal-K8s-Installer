@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed — every cluster tab in the bay look
+- Shared parts (components/ui/Bay.jsx): **BayHeader** (hex icon, status lights with a word), **BayStats** (numbers as capacity bars), **SlotBoard** (dashed slots with state and chips, All / Needs a look / tab filters / Find) and **scrollToItem** (jump to the item's row and light it up).
+- **Apps**: releases deployed / failed / in progress / changed by hand / add-ons; a slot per release (revision, drift, add-on, environment). **GitOps**: apps in sync, out of sync, failed, progressing; a slot per app (sync, health, drift; Argo CD / Flux filters). **Security**: a slot per image, worst first (critical / high, fixable, workloads) — opens the Images list for that image. **Certificates**: valid / expired / expiring / issuing / stuck; a slot per certificate with the days left. **Delivery**: a slot per workload rolled out (rollouts, failed, last). **Add-ons**: healthy / failing / updates / not installed; a slot per add-on (pods ready, update) — opens its pods.
+- The detailed lists stay below each bay with every action they had. Backups, Explorer and the Apps panels (rollouts, metrics, costs, operations) and the Security panels use the bay surface. Dark and Zen; phones get two slots across.
+
 ### Fixed — a critical CVE counted as high
 - prod: CVE-2026-111497 (brotli-libs) is CRITICAL in four images but HIGH elsewhere; the CVE list kept the severity of the first report it met, so the weather, the sidebar badge, Today's focus and the CVE list said 1 critical CVE while the node bay showed it on four images. A CVE now counts at its worst severity (and highest score) across reports.
 

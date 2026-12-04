@@ -329,6 +329,8 @@ export default function Docs() {
                             ['Change timeline (Pro)', 'What changed, by day: changes in KubeEZ and who made them (admin, auditor), incidents and their end, Kubernetes warnings, security up / down. 24 h, 72 h or 7 days.']
                         ]} />
                         <Note>Everything refreshes by itself (the map every 15 seconds, the focus every minute). Members limited to some namespaces see only theirs.</Note>
+                        <H4>The other tabs look the same</H4>
+                        <P>Apps, GitOps, Security, Certificates, Delivery metrics and Add-ons open with status lights, numbers along the top and a <B>slot per item</B> (release, app, image, certificate, workload, add-on) with its state and chips. <B>Needs a look</B>, the tab's filters and <B>Find</B> narrow the slots; <B>click a slot</B> to jump to that item in the detailed list below, where its actions are.</P>
                     </Section>
 
                     <Section id="account" Icon={Shield} color="text-emerald-400" title="Sign-in & Password"

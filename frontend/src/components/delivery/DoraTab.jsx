@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback } from 'react'
+import { BayHeader, SlotBoard } from '../ui/Bay'
 import { Gauge, RefreshCw, Loader2, AlertTriangle, Rocket, XCircle, Timer, GitCommitHorizontal, Table2, BarChart3 } from 'lucide-react'
 import { apiFetch } from '../../context/AuthContext'
 
@@ -107,25 +108,22 @@ export default function DoraTab({ clusterId }) {
     const f = data?.frequency, cf = data?.changeFailure, rc = data?.recovery, lt = data?.leadTime
     return (
         <div className="space-y-5">
-            <div className="kz-card p-5 space-y-4">
-                <div className="flex flex-wrap items-center gap-3">
-                    <Gauge className="w-5 h-5 text-blue-300" />
-                    <div className="flex-1 min-w-[200px]">
-                        <h3 className="text-base font-semibold text-white">Delivery (DORA)</h3>
-                        <p className="text-xs text-slate-400">How often you ship to this cluster, how often a change breaks something, and how fast it is back — from the rollouts and KubeEZ's incidents.</p>
-                    </div>
+            <div className="kz-bay rounded-2xl p-4 sm:p-5 space-y-4">
+                <BayHeader icon={Gauge} title="Delivery (DORA)" subtitle="How often you ship to this cluster, how often a change breaks something, and how fast it is back — from the rollouts and KubeEZ's incidents."
+                    status={cf ? (cf.percent >= 30 ? 'bad' : cf.percent >= 15 ? 'warn' : f?.deploys ? 'ok' : null) : null}
+                    statusLabel={cf?.percent != null ? `${cf.percent}% of rollouts failed` : null}>
                     <select className="kz-input !w-auto !py-1.5 !text-xs" value={days} onChange={e => setDays(Number(e.target.value))} aria-label="Time range">
                         {WINDOWS.map(d => <option key={d} value={d}>Last {d} days</option>)}
                     </select>
                     <label className="flex items-center gap-1.5 text-[11px] text-slate-400"><input type="checkbox" checked={platform} onChange={e => setPlatform(e.target.checked)} /> Include platform namespaces</label>
                     <button onClick={() => load(true)} disabled={loading} className="kz-btn-ghost !py-1.5 !text-xs" aria-label="Read again"><RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} /></button>
-                </div>
+                </BayHeader>
                 {error && <p className="flex items-center gap-1.5 text-xs text-red-300"><AlertTriangle className="w-3.5 h-3.5" />{error}</p>}
                 {loading && !data && <div className="flex justify-center py-8"><Loader2 className="w-5 h-5 animate-spin text-blue-400" /></div>}
 
                 {data && (
                     <>
-                        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
+                        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2 rounded-xl border border-white/[0.06] bg-black/10 p-2">
                             <Tile Icon={Rocket} title="Deployment frequency" value={f.deploys ? `${f.perDay < 1 ? f.perWeek : f.perDay} / ${f.perDay < 1 ? 'week' : 'day'}` : '0'}
                                 sub={`${f.deploys} rollout${f.deploys === 1 ? '' : 's'} in ${data.window.days} days`} level={f.level} empty="no rollouts" />
                             <Tile Icon={XCircle} title="Change failure rate" value={cf.percent == null ? '—' : `${cf.percent}%`}
@@ -161,7 +159,19 @@ export default function DoraTab({ clusterId }) {
                             <p className="text-[11px] text-slate-500">All incidents on this cluster closed in this time: {data.incidentRestore.incidents}, median time to restore {dur(data.incidentRestore.medianMinutes)}.</p>
                         )}
 
-                        <div className="grid lg:grid-cols-2 gap-4">
+                        {data.workloads.length > 0 && (
+                            <div className="space-y-1.5">
+                                <p className="text-[10px] font-bold uppercase tracking-[0.2em] text-slate-500">Workloads rolled out — a slot each</p>
+                                <SlotBoard placeholder="Find a workload" maxHeight="18rem" picked={null} onPick={() => document.getElementById('dora-failures')?.scrollIntoView({ behavior: 'smooth', block: 'start' })}
+                                    items={data.workloads.map(w => ({
+                                        id: `${w.kind}|${w.namespace}|${w.name}`, title: w.name, sub: `${w.namespace} · ${w.kind}`,
+                                        state: w.failed ? (w.failed * 2 >= w.deploys ? 'bad' : 'warn') : 'ok', stateLabel: w.failed ? `${w.failed} failed` : 'All good',
+                                        chips: [{ label: `${w.deploys} rollout${w.deploys === 1 ? '' : 's'}`, tone: 'blue' }, w.lastAt && { label: when(w.lastAt), tone: 'plain' }]
+                                    }))} />
+                            </div>
+                        )}
+
+                        <div id="dora-failures" className="scroll-mt-24 grid lg:grid-cols-2 gap-4">
                             <div>
                                 <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 mb-2">Failed rollouts</p>
                                 {data.failures.length ? (

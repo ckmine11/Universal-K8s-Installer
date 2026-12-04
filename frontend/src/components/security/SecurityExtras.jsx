@@ -199,7 +199,7 @@ export function SecurityTrend({ clusterId }) {
     }
     const h = hover != null ? pts[hover] : null
     return (
-        <div className="kz-card p-5 space-y-3">
+        <div className="kz-bay rounded-2xl p-4 sm:p-5 space-y-3">
             <div className="flex flex-wrap items-center gap-2">
                 <LineChart className="w-5 h-5 text-blue-300" />
                 <div className="flex-1 min-w-[200px]"><h3 className="text-base font-semibold text-white">Trend</h3><p className="text-xs text-slate-400">Critical and high CVEs on this cluster, one point a day — are they going down?</p></div>
@@ -283,7 +283,7 @@ export function TrivyCompliance({ clusterId }) {
     if (featuresKnown() && !featureIncluded('securityCompliance')) return <ProLock feature="securityCompliance">Kubernetes compliance from the Trivy Operator: NSA / CISA hardening, Pod Security Standards (baseline and restricted) and CIS — a score per framework and every control that fails, with CSV export.</ProLock>
     if (!usable) return null
     return (
-        <div className="kz-card p-5 space-y-3">
+        <div className="kz-bay rounded-2xl p-4 sm:p-5 space-y-3">
             <div className="flex flex-wrap items-center gap-2">
                 <ClipboardCheck className="w-5 h-5 text-blue-300" />
                 <div className="flex-1 min-w-[200px]"><h3 className="text-base font-semibold text-white">Kubernetes compliance</h3><p className="text-xs text-slate-400">The Trivy Operator checks the cluster against NSA / CISA hardening, the Pod Security Standards and CIS, every 6 hours. For audits with evidence (ISO, CERT-In, CIS with kube-bench) see the <Link to="/compliance" className="text-blue-300 hover:underline">Compliance page</Link>.</p></div>
@@ -366,7 +366,7 @@ export function SecurityAutomation({ clusterId, canInstall, limited }) {
         <div className="grid gap-5 lg:grid-cols-2">
             {/* policy */}
             {featuresKnown() && !featureIncluded('cvePolicy') ? <ProLock feature="cvePolicy">Stop vulnerable images at the door: a Kyverno policy, kept up to date by KubeEZ, that reports or blocks deploying images with known critical (or high) vulnerabilities — what already runs keeps running.</ProLock> : (
-                <div className="kz-card p-5 space-y-3 text-xs">
+                <div className="kz-bay rounded-2xl p-4 sm:p-5 space-y-3 text-xs">
                     <div className="flex items-center gap-2"><ShieldBan className="w-5 h-5 text-blue-300" /><h3 className="text-base font-semibold text-white">Vulnerable image policy</h3></div>
                     <p className="text-slate-400">Kyverno checks every new Deployment, StatefulSet, DaemonSet and pod: an image Trivy found {pol?.severity === 'HIGH' ? 'critical or high' : 'critical'} vulnerabilities in is reported (Audit) or refused (Enforce). KubeEZ refreshes the list every hour from the scans. What already runs keeps running and restarting — only a <b>newly introduced</b> image is checked. Needs the Kyverno add-on; kube-system, kyverno and trivy-system are never checked. A brand-new image is checked once it has been scanned.</p>
                     <HowTo id="policy" steps={[
@@ -410,7 +410,7 @@ export function SecurityAutomation({ clusterId, canInstall, limited }) {
 
             {/* weekly report */}
             {featuresKnown() && !featureIncluded('securityWeekly') ? <ProLock feature="securityWeekly">A weekly security summary of this cluster in Slack, Teams, email or Telegram: totals, the change since last week, what to fix first, compliance scores and the scanner's health.</ProLock> : (
-                <div className="kz-card p-5 space-y-3 text-xs">
+                <div className="kz-bay rounded-2xl p-4 sm:p-5 space-y-3 text-xs">
                     <div className="flex items-center gap-2"><Mail className="w-5 h-5 text-blue-300" /><h3 className="text-base font-semibold text-white">Weekly security report</h3></div>
                     <p className="text-slate-400">Sent to your alert channels (Settings → Alerts: Slack, Teams, email, Telegram, webhook): critical / high / fixable totals, the change in 7 days, the 5 images to fix first, compliance scores, the image policy and any scanner problem — with a link to this page for the PDF.</p>
                     <HowTo id="weekly" steps={[

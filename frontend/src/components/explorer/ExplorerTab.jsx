@@ -60,7 +60,7 @@ export default function ExplorerTab({ clusterId, installed, canInstall, level = 
     // a role with no Kubernetes access on this cluster (custom roles / cluster rules)
     if (level === 'none' && installed) {
         return (
-            <div className="glass rounded-2xl border border-white/8 p-8 text-center">
+            <div className="kz-bay rounded-2xl p-8 text-center">
                 <Compass className="w-8 h-8 text-slate-500 mx-auto" />
                 <h2 className="mt-3 text-lg font-semibold text-white">No Kubernetes access on this cluster</h2>
                 <p className="mt-1 text-sm text-slate-400">Your role lets you see this cluster in KubeEZ, but not inside it. Ask a workspace admin to give your role Kubernetes access (Team &amp; Roles → Roles).</p>
@@ -70,7 +70,7 @@ export default function ExplorerTab({ clusterId, installed, canInstall, level = 
 
     if (state === 'absent' || (state === 'error' && !installed)) {
         return (
-            <div className="glass rounded-2xl border border-white/8 p-8 relative overflow-hidden">
+            <div className="kz-bay rounded-2xl p-8 relative overflow-hidden">
                 <div className="relative max-w-3xl">
                     <div className="flex items-center gap-3 mb-2">
                         <div className="p-2.5 rounded-xl bg-cyan-500/10 border border-cyan-500/20"><Compass className="w-6 h-6 text-cyan-400" /></div>
@@ -106,7 +106,7 @@ export default function ExplorerTab({ clusterId, installed, canInstall, level = 
     }
 
     return (
-        <div className={full ? 'fixed inset-0 z-40 bg-[#0B0F1E] flex flex-col' : 'glass rounded-2xl border border-white/8 overflow-hidden flex flex-col'}>
+        <div className={full ? 'fixed inset-0 z-40 bg-[#0B0F1E] flex flex-col' : 'kz-bay rounded-2xl overflow-hidden flex flex-col'}>
             <div className="flex items-center justify-between gap-3 px-4 py-2.5 border-b border-white/8 bg-black/20">
                 <div className="flex items-center gap-2 min-w-0">
                     <Compass className="w-4 h-4 text-cyan-400 shrink-0" />

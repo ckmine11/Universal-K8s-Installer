@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback } from 'react'
+import { BayHeader, BayStats, SlotBoard, scrollToItem, domId } from '../ui/Bay'
 import { BadgeCheck, RefreshCw, Loader2, AlertTriangle, Search, RotateCw, Lock } from 'lucide-react'
 import { apiFetch } from '../../context/AuthContext'
 import { useToast } from '../ToastProvider'
@@ -20,10 +21,6 @@ const STATE = {
 }
 const FILTERS = [['all', 'All', () => true], ['attention', 'Needs attention', c => ['expired', 'failing', 'expiring'].includes(c.state)], ['ok', 'Valid', c => c.state === 'ok']]
 
-function Card({ label, value, tone }) {
-    return <div className="rounded-xl border border-white/[0.07] bg-white/[0.02] p-3"><p className="text-[11px] text-slate-400">{label}</p><p className={`text-2xl font-bold ${value ? tone : 'text-slate-500'}`}>{value}</p></div>
-}
-
 export default function CertificatesTab({ clusterId, canInstall, onOpenAddons }) {
     const { toast } = useToast()
     const [data, setData] = useState(null)
@@ -32,6 +29,7 @@ export default function CertificatesTab({ clusterId, canInstall, onOpenAddons })
     const [busy, setBusy] = useState(null)
     const [filter, setFilter] = useState('all')
     const [q, setQ] = useState('')
+    const [picked, setPicked] = useState(null)
     const load = useCallback(async (fresh = false) => {
         setLoading(true); setError(null)
         try {
@@ -64,28 +62,33 @@ export default function CertificatesTab({ clusterId, canInstall, onOpenAddons })
 
     return (
         <div className="space-y-5">
-            <div className="kz-card p-5 space-y-4">
-                <div className="flex flex-wrap items-center gap-3">
-                    <BadgeCheck className="w-5 h-5 text-blue-300" />
-                    <div className="flex-1 min-w-[200px]">
-                        <h3 className="text-base font-semibold text-white">Certificates</h3>
-                        <p className="text-xs text-slate-400">TLS certificates cert-manager issues on this cluster — when they expire, which fail and why, and ACME challenges that are stuck.</p>
-                    </div>
+            <div className="kz-bay rounded-2xl p-4 sm:p-5 space-y-4">
+                <BayHeader icon={BadgeCheck} title="Certificates" subtitle="TLS certificates cert-manager issues on this cluster — when they expire, which fail and why, and ACME challenges that are stuck."
+                    status={s && !missing && s.total ? (s.expired + s.failing ? 'bad' : s.expiring ? 'warn' : 'ok') : null}
+                    statusLabel={s && !missing && s.total ? (s.expired + s.failing ? `${s.expired + s.failing} expired / failing` : s.expiring ? `${s.expiring} expiring soon` : 'All valid') : null}>
                     <button onClick={() => load(true)} disabled={loading} className="kz-btn-ghost !py-1.5 !text-xs" aria-label="Read again"><RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} /></button>
-                </div>
+                </BayHeader>
                 {error && <p className="flex items-center gap-1.5 text-xs text-red-300"><AlertTriangle className="w-3.5 h-3.5" />{error}</p>}
                 {loading && !data && <div className="flex justify-center py-8"><Loader2 className="w-5 h-5 animate-spin text-blue-400" /></div>}
                 {missing && <p className="text-sm text-slate-400">cert-manager is not installed on this cluster.{canInstall && <> <button onClick={onOpenAddons} className="text-blue-300 hover:underline">Install it from Add-ons</button>.</>}</p>}
                 {data && !missing && data.tool?.state !== 'ok' && <p className="flex items-start gap-1.5 text-xs text-amber-200"><AlertTriangle className="w-3.5 h-3.5 mt-px shrink-0" />{data.tool.message}</p>}
                 {data?.readOnlyReason && <p className="flex items-center gap-1.5 text-[11px] text-slate-400"><Lock className="w-3.5 h-3.5" />{data.readOnlyReason}</p>}
                 {s && !missing && (
-                    <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
-                        <Card label="Certificates" value={s.total} tone="text-white" />
-                        <Card label="Expired / failing" value={s.expired + s.failing} tone="text-red-300" />
-                        <Card label="Expire within 14 days" value={s.expiring} tone="text-amber-200" />
-                        <Card label="Being issued" value={s.issuing} tone="text-blue-200" />
-                        <Card label="Stuck challenges" value={s.challenges} tone="text-amber-200" />
-                    </div>
+                    <BayStats items={[
+                        { label: 'Certificates valid', value: s.ok, total: s.total, pct: s.total ? 100 * s.ok / s.total : 0, tone: s.total && s.ok === s.total ? 'ok' : 'warn' },
+                        { label: 'Expired / failing', value: s.expired + s.failing, tone: s.expired + s.failing ? 'bad' : undefined },
+                        { label: 'Expire within 14 days', value: s.expiring, tone: s.expiring ? 'warn' : undefined },
+                        { label: 'Being issued', value: s.issuing },
+                        { label: 'Stuck challenges', value: s.challenges, tone: s.challenges ? 'warn' : undefined }
+                    ]} />
+                )}
+                {data && !missing && data.certificates.length > 0 && (
+                    <SlotBoard placeholder="Find a name or domain" picked={picked} onPick={(i) => { setPicked(i.id); setFilter('all'); setQ(''); setTimeout(() => scrollToItem(domId('cert', i.id)), 50) }}
+                        items={data.certificates.map(c => ({
+                            id: `${c.namespace}/${c.name}`, title: c.dnsNames?.[0] || c.name, sub: `${c.namespace} · ${c.name}`, search: (c.dnsNames || []).join(' '),
+                            state: { ok: 'ok', expiring: 'warn', expired: 'bad', failing: 'bad', issuing: 'busy', pending: 'busy' }[c.state] || 'unknown', stateLabel: STATE[c.state]?.label || c.state,
+                            chips: [c.notAfter ? { label: c.daysLeft < 0 ? `expired ${-c.daysLeft} d` : `${c.daysLeft} d left`, tone: c.daysLeft < 0 ? 'red' : c.daysLeft <= 14 ? 'amber' : 'green' } : { label: 'not issued', tone: 'plain' }, c.dnsNames?.length > 1 && { label: `+${c.dnsNames.length - 1} domains`, tone: 'plain' }]
+                        }))} />
                 )}
                 {/* Free: certificates need attention, and Pro would have said so on its own */}
                 {s && !missing && s.expired + s.failing + s.expiring > 0 && featuresKnown() && featureOn('certAlerts') && !featureIncluded('certAlerts') && (
@@ -98,13 +101,14 @@ export default function CertificatesTab({ clusterId, canInstall, onOpenAddons })
             </div>
 
             {data && !missing && (
-                <div className="kz-card p-5 space-y-3">
+                <div className="kz-bay rounded-2xl p-4 sm:p-5 space-y-3">
+                    <p className="text-[10px] font-bold uppercase tracking-[0.2em] text-slate-500">Certificates — expiry, issuer, why one fails, Renew now</p>
                     <div className="flex flex-wrap items-center gap-2">
                         <div className="flex gap-1" role="tablist" aria-label="Filter">{FILTERS.map(([k, l]) => <button key={k} role="tab" aria-selected={filter === k} onClick={() => setFilter(k)} className={`${filter === k ? 'kz-btn-primary' : 'kz-btn-ghost'} !py-1 !px-2.5 !text-xs`}>{l}</button>)}</div>
-                        <div className="relative ml-auto w-64"><Search className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-500" /><input value={q} onChange={e => setQ(e.target.value)} placeholder="Search names and domains" className="kz-input !py-1.5 !pl-8 !text-xs" aria-label="Search certificates" /></div>
+                        <div className="relative ml-auto w-64 max-w-full"><Search className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-500" /><input value={q} onChange={e => setQ(e.target.value)} placeholder="Search names and domains" className="kz-input !py-1.5 !pl-8 !text-xs" aria-label="Search certificates" /></div>
                     </div>
                     <ul className="space-y-2">{certs.map(c => (
-                        <li key={`${c.namespace}/${c.name}`} className="rounded-xl border border-white/[0.07] bg-white/[0.02] p-3">
+                        <li key={`${c.namespace}/${c.name}`} id={domId('cert', `${c.namespace}/${c.name}`)} className="scroll-mt-24 rounded-xl border border-white/[0.07] bg-white/[0.02] p-3">
                             <div className="flex flex-wrap items-center gap-3">
                                 <span className={`rounded-md border px-1.5 py-0.5 text-[11px] font-semibold ${STATE[c.state]?.chip}`}>{STATE[c.state]?.label || c.state}</span>
                                 <div className="flex-1 min-w-[220px]">
@@ -125,7 +129,7 @@ export default function CertificatesTab({ clusterId, canInstall, onOpenAddons })
 
             {data && !missing && (data.challenges.length > 0 || data.issuers.length > 0) && (
                 <div className="grid md:grid-cols-2 gap-5">
-                    <div className="kz-card p-5 space-y-2">
+                    <div className="kz-bay rounded-2xl p-4 sm:p-5 space-y-2">
                         <h4 className="text-sm font-semibold text-white">Issuers</h4>
                         <ul className="space-y-1.5">{data.issuers.map(i => (
                             <li key={`${i.kind}/${i.namespace}/${i.name}`} className="text-[11px]">
@@ -134,7 +138,7 @@ export default function CertificatesTab({ clusterId, canInstall, onOpenAddons })
                             </li>
                         ))}{!data.issuers.length && <li className="text-[11px] text-slate-500">None you can see.</li>}</ul>
                     </div>
-                    <div className="kz-card p-5 space-y-2">
+                    <div className="kz-bay rounded-2xl p-4 sm:p-5 space-y-2">
                         <h4 className="text-sm font-semibold text-white">ACME challenges not done</h4>
                         <ul className="space-y-1.5">{data.challenges.map(c => (
                             <li key={`${c.namespace}/${c.name}`} className="text-[11px]">
