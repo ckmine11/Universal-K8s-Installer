@@ -5,7 +5,7 @@ import { canSeeCluster, canOn, accessOn, nsMatches } from '../services/accessCon
 import { canAccessResource } from '../utils/access.js'
 import { clusterStore } from '../services/clusterStore.js'
 import { incidentDetector } from '../services/incidentDetector.js'
-import { readSecurity, summarizeSecurity, runOnCluster, rescanScript, parseRescan, forgetSecurity, lastSecurity } from '../services/security.js'
+import { readSecurity, summarizeSecurity, runOnCluster, rescanScript, parseRescan, forgetSecurity, lastSecurity, criticalByImage } from '../services/security.js'
 import { readPulse, parsePulse, weatherOf, samplesOf, focusItems, timelineOf, withCves } from '../services/clusterPulse.js'
 import { lastCerts, limitCerts } from '../services/certManager.js'
 import { lastClusterHealth } from '../services/explorerInsights.js'
@@ -357,16 +357,8 @@ router.get('/:id/pulse', requireFeature('clusterPulse'), requirePermission('clus
         const canon = (i) => String(i).replace(/^(index\.)?docker\.io\//, '').replace(/^library\//, '').replace(/@sha256:.*$/, '')
         // distinct critical CVE ids per image (the image's counts count a CVE once per package —
         // the slot would say "4 CVE" for one CVE found in four binaries)
-        if (security) {
-            const ids = new Map()
-            for (const r of security.reports || []) {
-                if (!r.image || (match && !match(r.namespace))) continue
-                const set = ids.get(canon(r.image)) || new Set()
-                for (const v of r.vulns || []) if (v.severity === 'CRITICAL') set.add(v.id)
-                ids.set(canon(r.image), set)
-            }
-            withCves(p, new Map([...ids].filter(([, s]) => s.size).map(([i, s]) => [i, s.size])))
-        }
+        // — from the newest report of each workload, as the weather and the Security tab count them
+        if (security) withCves(p, new Map([...criticalByImage(security, match)].filter(([, s]) => s.size).map(([i, s]) => [canon(i), s.size])))
         res.json({ ...p, weather: weatherOf(p, { incidents: incidentsOf(req, cluster).length, critical }), samples: samplesOf(cluster.id) })
     } catch (e) { fail(res, e) }
 })

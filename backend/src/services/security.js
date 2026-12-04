@@ -263,15 +263,32 @@ const vulnOrder = (a, b) => SEV_RANK[a.severity] - SEV_RANK[b.severity] || (b.sc
  * Per workload and per CVE, for the page. `match(ns)` limits it to the
  * namespaces a member may see (null = whole cluster).
  */
-export function summarizeSecurity({ reports, audits, rbac = [], secrets = [], tools }, { match = null, maxVulns = 40, maxCves = 100, maxChecks = 20, addonNamespaces = {} } = {}) {
-    const ok = (ns) => !match || match(ns)
-    // newest report per workload container (old ReplicaSets keep theirs for a while)
+// newest report per workload container (old ReplicaSets keep theirs for a while)
+function latestReports(reports, ok) {
     const latest = new Map()
     for (const r of reports.filter(r => ok(r.namespace))) {
         const k = `${r.namespace}|${r.kind}|${r.name}|${r.container}`
         const prev = latest.get(k)
         if (!prev || (r.updatedAt || '') > (prev.updatedAt || '')) latest.set(k, r)
     }
+    return latest
+}
+
+/** image → distinct critical CVE ids, from the same reports the summary counts (the node bay's CVE chips) */
+export function criticalByImage({ reports = [] } = {}, match = null) {
+    const ids = new Map()
+    for (const r of latestReports(reports, (ns) => !match || match(ns)).values()) {
+        if (!r.image) continue
+        const set = ids.get(r.image) || new Set()
+        for (const v of r.vulns || []) if (v.severity === 'CRITICAL') set.add(v.id)
+        ids.set(r.image, set)
+    }
+    return ids
+}
+
+export function summarizeSecurity({ reports, audits, rbac = [], secrets = [], tools }, { match = null, maxVulns = 40, maxCves = 100, maxChecks = 20, addonNamespaces = {} } = {}) {
+    const ok = (ns) => !match || match(ns)
+    const latest = latestReports(reports, ok)
     const workloads = new Map()
     const cves = new Map()
     const images = new Set()

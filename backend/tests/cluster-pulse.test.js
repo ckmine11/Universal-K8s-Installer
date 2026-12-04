@@ -158,3 +158,13 @@ test('bay data: requests per pod and per node, allocatable pods, images, risk', 
     assert.equal(web.cves, 3); assert.equal(web.risk, 30)
     assert.equal(podRisk({ state: 'crashing', restarts: 50, cves: 9 }), 100)
 })
+
+test('CVE chips: distinct critical CVEs per image from the newest report of each workload only', async () => {
+    const { criticalByImage } = await import('../src/services/security.js')
+    const rep = (name, at, ids) => ({ namespace: 'ingress', kind: 'ReplicaSet', name, container: 'c', image: 'registry.k8s.io/ingress:v1', updatedAt: at, vulns: ids.map(([id, pkg]) => ({ id, pkg, severity: 'CRITICAL' })) })
+    const m = criticalByImage({ reports: [
+        rep('ctrl', '2026-12-01T00:00:00Z', [['CVE-OLD', 'a']]),                       // older report of the same workload
+        rep('ctrl', '2026-12-04T00:00:00Z', [['CVE-1', 'stdlib'], ['CVE-1', 'stdlib2']])   // one CVE in two packages
+    ] })
+    assert.deepEqual([...m.get('registry.k8s.io/ingress:v1')], ['CVE-1'])
+})
