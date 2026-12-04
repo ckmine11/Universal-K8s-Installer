@@ -110,7 +110,8 @@ const NAV = [
     { title: 'Getting Started', items: [
         { id: 'intro', label: 'What is KubeEZ', k: 'overview about' },
         { id: 'quickstart', label: 'Quick Start', k: 'first cluster begin start' },
-        { id: 'console', label: 'Finding Your Way', k: 'sidebar menu search ctrl k navigation' },
+        { id: 'console', label: 'Finding Your Way', k: 'sidebar menu search ctrl k navigation recent tabs' },
+        { id: 'overview-pulse', label: 'Overview: Pulse & Focus', k: 'pulse weather heartbeat node map pods today focus fix change timeline what changed' },
         { id: 'account', label: 'Sign-in & Password', k: 'login forgot reset change password email' },
         { id: 'requirements', label: 'Server Requirements', k: 'os ubuntu debian rocky cpu ram disk ports ssh' },
         { id: 'agents', label: 'Gateway Agent', k: 'private network tunnel saas firewall offline' }
@@ -314,7 +315,19 @@ export default function Docs() {
                             ['Platform', 'Super Admin only: Admin Console (workspaces, users, trials) and Server features (what this server offers).']
                         ]} />
                         <P>Each page is in the sidebar once. The arrow next to a group heading folds it (remembered in this browser). On a phone the cluster's sections are also tabs at the top of the cluster page.</P>
-                        <P>Press <C>Ctrl</C> + <C>K</C> (<C>⌘K</C> on a Mac) anywhere to jump to a cluster or page. The <B>✦</B> button in the top bar lists new add-on versions, and the bell shows open incidents.</P>
+                        <P>Press <C>Ctrl</C> + <C>K</C> (<C>⌘K</C> on a Mac) anywhere to jump to a cluster, a page or a tab of any cluster — several words narrow it (<C>prod security</C>). What you opened last is listed first; <B>Today's focus</B> and the theme switch are there too. The <B>✦</B> button in the top bar lists new add-on versions, and the bell shows open incidents.</P>
+                    </Section>
+
+                    <Section id="overview-pulse" Icon={LayoutGrid} color="text-emerald-400" title="Cluster Overview: Pulse, Focus, Timeline"
+                        intro="The top of a cluster's Overview tells you in seconds whether it is fine, what to do first and what changed.">
+                        <Table head={['', 'What it shows']} rows={[
+                            ['Weather', 'Clear (all fine) · Cloudy (busy nodes, pods starting, critical vulnerabilities) · Rain (pods crashing, an open incident) · Storm (a node down, several incidents) — with the reason.'],
+                            ['Heartbeat', "The nodes' average CPU (blue) and memory (pink) while the page is open — hover for a moment. Needs metrics-server."],
+                            ['Node map', 'A card per node with CPU / memory bars; each square is a pod — green running, amber starting, red crashing, grey finished. Click one for why it fails and its logs. "Only problems" and the namespace list narrow it.'],
+                            ["Today's focus", 'The most urgent things from every tab — crashing pods, nodes down, incidents, critical vulnerabilities, certificates, Explorer findings, a waiting upgrade — with Fix it. Red first; top 3 shown.'],
+                            ['Change timeline (Pro)', 'What changed, by day: changes in KubeEZ and who made them (admin, auditor), incidents and their end, Kubernetes warnings, security up / down. 24 h, 72 h or 7 days.']
+                        ]} />
+                        <Note>Everything refreshes by itself (the map every 15 seconds, the focus every minute). Members limited to some namespaces see only theirs.</Note>
                     </Section>
 
                     <Section id="account" Icon={Shield} color="text-emerald-400" title="Sign-in & Password"

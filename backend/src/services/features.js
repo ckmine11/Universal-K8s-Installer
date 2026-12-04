@@ -18,6 +18,8 @@ export const FEATURES = {
     security:        { label: 'Security (Trivy)', group: 'Security', description: 'Image vulnerabilities, misconfigurations, RBAC risks and secrets in images, with the fix for each; CSV export' },
     securityReports: { label: 'Security report (PDF)', group: 'Security', description: 'A security report of a cluster as PDF: scanner status, what to fix first, every critical / high finding with its fix', plan: 'pro' },
     externalSecrets: { label: 'External Secrets status', group: 'Security', description: 'Sync status of ExternalSecrets, Sync now', plan: 'pro' },
+    clusterPulse:    { label: 'Cluster Pulse & Today\'s focus', group: 'Insight', description: 'Live map of every node and pod on the Overview, the cluster weather, the heartbeat line and the few things to fix first' },
+    changeTimeline:  { label: 'Change timeline', group: 'Insight', description: 'What changed on a cluster, newest first: changes by people and KubeEZ, incidents, warning events, security changes', plan: 'pro' },
     dora:            { label: 'Delivery metrics (DORA)', group: 'Insight', description: 'Deploy frequency, change failure rate, recovery time' },
     appMetrics:      { label: 'App metrics', group: 'Insight', description: 'CPU, memory, restarts and network per workload from Prometheus' },
     helmApps:        { label: 'Helm apps', group: 'Apps', description: 'Install, upgrade, roll back and uninstall Helm releases; chart repositories; compare environments' },

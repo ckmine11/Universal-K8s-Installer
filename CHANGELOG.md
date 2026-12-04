@@ -9,6 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added — a new Overview: Cluster Pulse, Today's focus, Change timeline; a smarter Ctrl + K
+- **Cluster Pulse** (every plan, feature `clusterPulse`): one short cluster read (`GET /api/clusters/:id/pulse`, cached 10 s; services/clusterPulse.js) — nodes (ready, control-plane, CPU / memory from kubectl top), every pod by node (running / starting / crashing with the reason / done, restarts), pods waiting for a node, the latest Warning events. The page shows the cluster **weather** (Clear / Cloudy / Rain / Storm and why), the pod counts, a **heartbeat line** of average CPU and memory (samples kept 2 hours in memory), and a **node map** — a card per node with its pods as coloured squares; click one for the reason, a hint and Logs & events.
+- **Today's focus** (every plan, `GET …/focus`): the most urgent things across tabs, most urgent first, each with **Fix it** — nodes down, crashing pods, pods waiting for a node, busy nodes, open incidents, distinct critical CVEs (and how many are fixable), certificates expiring / failing, serious Explorer findings, a waiting (or out-of-support) Kubernetes upgrade. Built from what KubeEZ already read — no extra cluster load.
+- **Change timeline** (Pro, feature `changeTimeline`, `GET …/timeline?hours=24|72|168`): audit-trail changes with who made them (only for roles with audit:view), incidents and their end, Warning events, daily changes of critical vulnerabilities — grouped by day, filter by kind. Free shows a Pro card.
+- **Ctrl + K**: every tab of every cluster ("prod sec" → k8s-prod › Security; all typed words must match), **Recent** (last 5 opened, per browser), Today's focus and the theme switch as actions.
+- Namespace-limited members see only their namespaces in all of it. A "How to use" box on each.
+
 ### Fixed — Overview health card said "No warnings" with 73 warnings
 - Radar 1.16 names check severities critical / high / medium / low (was danger / warning): the top checks list came back empty and the card said "No warnings — nicely done." next to 73 warnings. Both namings are read now; with findings but no list the card points to All checks.
 

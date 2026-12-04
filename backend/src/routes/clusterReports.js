@@ -5,7 +5,10 @@ import { canSeeCluster, canOn, accessOn, nsMatches } from '../services/accessCon
 import { canAccessResource } from '../utils/access.js'
 import { clusterStore } from '../services/clusterStore.js'
 import { incidentDetector } from '../services/incidentDetector.js'
-import { readSecurity, summarizeSecurity, runOnCluster, rescanScript, parseRescan, forgetSecurity } from '../services/security.js'
+import { readSecurity, summarizeSecurity, runOnCluster, rescanScript, parseRescan, forgetSecurity, lastSecurity } from '../services/security.js'
+import { readPulse, parsePulse, weatherOf, samplesOf, focusItems, timelineOf } from '../services/clusterPulse.js'
+import { lastCerts, limitCerts } from '../services/certManager.js'
+import { lastClusterHealth } from '../services/explorerInsights.js'
 import { testScript, parseTest, recommend, validateDb } from '../config/addons/trivyDb.js'
 import { randomBytes } from 'crypto'
 import { relayUrl } from '../services/trivyDbRelay.js'
@@ -33,6 +36,7 @@ import { badgeSeen } from '../services/badgeSeen.js'
 //   GET /:id/security/trend?days=        one point a day: critical, high, fixable … and the change in 7 / 30 days
 //   GET /:id/security/compliance[?format=csv]   Trivy's NSA / Pod Security / CIS reports (Pro)
 //   GET /:id/security/automation; PUT …/policy (Pro); PUT …/weekly, POST …/weekly/send (Pro)
+//   GET /:id/pulse  /:id/focus  /:id/timeline?hours=   the Overview: live nodes and pods, what to fix first, what changed (Pro)
 //   GET /:id/dora?days=&platform=1   DORA delivery metrics
 //   GET /:id/badges            sidebar counts (critical CVEs, certificates needing attention) not seen yet, from the last reads
 //   POST /:id/badges/seen      { kind } — the person opened that tab: what is there now counts as seen
@@ -330,6 +334,60 @@ router.post('/:id/badges/seen', requirePermission('cluster:view'), async (req, r
     const keys = currentProblemKeys(cluster, kind, matcherFor(req.user, cluster))
     if (keys) badgeSeen.mark(req.user.id, cluster.id, kind, keys)
     res.json({ success: true, seen: keys ? keys.length : 0 })
+})
+
+// ── Cluster Pulse, Today's focus, Change timeline (the Overview) ──
+const CLOSED_INCIDENTS = new Set(['resolved', 'cleared'])
+const incidentsOf = (req, cluster, { open = true } = {}) => canOn(req.user, 'incident:view', cluster)
+    ? incidentDetector.getIncidents().filter(i => i.clusterId === cluster.id && (!open || !CLOSED_INCIDENTS.has(i.status)) && (!i.namespace || !matcherFor(req.user, cluster) || matcherFor(req.user, cluster)(i.namespace)))
+    : []
+const pulseOf = async (cluster, match) => {
+    const hit = await readPulse(cluster, (c, script) => withTimeout(runOnCluster(c, script, { timeoutMs: 60e3 }), 70e3, 'The cluster did not answer in time'))
+    return { ...parsePulse(hit.out, { match }), at: new Date(hit.at).toISOString() }
+}
+router.get('/:id/pulse', requireFeature('clusterPulse'), requirePermission('cluster:view'), async (req, res) => {
+    const cluster = await visibleCluster(req, res)
+    if (!cluster) return
+    try {
+        const match = matcherFor(req.user, cluster)
+        const p = await pulseOf(cluster, match)
+        const security = canOn(req.user, 'security:view', cluster) ? lastSecurity(cluster.id)?.value : null
+        const critical = security ? summarizeSecurity(security, { match, maxCves: Infinity }).cves.filter(c => c.severity === 'CRITICAL').length : 0
+        res.json({ ...p, weather: weatherOf(p, { incidents: incidentsOf(req, cluster).length, critical }), samples: samplesOf(cluster.id) })
+    } catch (e) { fail(res, e) }
+})
+// distinct critical CVEs, how many have a fixed version, the images to update first
+const criticalOf = (s) => { const c = s.cves.filter(x => x.severity === 'CRITICAL'); return { critical: c.length, fixable: c.filter(x => x.fixed.length).length, images: (s.fixFirst.length ? s.fixFirst : s.images).filter(i => i.fixableCritical || i.counts?.critical).map(i => i.image) } }
+router.get('/:id/focus', requireFeature('clusterPulse'), requirePermission('cluster:view'), async (req, res) => {
+    const cluster = await visibleCluster(req, res)
+    if (!cluster) return
+    const match = matcherFor(req.user, cluster)
+    const pulse = await pulseOf(cluster, match).catch(() => null)
+    const sec = canOn(req.user, 'security:view', cluster) && features.isOn(req.user?.orgId || null, 'security') ? lastSecurity(cluster.id)?.value : null
+    const certs = canOn(req.user, 'security:view', cluster) ? (limitCerts(lastCerts(cluster.id)?.value || { certificates: [], challenges: [], issuers: [] }, match).certificates || []) : []
+    const items = focusItems({
+        pulse, incidents: incidentsOf(req, cluster), certs,
+        security: sec ? criticalOf(summarizeSecurity(sec, { match, maxVulns: 0, maxCves: Infinity, maxChecks: 0 })) : null,
+        explorer: match ? null : lastClusterHealth(cluster.id)?.value
+    })
+    res.json({ items, at: new Date().toISOString(), sources: { pulse: !!pulse?.ok, security: !!sec, certificates: !!lastCerts(cluster.id), explorer: !!lastClusterHealth(cluster.id) } })
+})
+router.get('/:id/timeline', requireFeature('changeTimeline'), requirePermission('cluster:view'), async (req, res) => {
+    const cluster = await visibleCluster(req, res)
+    if (!cluster) return
+    const hours = [24, 72, 168].includes(Number(req.query.hours)) ? Number(req.query.hours) : 72
+    const since = Date.now() - hours * 3600e3
+    const match = matcherFor(req.user, cluster)
+    const pulse = await pulseOf(cluster, match).catch(() => null)
+    // who changed what: only for those who may read the audit trail
+    const audit = canOn(req.user, 'audit:view', cluster)
+        ? auditLog.query({ orgId: req.user.role === 'superadmin' ? undefined : (req.user.orgId ?? null), clusterId: cluster.id, from: since, limit: 150 }).filter(a => !/^GET /.test(a.action))
+        : []
+    const trend = match || !canOn(req.user, 'security:view', cluster) ? [] : trendOf(cluster.id, Math.ceil(hours / 24) + 1).points
+    res.json({
+        hours, at: new Date().toISOString(), audit: canOn(req.user, 'audit:view', cluster),
+        items: timelineOf({ audit, incidents: incidentsOf(req, cluster, { open: false }), events: pulse?.events || [], trend, since })
+    })
 })
 
 const DAYS = [7, 14, 30]

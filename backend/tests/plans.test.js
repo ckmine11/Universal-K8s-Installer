@@ -36,7 +36,7 @@ describe('plan rules', () => {
 
     test('Free has what one person needs for one cluster; Pro adds alerts, guards, pipelines, scale', () => {
         const free = Object.entries(FEATURES).filter(([, f]) => (f.plan || 'free') === 'free').map(([k]) => k).sort()
-        assert.deepEqual(free, ['appMetrics', 'certManager', 'costs', 'debug', 'dora', 'gitops', 'gitopsCreate', 'helmApps', 'helmDrift', 'hibernate', 'registries', 'security'])
+        assert.deepEqual(free, ['appMetrics', 'certManager', 'clusterPulse', 'costs', 'debug', 'dora', 'gitops', 'gitopsCreate', 'helmApps', 'helmDrift', 'hibernate', 'registries', 'security'])
         for (const [k, f] of Object.entries(FEATURES)) assert.ok(['free', 'pro', undefined].includes(f.plan), `${k}: never Enterprise-only`)
     })
 

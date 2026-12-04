@@ -45,6 +45,11 @@ import { visibleSections } from '../config/clusterSections'
 import UpgradeSafetyCheck from '../components/explorer/UpgradeSafetyCheck'
 import HealthScoreCard from '../components/explorer/HealthScoreCard'
 import RiskCard from '../components/ai/RiskCard'
+import ClusterPulse from '../components/overview/ClusterPulse'
+import TodayFocus from '../components/overview/TodayFocus'
+import ChangeTimeline from '../components/overview/ChangeTimeline'
+
+const minorOf = (v) => String(v || '').replace(/^v/, '').split('.').slice(0, 2).join('.')
 
 // moved to the AI section of the sidebar (old links still work)
 const MOVED_TO_AI = { changes: 'changes', advisor: 'advisor', create: 'create' }
@@ -374,6 +379,9 @@ export default function ClusterDetails({ onScaleCluster }) {
             {/* ── Overview ─────────────────────────────────────────────── */}
             {tab === 'overview' && (
                 <>
+                    <ClusterPulse clusterId={id} onOpenTab={setTab} />
+                    <TodayFocus clusterId={id} onOpenTab={setTab} onUpgrade={() => setUpgradeModalOpen(true)}
+                        upgrade={canUpgrade && availableUpgrades.length ? { target: availableUpgrades[0], current: String(cluster.k8sVersion || '').replace(/^v/, ''), unsupported: k8sVersions.find?.(v => minorOf(v.value) === minorOf(cluster.k8sVersion))?.status === 'eol' } : null} />
                     <div className="mb-6">
                         <HealthScoreCard clusterId={id} installed={!!cluster.addons?.explorer} onOpenExplorer={() => setTab('explorer')} />
                     </div>
@@ -418,6 +426,7 @@ export default function ClusterDetails({ onScaleCluster }) {
                                 </p>}
                         </div>
                     </div>
+                    <ChangeTimeline clusterId={id} />
                     <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
                         <div className="lg:col-span-2 space-y-6">
                             {/* Why live status is missing (instead of silent "Unknown" nodes) */}

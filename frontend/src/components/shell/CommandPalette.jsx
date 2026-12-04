@@ -1,12 +1,22 @@
 import { useState, useEffect, useMemo, useRef } from 'react'
 import { createPortal } from 'react-dom'
 import { useNavigate } from 'react-router-dom'
-import { Search, Server, CornerDownLeft, LogOut, Rocket } from 'lucide-react'
-import { apiFetch } from '../../context/AuthContext'
+import { Search, Server, CornerDownLeft, LogOut, Rocket, Moon, Sun, Clock, Target } from 'lucide-react'
+import { apiFetch, useAuth } from '../../context/AuthContext'
+import { useFeatures } from '../../config/features'
+import { visibleSections, sectionLink } from '../../config/clusterSections'
+import { readLastCluster } from '../../utils/lastCluster'
+import { getTheme, setTheme } from '../../utils/theme'
 
-// Ctrl/⌘ + K: jump to any page or cluster by typing.
+// Ctrl/⌘ + K: jump to any page, cluster or cluster tab ("prod sec" → k8s-prod › Security) by typing.
+// Every word typed must match; what was opened last comes first ("Recent").
+const RECENT = 'kz-palette-recent'
+const readRecent = () => { try { return JSON.parse(localStorage.getItem(RECENT) || '[]') } catch { return [] } }
+const keyOf = (i) => `${i.kind}|${i.label}`
 export default function CommandPalette({ open, onClose, sections, onLogout }) {
     const navigate = useNavigate()
+    const { user } = useAuth()
+    const featureOn = useFeatures()
     const [q, setQ] = useState('')
     const [clusters, setClusters] = useState([])
     const [sel, setSel] = useState(0)
@@ -27,20 +37,36 @@ export default function CommandPalette({ open, onClose, sections, onLogout }) {
             hint: [c.k8sVersion && `v${String(c.k8sVersion).replace(/^v/, "")}`, c.status].filter(Boolean).join(' · '),
             run: () => navigate(`/cluster/${c.id}`)
         }))
+        // each cluster's tabs; without a query only those of the cluster opened last
+        const last = readLastCluster()?.id
+        const tabs = clusters.flatMap(c => visibleSections(user?.role, c.id, featureOn).map(t => ({
+            kind: c.id === last ? `${c.clusterName || c.id} — tabs` : 'Cluster tabs', label: `${c.clusterName || c.id} › ${t.label}`, hint: t.hint, icon: t.icon, current: c.id === last,
+            run: () => navigate(sectionLink(c.id, t.key))
+        })))
+        const dark = getTheme() === 'dark'
         const actions = [
             { kind: 'Actions', label: 'Deploy a new cluster', icon: Rocket, run: () => navigate('/install') },
+            ...(last ? [{ kind: 'Actions', label: "Today's focus — what to fix first", hint: readLastCluster()?.name, icon: Target, run: () => navigate(sectionLink(last, 'overview')) }] : []),
+            { kind: 'Actions', label: dark ? 'Switch to the Zen (light) theme' : 'Switch to the Midnight (dark) theme', hint: 'theme', icon: dark ? Sun : Moon, run: () => setTheme(dark ? 'zen' : 'dark') },
             { kind: 'Actions', label: 'Sign out', icon: LogOut, run: onLogout }
         ]
-        const all = [...cl, ...pages, ...actions]
-        const t = q.trim().toLowerCase()
-        return t ? all.filter(i => `${i.label} ${i.hint || ''}`.toLowerCase().includes(t)) : all
-    }, [sections, clusters, q, navigate, onLogout])
+        const all = [...cl, ...tabs, ...pages, ...actions]
+        const words = q.trim().toLowerCase().split(/s+/).filter(Boolean)
+        if (words.length) return all.filter(i => { const h = `${i.label} ${i.hint || ''} ${i.kind}`.toLowerCase(); return words.every(w => h.includes(w)) })
+        const recent = readRecent().map(k => all.find(i => keyOf(i) === k)).filter(Boolean).map(i => ({ ...i, kind: 'Recent', icon: i.icon || Clock }))
+        return [...recent, ...cl, ...tabs.filter(i => i.current), ...pages, ...actions]
+    }, [sections, clusters, q, navigate, onLogout, user?.role, featureOn])
 
     useEffect(() => { setSel(0) }, [q])
     useEffect(() => { listRef.current?.querySelector(`[data-i="${sel}"]`)?.scrollIntoView({ block: 'nearest' }) }, [sel])
 
     if (!open) return null
-    const run = (i) => { onClose(); i?.run() }
+    const run = (i) => {
+        if (!i) return
+        onClose()
+        if (i.kind !== 'Recent') try { localStorage.setItem(RECENT, JSON.stringify([keyOf(i), ...readRecent().filter(k => k !== keyOf(i))].slice(0, 5))) } catch { /* private mode */ }
+        i.run()
+    }
     const onKey = (e) => {
         if (e.key === 'Escape') onClose()
         else if (e.key === 'ArrowDown') { e.preventDefault(); setSel(s => Math.min(items.length - 1, s + 1)) }
@@ -55,7 +81,7 @@ export default function CommandPalette({ open, onClose, sections, onLogout }) {
             <div className="relative w-full max-w-xl kz-card overflow-hidden kz-rise" onKeyDown={onKey}>
                 <div className="flex items-center gap-3 px-4 border-b border-white/[0.07]">
                     <Search className="w-5 h-5 text-blue-300" />
-                    <input ref={inputRef} type="search" name="command-search" autoComplete="off" spellCheck={false} value={q} onChange={e => setQ(e.target.value)} placeholder="Search clusters, pages, actions…"
+                    <input ref={inputRef} type="search" name="command-search" autoComplete="off" spellCheck={false} value={q} onChange={e => setQ(e.target.value)} placeholder="Search clusters, tabs, pages, actions — try “prod security”"
                         className="flex-1 !bg-transparent !border-0 !shadow-none py-4 text-base text-white placeholder:text-slate-500 outline-none" />
                     <span className="kz-kbd">Esc</span>
                 </div>
@@ -81,6 +107,7 @@ export default function CommandPalette({ open, onClose, sections, onLogout }) {
                 <div className="flex items-center gap-4 px-4 py-2.5 border-t border-white/[0.07] text-[11px] text-slate-500">
                     <span className="flex items-center gap-1"><span className="kz-kbd">↑</span><span className="kz-kbd">↓</span> move</span>
                     <span className="flex items-center gap-1"><span className="kz-kbd">Enter</span> open</span>
+                    <span className="ml-auto">Several words narrow the list: “prod cert”</span>
                 </div>
             </div>
         </div>,

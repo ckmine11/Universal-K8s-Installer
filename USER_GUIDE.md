@@ -48,7 +48,7 @@ Every page is in the sidebar once, grouped by what you want to do:
 
 The arrow next to a group heading folds it (remembered in this browser); a folded group still shows the page you are on. On a phone the cluster's sections are also tabs at the top of the cluster page.
 
-Press **Ctrl + K** (**⌘K** on a Mac) anywhere to jump to a cluster or a page. The bell in the top bar shows open incidents. The sun / moon button switches between the light **Zen** theme and the **Dark** theme.
+Press **Ctrl + K** (**⌘K** on a Mac) anywhere to jump to a cluster, a page or **a tab of any cluster** — type several words to narrow it ("prod security" → *k8s-prod › Security*). What you opened last is listed first (**Recent**); actions include **Today's focus** and switching the theme. The bell in the top bar shows open incidents. The sun / moon button switches between the light **Zen** theme and the **Dark** theme.
 
 ---
 
@@ -99,7 +99,7 @@ Open a cluster. The buttons at the top act on the whole cluster; the tabs hold t
 
 | Tab | |
 |---|---|
-| Overview | Version, nodes, health score, live CPU / memory / disk |
+| Overview | Cluster Pulse (live map of nodes and pods, the weather, the heartbeat line), Today's focus, health score, Change timeline (Pro), version, nodes |
 | Explorer | Every resource, YAML, logs, events, topology, timeline |
 | Apps | Helm releases and day-2 operations (see [Shipping apps](#10-shipping-apps)) |
 | GitOps | Argo CD and Flux apps |
@@ -113,6 +113,22 @@ Open a cluster. The buttons at the top act on the whole cluster; the tabs hold t
 - **Scale:** add workers. **Upgrade:** one minor version at a time, to its newest patch (or a newer patch of the version you run), after a safety check (removed APIs, version skew, disruption budgets) and an automatic etcd snapshot. New Kubernetes versions and patches are found upstream every 12 hours: they appear in the wizard and under Upgrade, in the top bar's ✦ menu, and as an alert once per version.
 - **Resume:** a stopped install continues; finished steps are skipped.
 - **Remove:** removes the cluster from KubeEZ only — the cluster keeps running.
+
+---
+
+### The Overview: Pulse, Today's focus, Change timeline
+
+**Cluster Pulse** (top of the Overview, every plan) — the cluster at a glance, refreshed every 15 seconds:
+- **The weather** sums it up: ☀️ **Clear** (all fine), ⛅ **Cloudy** (watch it: a node above 90 % CPU or memory, pods starting, critical vulnerabilities), 🌧️ **Rain** (pods crashing or an open incident), ⛈️ **Storm** (a node not ready, or 3+ open incidents). The line under it says why.
+- **Running · Starting · Crashing · Restarts** — the pod counts.
+- **The heartbeat line** — the nodes' average CPU (blue) and memory (pink) while the page is open; hover for the values at a time. Needs metrics-server (Add-ons).
+- **The node map** — one card per node (crown = control-plane) with CPU and memory bars; every small square is a pod: green running, amber starting, red (blinking) crashing, grey a finished job. **Only problems** and the namespace list narrow it; click a square for the pod, why it fails and **Logs & events** (opens the Explorer). Pods no node could take are shown under **Waiting for a node**.
+
+**Today's focus** (every plan) — the few things to do first, from every tab: nodes down and crashing pods (live), open incidents, critical vulnerabilities (and how many an update fixes), certificates expiring or failing, serious Explorer findings, and a waiting Kubernetes upgrade (amber when your version is out of support). Red **Now** first, then amber **Soon**, blue **Plan**; the top 3 are shown. **Fix it** opens the place where it is fixed. Vulnerabilities count once the Security tab (or the 15-minute badge check) has read the cluster.
+
+**Change timeline** (Pro) — "what changed?", newest first, grouped by day, for 24 h, 72 h or 7 days: changes made in KubeEZ and who made them (deploys, upgrades, scans, settings — shown to roles that may read the audit trail: admin, auditor), incidents and when they were resolved, Kubernetes warning events (back-offs, failed mounts, evictions — Kubernetes keeps these about an hour) and days when critical vulnerabilities went up or down. Click a kind to hide it. Something broke? Look at what changed just before.
+
+Members limited to some namespaces see only their pods, events and incidents in all three.
 
 ---
 

@@ -83,7 +83,11 @@ export function correctVersionPath(s, current, targetMinor) {
     return { ...s, currentVersion: cur, verdict, blockers, openChecks, summary: { ...s.summary, blocked: Math.max(0, (s.summary.blocked || 0) - (s.blockers.length - blockers.length ? 1 : 0)) } }
 }
 
+const lastHealth = new Map()   // clusterId → { at, value } (Today's focus reads it, no extra call)
 export async function clusterHealth(cluster, user) {
     const a = await explorerApi(cluster, user, '/api/audit', { timeoutMs: 60000 })
-    return summarizeAudit(a, cluster.id)
+    const value = summarizeAudit(a, cluster.id)
+    lastHealth.set(cluster.id, { at: Date.now(), value })
+    return value
 }
+export const lastClusterHealth = (clusterId) => lastHealth.get(clusterId) || null
