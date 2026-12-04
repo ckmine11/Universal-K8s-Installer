@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed — a workload never scanned; downloads with old data
+- prod: kubeez-explorer (radar) was never scanned: its scan job failed at once with "open trivy.yaml: permission denied" — with "images on the nodes" the scan runs as root inside the workload's image with every capability dropped, and radar's working directory is not root's. The scan now keeps **DAC_READ_SEARCH** (read any file; still read-only, no DAC_OVERRIDE). Apply the Trivy settings again to get it.
+- **Scan errors in the last 3 hours** in Scan progress, from the operator's log — the operator deletes a failed scan job at once, so "Failed" showed 0 while scans failed. Known errors come with their fix.
+- **Downloads** (Excel, CSV, PDF) always read the cluster fresh (no 2-minute cache, no other server process's cache), are never cached by the browser (no-store), and the file name has the time (…-2026-12-04-1230.xlsx).
+
 ### Added — downloads with structure; retry a skipped workload; node CIS checks on closed networks
 - **Excel workbook** (`GET …/security/report.xlsx`, free; dependency-free writer `utils/xlsx.js`): Summary, Fix first, Vulnerabilities, Images, Misconfigurations, RBAC, Secrets — worst first, severity colours, frozen header with filters, column widths.
 - **CSV**: readable headers (Namespace, Severity, CVE, Fixed in …), worst first.

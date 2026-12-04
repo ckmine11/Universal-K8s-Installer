@@ -74,11 +74,13 @@ router.get('/:id/security', requirePermission('security:view'), async (req, res)
 async function fullSummary(req, res) {
     const cluster = await visibleCluster(req, res)
     if (!cluster) return null
-    const r = await withTimeout(readSecurity(cluster), 160e3, 'The cluster did not answer in time')
+    // a file is always read fresh from the cluster (the page may be minutes old; another server process has its own cache)
+    const r = await withTimeout(readSecurity(cluster, { fresh: true }), 160e3, 'The cluster did not answer in time')
+    res.setHeader('Cache-Control', 'no-store')
     const match = matcherFor(req.user, cluster)
     return { cluster, r, match, s: summarizeSecurity(r, { match, maxVulns: Infinity, maxCves: Infinity, addonNamespaces: ADDON_NAMESPACES }) }
 }
-const fileName = (cluster, what, ext) => `kubeez-${what}-${String(cluster.clusterName || cluster.id).replace(/[^A-Za-z0-9._-]/g, '_')}-${new Date().toISOString().slice(0, 10)}.${ext}`
+const fileName = (cluster, what, ext) => `kubeez-${what}-${String(cluster.clusterName || cluster.id).replace(/[^A-Za-z0-9._-]/g, '_')}-${new Date().toISOString().slice(0, 16).replace(':', '').replace('T', '-')}.${ext}`
 
 // CSV per kind: vulnerabilities | images | misconfigurations | rbac | secrets
 router.get('/:id/security/export.csv', requirePermission('security:view'), async (req, res) => {

@@ -122,6 +122,23 @@ export function ScanProgress({ clusterId, watch, canInstall, onRescan }) {
                             </div>
                         )}
 
+                        {p.errors?.length > 0 && (
+                            <div className="rounded-lg border border-red-400/25 bg-red-500/[0.05] p-2.5">
+                                <p className="mb-1 flex items-center gap-1.5 font-semibold text-red-200"><AlertTriangle className="w-3.5 h-3.5" />Scan errors in the last 3 hours</p>
+                                <p className="mb-1.5 text-[11px] text-slate-400">The operator deletes a failed scan job at once and does not retry it — its error is kept here from the operator's log.</p>
+                                <div className="space-y-1">
+                                    {p.errors.map(e => (
+                                        <div key={`${e.container}|${e.message}`} className="rounded bg-black/20 px-2 py-1.5">
+                                            <p className="text-[11px] text-slate-200"><span className="font-mono text-red-200">{e.container || 'scan'}</span> · {e.count}× · last {e.at ? new Date(e.at).toLocaleTimeString() : '—'}</p>
+                                            <p className="font-mono text-[11px] text-slate-400 break-all">{e.message}</p>
+                                            {/permission denied/i.test(e.message) && <p className="mt-0.5 text-[11px] text-amber-200">Fix: Add-ons → Trivy Operator → Settings → Apply (KubeEZ now lets the scan read every file of the image), then Scan this namespace.</p>}
+                                            {/TLS|tls:|x509|connection refused|timeout/i.test(e.message) && <p className="mt-0.5 text-[11px] text-amber-200">Fix: a network problem — run Test the network and apply its settings.</p>}
+                                        </div>
+                                    ))}
+                                </div>
+                            </div>
+                        )}
+
                         {p.recent.length > 0 && (
                             <div>
                                 <p className="mb-1 text-[10px] font-semibold uppercase tracking-wider text-slate-500">Finished in the last 3 hours</p>

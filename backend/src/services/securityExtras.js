@@ -28,6 +28,8 @@ echo '==P:REPORTS=='
 kubectl get vulnerabilityreports -A --request-timeout=20s -o jsonpath='${range('{.metadata.namespace}', L('kind'), L('name'), '{.report.updateTimestamp}', '{.report.summary.criticalCount}', '{.report.summary.highCount}', '{.report.artifact.repository}:{.report.artifact.tag}')}' 2>/dev/null | head -c 600000
 echo '==P:JOBS=='
 [ -n "$OP" ] && kubectl -n "$OP" get pods -l app.kubernetes.io/managed-by=trivy-operator --request-timeout=20s -o jsonpath='${range('{.metadata.name}', L('kind'), L('name'), L('namespace'), '{.status.phase}', '{.spec.nodeName}', '{.status.startTime}', '{.metadata.creationTimestamp}', '{.status.initContainerStatuses[*].state.waiting.reason}{.status.containerStatuses[*].state.waiting.reason}', '{.status.containerStatuses[*].state.terminated.reason}', '{.status.conditions[?(@.type=="PodScheduled")].message}')}' 2>/dev/null | head -c 200000
+echo '==P:ERRS=='
+[ -n "$OP" ] && kubectl -n "$OP" logs deploy/trivy-operator --since=3h --request-timeout=20s 2>/dev/null | grep -F '"Scan job container"' | tail -40 | cut -c1-2500
 echo '==P:END=='
 `
 
@@ -85,6 +87,20 @@ export function parseProgress(out, { now = Date.now(), match = null } = {}) {
     const waiting = [...workloads.values()].filter(w => !reports.has(w.key) && !busy.has(w.key)).map(({ key, ...w }) => w)
     const recent = [...reports.values()].filter(r => r.updatedAt && now - Date.parse(r.updatedAt) < 3 * 3600e3)
         .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)).slice(0, 30).map(({ key, ...r }) => ({ ...r, seconds: age(r.updatedAt, now) }))
+    // failed scan jobs are deleted by the operator at once — their errors stay in its log
+    const errs = new Map()
+    for (const l of s.ERRS || []) {
+        const g = (k) => new RegExp(`"${k}":"((?:[^"\\\\]|\\\\.)*)"`).exec(l)?.[1] || ''
+        const raw = g('status\\.message').replace(/\\t/g, ' ').replace(/\\n/g, ' ').replace(/\\"/g, '"')
+        const message = raw.replace(/\d{4}-\d\d-\d\dT[\d:.]+Z\s*/g, '').replace(/^\s*FATAL\s+(Fatal error\s+)?/, '').trim().slice(0, 400)
+        const container = g('container')
+        if (!message) continue
+        const k = `${container}|${message}`
+        const e = errs.get(k) || { container, message, count: 0, at: null, job: g('job') }
+        e.count++; e.at = g('ts') || e.at
+        errs.set(k, e)
+    }
+    const errors = [...errs.values()].sort((a, b) => String(b.at).localeCompare(String(a.at))).slice(0, 20)
     const count = (st) => jobs.filter(j => j.state === st).length
     return {
         operator: op, total: workloads.size, scanned: scanned.length,
@@ -93,7 +109,7 @@ export function parseProgress(out, { now = Date.now(), match = null } = {}) {
         counts: { scanning: count('scanning'), queued: count('queued'), failed: count('failed'), waiting: waiting.length },
         jobs: jobs.filter(j => j.state !== 'done').sort((a, b) => ['scanning', 'queued', 'failed'].indexOf(a.state) - ['scanning', 'queued', 'failed'].indexOf(b.state) || (b.seconds || 0) - (a.seconds || 0)).slice(0, 60),
         waiting: waiting.slice(0, 60), waitingCount: waiting.length,
-        recent,
+        recent, errors,
         at: new Date(now).toISOString()
     }
 }

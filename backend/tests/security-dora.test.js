@@ -408,7 +408,7 @@ describe('API: who sees security and DORA', () => {
     test('exports: CSV for every plan (only the member\'s namespaces), the PDF report on Pro', async () => {
         const raw = async (who, p) => { const r = await fetch(base + p, { headers: { 'x-test-user': who } }); return { status: r.status, type: r.headers.get('content-type'), disp: r.headers.get('content-disposition'), buf: Buffer.from(await r.arrayBuffer()) } }
         const v = await raw('viewer', '/api/clusters/s1/security/export.csv?kind=vulnerabilities')
-        assert.equal(v.status, 200); assert.match(v.type, /text\/csv/); assert.match(v.disp, /attachment; filename="kubeez-security-vulnerabilities-prod-\d{4}-\d\d-\d\d\.csv"/)
+        assert.equal(v.status, 200); assert.match(v.type, /text\/csv/); assert.match(v.disp, /attachment; filename="kubeez-security-vulnerabilities-prod-\d{4}-\d\d-\d\d-\d{4}\.csv"/)
         const text = v.buf.toString('utf8')
         assert.match(text, /^﻿Namespace,Kind,Workload,Container,Image,Severity,CVE/)
         assert.match(text, /"shop","Deployment","web","web","nginx:1\.25","HIGH","CVE-2026-2","7\.5","libssl3","3\.0\.1","3\.0\.9"/)

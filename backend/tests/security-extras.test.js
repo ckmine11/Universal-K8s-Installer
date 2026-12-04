@@ -32,6 +32,8 @@ describe('live scan progress', () => {
         T('scan-vulnerabilityreport-1-z', 'StatefulSet', 'db', 'shop', 'Running', 'node1', '2026-12-04T09:59:00Z', '2026-12-04T09:58:50Z', '', '', ''),
         T('scan-vulnerabilityreport-2-z', 'DaemonSet', 'agent', 'team', 'Pending', '', '', '2026-12-04T09:59:30Z', '', '', '0/3 nodes are available: Insufficient memory'),
         T('scan-vulnerabilityreport-3-z', 'ReplicaSet', 'old', 'team', 'Failed', 'node2', '2026-12-04T09:40:00Z', '', '', 'Error', ''),
+        '==P:ERRS==',
+        String.raw`{"level":"error","ts":"2026-12-04T09:06:28Z","msg":"Scan job container","job":"trivy-system/scan-vulnerabilityreport-64c","container":"radar","status.message":"2026-12-04T09:06:25Z\tFATAL\tFatal error\tconfig file \"trivy.yaml\" loading error: open trivy.yaml: permission denied\n","stacktrace":"x"}`,
         '==P:END=='
     ].join('\n')
 
@@ -49,6 +51,7 @@ describe('live scan progress', () => {
         const web = p.recent.find(r => r.name === 'web-7d9')
         assert.equal(web.critical, 2); assert.equal(web.high, 6); assert.deepEqual(web.images, ['nginx:1.25', 'busybox:1.36']); assert.equal(web.seconds, 540)
         assert.equal(p.recent.some(r => r.name === 'etcd-master'), false, 'older than 3 hours')
+        assert.deepEqual(p.errors.map(e => [e.container, e.message, e.count]), [['radar', 'config file "trivy.yaml" loading error: open trivy.yaml: permission denied', 1]])
     })
     test('namespace-limited members see only theirs; a broken read says so', () => {
         const p = x.parseProgress(out, { now, match: (ns) => ns === 'team' })

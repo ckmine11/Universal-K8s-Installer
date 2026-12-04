@@ -284,7 +284,8 @@ function HowItWorks() {
 
 // download a file from the API (cookies go along), with the server's file name
 async function download(url, fallback) {
-    const res = await apiFetch(url)
+    // never from the browser's cache: a file is the cluster's state right now
+    const res = await apiFetch(url, { cache: 'no-store' })
     if (!res.ok) { const d = await res.json().catch(() => ({})); throw new Error(d.error || `Download failed (${res.status})`) }
     const blob = await res.blob()
     const name = /filename="([^"]+)"/.exec(res.headers.get('content-disposition') || '')?.[1] || fallback

@@ -103,7 +103,9 @@ export function imageSourceValues(s) {
     if (s.imageSource !== 'node') return {}
     return {
         trivy: { command: 'filesystem' },
-        trivyOperator: { scanJobPodTemplateContainerSecurityContext: { allowPrivilegeEscalation: false, capabilities: { drop: ['ALL'] }, privileged: false, readOnlyRootFilesystem: true, runAsUser: 0 } }
+        // root reads the files of the image whoever owns them (prod: radar's working directory
+        // is not root's — "open trivy.yaml: permission denied"); read-only: DAC_READ_SEARCH, not DAC_OVERRIDE
+        trivyOperator: { scanJobPodTemplateContainerSecurityContext: { allowPrivilegeEscalation: false, capabilities: { drop: ['ALL'], add: ['DAC_READ_SEARCH'] }, privileged: false, readOnlyRootFilesystem: true, runAsUser: 0 } }
     }
 }
 
