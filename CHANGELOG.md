@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed — Apps drift for charts that put an object in another namespace
+- prod: Apps → Drift showed an error for metrics-server ("the namespace from the provided object \"kube-system\" does not match the namespace \"metrics-server\"") — its chart puts a RoleBinding in kube-system and the drift check ran kubectl diff -n <release namespace> on the whole manifest. Objects that name their own namespace are now diffed without -n, the rest with it.
+
 ### Fixed — downloads had only critical / high; a PDF of every list
 - prod: the page showed 2034 vulnerabilities (8 critical, 63 high, 1769 medium, 194 low) but the vulnerabilities CSV had 66 rows: the cluster read lists only critical / high one by one (to keep the page fast). Every download now does a **full read** (FULL_SECURITY_SCRIPT: every severity, misconfiguration checks of every severity, no 20-checks limit, never cached) — Excel, CSV and PDF carry all of it; the page and its numbers are unchanged.
 - **PDF of every list** (Pro): Vulnerabilities, Images, Misconfigurations, RBAC, Secrets as a landscape table, worst first, severity in colour, header repeated on every page (`GET …/security/export.pdf?kind=`), and **Compliance as PDF** (`…/security/compliance?format=pdf`). Download menu: CSV and PDF next to each list.

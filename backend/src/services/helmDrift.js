@@ -28,7 +28,13 @@ export function driftScript(releases) {
                 `echo '==KZDRIFT:${id}=='`,
                 `if HELM get manifest ${q(r.name)} -n ${q(r.namespace)} > "$T" 2>"$D"; then`,
                 `  echo '==KZSCALED=='; ${KUBECTL} get hpa -n ${q(r.namespace)} -o jsonpath='{range .items[*]}{.spec.scaleTargetRef.kind}/{.spec.scaleTargetRef.name}{"\\n"}{end}' --request-timeout=20s 2>/dev/null`,
-                `  echo '==KZDIFF=='; ${KUBECTL} diff --server-side --force-conflicts --field-manager=kubeez-drift -n ${q(r.namespace)} -f "$T" > "$D" 2>&1; RC=$?; head -c 200000 "$D"; echo; echo "==KZRC:$RC=="`,
+                // objects that name their own namespace (metrics-server puts a RoleBinding in kube-system)
+                // are diffed without -n: kubectl refuses an object whose namespace differs from -n
+                `  rm -f "$T.own" "$T.rel"; awk -v A="$T.own" -v B="$T.rel" 'function flush(){ if (doc != "") { f = (doc ~ /\\n  namespace: /) ? A : B; printf "---\\n%s", doc >> f } doc = "" } /^---/ { flush(); next } { doc = doc $0 "\\n" } END { flush() }' "$T"`,
+                `  echo '==KZDIFF=='; : > "$D"; RC=0`,
+                `  if [ -s "$T.rel" ]; then ${KUBECTL} diff --server-side --force-conflicts --field-manager=kubeez-drift -n ${q(r.namespace)} -f "$T.rel" >> "$D" 2>&1; R=$?; [ $R -gt $RC ] && RC=$R; fi`,
+                `  if [ -s "$T.own" ]; then ${KUBECTL} diff --server-side --force-conflicts --field-manager=kubeez-drift -f "$T.own" >> "$D" 2>&1; R=$?; [ $R -gt $RC ] && RC=$R; fi`,
+                `  rm -f "$T.own" "$T.rel"; head -c 200000 "$D"; echo; echo "==KZRC:$RC=="`,
                 `else echo '==KZERR=='; head -c 400 "$D"; echo; fi`
             ].join('\n')
         }),
