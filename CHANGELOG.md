@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added — security: live scan progress, trend, compliance, vulnerable image policy, weekly report
+- **Scan progress** (live): every Trivy scan job — scanning / queued / failed, workload, node, run time, the reason it waits or failed — workloads without a report, and the results of the last 3 hours; X of Y workloads scanned. Every 5 s while scans run. `GET /api/clusters/:id/security/progress` (cached 4 s).
+- **Trend**: one point a day per cluster (hourly watch + every whole-cluster read, 400 days) — chart with hover and table, change in 7 / 30 days. `GET …/security/trend?days=`.
+- **Kubernetes compliance** (Pro, `securityCompliance`): the Trivy Operator's ClusterComplianceReports (NSA, PSS baseline / restricted, CIS) with controls and CSV. `GET …/security/compliance`.
+- **Vulnerable image policy** (Pro, `cvePolicy`, Kyverno): a ValidatingPolicy `kubeez-block-vulnerable-images`, Audit or Enforce, critical or critical+high, fixable only, allow-list; refreshed hourly when the list changes. Only newly introduced images: controller-made pods are not checked, updates keeping an image pass. `PUT …/security/policy`.
+- **Weekly security report** (Pro, `securityWeekly`): weekday / hour in server time, to the alert channels (new event `security_report`), "Send one now". `PUT …/security/weekly`, `POST …/security/weekly/send`.
+- The How it works box covers all of it.
+
 ### Added — Scan now, and How it works on the Security page
 - **Scan now** (operators and admins; Free and Pro): whole cluster or one namespace — the reports there are deleted, leftover scan jobs cleared and the Trivy Operator restarted, so it scans again (it never retries a failed scan by itself). The page reads again every 30 s for 15 min; the last scan (when, who, what) is shown; a second one within 2 min answers 429; namespace-limited members scan only their namespaces; audit-logged as security.rescan. `POST /api/clusters/:id/security/rescan { namespace? }`.
 - **How it works** box: install → automatic scans → reading the views → fixing → sharing → company networks, in the page itself.

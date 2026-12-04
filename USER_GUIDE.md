@@ -277,6 +277,16 @@ How to fix: **a vulnerable image** → a newer tag (or rebuild on an updated bas
 
 **On-premises networks.** By default KubeEZ runs its own **database server** in the cluster (`kubeez-trivy-db`): it alone downloads Trivy's CVE database and the scans ask it. Under Trivy Operator → Settings → **Database & network**: **HTTPS proxy** (+ No proxy for), **Company CA certificate** (TLS inspection, "x509 … unknown authority"), **Classic TLS handshake** (firewalls that break the newer handshake — "tls: internal error" while curl on a node works), **Download from the node's network** (pods cannot get out), **your registry** (a copy made with `oras copy`), **delivered by KubeEZ** (the cluster cannot reach the registries — e.g. a firewall breaking TLS 1.3 — but reaches KubeEZ: KubeEZ downloads the database and the cluster loads it from KubeEZ every 12 hours), or **a database file** on your network for air-gapped clusters (`db.tar.gz` from `oras pull ghcr.io/aquasecurity/trivy-db:2`).
 
+**Scan progress** (live): every scan job with its workload, node, run time and why it waits or failed; workloads not scanned yet; results of the last 3 hours with their critical / high count. Every 5 s while scans run.
+
+**Trend**: critical / high per day (30 / 90 / 365 days) and the change in 7 / 30 days, recorded by KubeEZ once a day.
+
+**Kubernetes compliance** (Pro): the Trivy Operator's NSA / CISA, Pod Security Standards and CIS reports — score per framework, every control, CSV.
+
+**Vulnerable image policy** (Pro, needs the Kyverno add-on): Audit or Enforce; Kyverno reports or refuses a Deployment / StatefulSet / DaemonSet / pod that brings in an image with critical (or high) vulnerabilities with a fix. KubeEZ keeps the image list current every hour. Running workloads keep running and restarting — only newly introduced images are checked. Accepted images can be allowed.
+
+**Weekly security report** (Pro): weekday + hour (server time), sent to the alert channels; "Send one now" to try it.
+
 **Scan now** (Security page, operators and admins): scans run by themselves (new workloads within minutes, every image every 24 hours); Scan now starts a round yourself for the whole cluster or one namespace — the current reports there are removed, the old scan jobs cleared and the Trivy Operator restarted, and new results arrive in 5–15 minutes (the page refreshes itself). Download a CSV / PDF first if you need the old results. The **How it works** box on the page explains the whole flow.
 
 **Test the network** (Security page, operators and admins): two short-lived pods (pod and node network) try mirror.gcr.io, ghcr.io (and yours) with the normal and the classic TLS handshake, using the same Trivy the scans use; nothing is downloaded. A table shows what works and why the rest fails, KubeEZ recommends the settings, and **Apply these Trivy settings** applies them.

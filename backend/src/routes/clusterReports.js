@@ -10,6 +10,8 @@ import { testScript, parseTest, recommend, validateDb } from '../config/addons/t
 import { randomBytes } from 'crypto'
 import { relayUrl } from '../services/trivyDbRelay.js'
 import { securityCsv, securityPdf, CSV_KINDS } from '../services/securityReport.js'
+import { PROGRESS_SCRIPT, parseProgress, recordTrend, trendOf, COMPLIANCE_SCRIPT, parseCompliance, securitySettings, validatePolicy, validateWeekly, syncPolicy, sendWeekly } from '../services/securityExtras.js'
+import { notifier } from '../services/notifier.js'
 import { addonSettingsStore } from '../services/addonSettings.js'
 import { auditLog } from '../services/auditLog.js'
 import { HELM_ADDONS } from '../config/helmAddons.js'
@@ -26,6 +28,10 @@ import { badgeSeen } from '../services/badgeSeen.js'
 //   GET /:id/security/report.pdf         the security report as PDF (Pro)
 //   POST /:id/security/network-test      can the cluster get Trivy's CVE database, and how? → job; GET …/:testId
 //   POST /:id/security/rescan { namespace? }   scan now: the reports are deleted, the operator scans again
+//   GET /:id/security/progress           live: scans running / queued / failed, workloads waiting, done recently
+//   GET /:id/security/trend?days=        one point a day: critical, high, fixable … and the change in 7 / 30 days
+//   GET /:id/security/compliance[?format=csv]   Trivy's NSA / Pod Security / CIS reports (Pro)
+//   GET /:id/security/automation; PUT …/policy (Pro); PUT …/weekly, POST …/weekly/send (Pro)
 //   GET /:id/dora?days=&platform=1   DORA delivery metrics
 //   GET /:id/badges            sidebar counts (critical CVEs, certificates needing attention) not seen yet, from the last reads
 //   POST /:id/badges/seen      { kind } — the person opened that tab: what is there now counts as seen
@@ -57,7 +63,9 @@ router.get('/:id/security', requirePermission('security:view'), async (req, res)
     try {
         const r = await withTimeout(readSecurity(cluster, { fresh: req.query.fresh === '1' }), 160e3, 'The cluster did not answer in time')
         const match = matcherFor(req.user, cluster)
-        res.json({ ...summarizeSecurity(r, { match, addonNamespaces: ADDON_NAMESPACES }), at: r.at, limited: !!match, scanner: { settings: scannerSettings(cluster), rescanHours: 24, lastRescan: rescans.get(cluster.id) || null } })
+        const summary = summarizeSecurity(r, { match, addonNamespaces: ADDON_NAMESPACES })
+        if (!match && r.tools?.vulnerabilities?.state !== 'missing') try { recordTrend(cluster.id, summary) } catch { /* the trend is a side note */ }
+        res.json({ ...summary, at: r.at, limited: !!match, scanner: { settings: scannerSettings(cluster), rescanHours: 24, lastRescan: rescans.get(cluster.id) || null } })
     } catch (e) { fail(res, e) }
 })
 
@@ -159,6 +167,92 @@ router.post('/:id/security/rescan', requirePermission('addon:install'), async (r
         forgetSecurity(cluster.id)
         auditLog.record({ orgId: req.user.orgId, actor: req.user, ip: req.ip, action: 'security.rescan', target: { clusterId: cluster.id, clusterName: cluster.clusterName }, detail: `${namespace ? `namespace ${namespace}` : 'whole cluster'}: ${reports} reports, ${r.jobs} scan jobs` })
         res.json(entry)
+    } catch (e) { fail(res, e) }
+})
+
+// ── Live scan progress: what is scanned now, waiting, failed, done (short read, cached 4 s) ──
+const progressCache = new Map()   // clusterId → { at, out }
+router.get('/:id/security/progress', requirePermission('security:view'), async (req, res) => {
+    const cluster = await visibleCluster(req, res)
+    if (!cluster) return
+    try {
+        let hit = progressCache.get(cluster.id)
+        if (!hit || Date.now() - hit.at > 4000) {
+            hit = { at: Date.now(), out: (await withTimeout(runOnCluster(cluster, PROGRESS_SCRIPT, { timeoutMs: 60e3 }), 70e3, 'The cluster did not answer in time'))?.stdout }
+            progressCache.set(cluster.id, hit)
+        }
+        res.json({ ...parseProgress(hit.out, { match: matcherFor(req.user, cluster) }), lastRescan: rescans.get(cluster.id) || null })
+    } catch (e) { fail(res, e) }
+})
+
+// ── Trend: one point a day (recorded by the hourly watch and by every whole-cluster read) ──
+router.get('/:id/security/trend', requirePermission('security:view'), async (req, res) => {
+    const cluster = await visibleCluster(req, res)
+    if (!cluster) return
+    if (matcherFor(req.user, cluster)) return res.status(403).json({ error: 'The trend covers the whole cluster — it is not shown to members limited to some namespaces.' })
+    res.json(trendOf(cluster.id, Math.min(400, Math.max(7, Number(req.query.days) || 90))))
+})
+
+// ── Compliance: the Trivy Operator's ClusterComplianceReports (Pro) ──
+const complianceCache = new Map()
+router.get('/:id/security/compliance', requireFeature('securityCompliance'), requirePermission('security:view'), async (req, res) => {
+    const cluster = await visibleCluster(req, res)
+    if (!cluster) return
+    try {
+        let hit = complianceCache.get(cluster.id)
+        if (!hit || req.query.fresh === '1' || Date.now() - hit.at > 5 * 60e3) {
+            hit = { at: Date.now(), value: parseCompliance((await withTimeout(runOnCluster(cluster, COMPLIANCE_SCRIPT, { timeoutMs: 60e3 }), 70e3, 'The cluster did not answer in time'))?.stdout) }
+            complianceCache.set(cluster.id, hit)
+        }
+        if (req.query.format === 'csv') {
+            const q = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`
+            const rows = [['Framework', 'Control', 'Name', 'Severity', 'Failed checks', 'Status'].map(q).join(',')]
+            for (const r of hit.value.reports) for (const c of r.controls) rows.push([r.title, c.id, c.name, c.severity, c.failed, c.failed ? 'FAIL' : 'PASS'].map(q).join(','))
+            res.setHeader('Content-Type', 'text/csv; charset=utf-8')
+            res.setHeader('Content-Disposition', `attachment; filename="${fileName(cluster, 'compliance', 'csv')}"`)
+            return res.send('﻿' + rows.join('\r\n'))
+        }
+        res.json({ ...hit.value, at: new Date(hit.at).toISOString() })
+    } catch (e) { fail(res, e) }
+})
+
+// ── Vulnerable image policy (Kyverno) and the weekly report: settings per cluster ──
+const policyView = (cluster) => { const s = securitySettings.get(cluster.id); return { policy: s.policy, weekly: s.weekly, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone } }
+router.get('/:id/security/automation', requirePermission('security:view'), async (req, res) => {
+    const cluster = await visibleCluster(req, res)
+    if (cluster) res.json(policyView(cluster))
+})
+router.put('/:id/security/policy', requireFeature('cvePolicy'), requirePermission('addon:install'), async (req, res) => {
+    const cluster = await visibleCluster(req, res)
+    if (!cluster) return
+    if (matcherFor(req.user, cluster)) return res.status(403).json({ error: 'The image policy covers the whole cluster — ask an admin.' })
+    try {
+        const p = validatePolicy(req.body)
+        securitySettings.set(cluster.id, 'policy', { ...p, by: req.user.username, updatedAt: new Date().toISOString() })
+        const summary = summarizeSecurity(await withTimeout(readSecurity(cluster), 160e3, 'The cluster did not answer in time'))
+        const applied = await syncPolicy(cluster, summary, runOnCluster, { force: true })
+        auditLog.record({ orgId: req.user.orgId, actor: req.user, ip: req.ip, action: 'security.policy', target: { clusterId: cluster.id, clusterName: cluster.clusterName }, detail: `${p.mode} · ${p.severity}${p.fixableOnly ? ' with a fix' : ''} · ${applied.images} images${applied.ok ? '' : ` — failed: ${applied.message}`}` })
+        res.status(applied.ok ? 200 : 502).json({ ...policyView(cluster), error: applied.ok ? undefined : applied.message })
+    } catch (e) { fail(res, e) }
+})
+router.put('/:id/security/weekly', requireFeature('securityWeekly'), requirePermission('addon:install'), async (req, res) => {
+    const cluster = await visibleCluster(req, res)
+    if (!cluster) return
+    try {
+        const w = validateWeekly(req.body)
+        securitySettings.set(cluster.id, 'weekly', { ...w, by: req.user.username })
+        auditLog.record({ orgId: req.user.orgId, actor: req.user, ip: req.ip, action: 'security.weekly', target: { clusterId: cluster.id, clusterName: cluster.clusterName }, detail: w.on ? `day ${w.day} at ${w.hour}:00` : 'off' })
+        res.json(policyView(cluster))
+    } catch (e) { fail(res, e) }
+})
+router.post('/:id/security/weekly/send', requireFeature('securityWeekly'), requirePermission('addon:install'), async (req, res) => {
+    const cluster = await visibleCluster(req, res)
+    if (!cluster) return
+    try {
+        const summary = summarizeSecurity(await withTimeout(readSecurity(cluster), 160e3, 'The cluster did not answer in time'))
+        recordTrend(cluster.id, summary)
+        const r = await sendWeekly(cluster, summary, { run: runOnCluster, notify: (ev) => notifier.emit(cluster.orgId || req.user.orgId, ev) })
+        res.json({ sent: true, ...r })
     } catch (e) { fail(res, e) }
 })
 

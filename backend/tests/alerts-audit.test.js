@@ -176,6 +176,14 @@ test('compliance: a control that got worse since the last scan is announced', as
     assert.ok(await arrived('compliance_regression', /TIME-1 .*pass → fail.*80 → 70/))
 })
 
+test('weekly security report: sent to the channels', async () => {
+    const { sendWeekly } = await import('../src/services/securityExtras.js')
+    const { notifier } = await import('../src/services/notifier.js')
+    const s = { totals: { critical: 2, high: 5, medium: 0, low: 0, fixableCves: 4, cves: 7, images: 3 }, misconfig: { workloads: 0 }, rbacTotals: { roles: 0 }, secrets: [], fixFirst: [], tools: {} }
+    await sendWeekly(cluster, s, { run: async () => ({ stdout: '' }), notify: (ev) => notifier.emit(cluster.orgId, ev) })
+    assert.ok(await arrived('security_report', /Weekly security report .*2 critical, 5 high/))
+})
+
 test('terminal access: an operator waiting for approval is announced to the admins', async () => {
     const { terminalAccess, announceRequest } = await import('../src/services/terminalAccess.js')
     const g = terminalAccess.request({ id: 'u-op', username: 'ravi', role: 'operator', orgId: ORG }, cluster, { reason: 'check disk on node 2', minutes: 30 })

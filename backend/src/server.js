@@ -105,6 +105,7 @@ import { k8sReleases } from './services/k8sReleases.js'
 import { startAutoRollback } from './services/autoRollback.js'
 import { startHibernateSchedules } from './services/hibernateSchedule.js'
 import { startCveAlerts } from './services/cveAlerts.js'
+import { startSecurityWatch } from './services/securityExtras.js'
 import { startPreviewSweeper } from './services/previews.js'
 import { startHelmDriftAlerts } from './services/helmDrift.js'
 import { startCertAlerts } from './services/certManager.js'
@@ -661,6 +662,7 @@ server.listen(PORT, () => {
     startConnectionChecks()       // imported clusters: still reachable? (every 5 minutes)
     lockDownServerFiles(DATA_DIR) // scripts for imported clusters run sandboxed: KubeEZ's own files stay owner-only
     startAiDigest()               // the daily / weekly AI digest to the alert channels (AI settings)
+    startSecurityWatch().catch(e => console.error(`[SecurityWatch] ${e.message}`))   // trend, image policy, weekly report
     startCveAlerts().catch(e => console.error(`[CveAlerts] ${e.message}`))   // new fixable critical CVEs → alert channels
     startHibernateSchedules().catch(e => console.error(`[HibernateSchedule] ${e.message}`))   // namespaces that sleep and wake on a clock
     startPreviewSweeper().catch(e => console.error(`[Previews] ${e.message}`))   // expired preview environments are removed

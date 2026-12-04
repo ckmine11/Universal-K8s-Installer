@@ -4,6 +4,7 @@ import { ShieldAlert, RefreshCw, Loader2, AlertTriangle, ChevronDown, ChevronRig
 import { apiFetch } from '../../context/AuthContext'
 import ExternalSecretsCard from './ExternalSecretsCard'
 import NetworkTest from './NetworkTest'
+import { ScanProgress, SecurityTrend, TrivyCompliance, SecurityAutomation } from './SecurityExtras'
 import { useFeatures, featureUsable, featureIncluded, featuresKnown } from '../../config/features'
 import ProLock from '../ui/ProLock'
 import { markSeen } from '../../utils/badgeSeen'
@@ -260,6 +261,8 @@ function HowItWorks() {
         ['3. Read the results', 'Fix first = what to do first (critical / high with a fix). Workloads, Images and CVEs = known vulnerabilities in the software inside the images. Misconfigurations = risky settings (root, privileged, no limits). RBAC = roles that give too much. Secrets = passwords / keys left inside images.'],
         ['4. Fix', 'Each finding says how: a newer image tag (change it in your deployment or Helm values, or update the add-on), or a setting to change. After deploying the fix, Scan now (or wait for the next round) to see it gone.'],
         ['5. Share', 'Download → CSV per list (Excel, tickets) for everyone; the PDF report (scanner state, what to fix, every critical / high finding) on Pro.'],
+        ['Watch it live', 'Scan progress shows every scan as it runs: which workload, on which node, for how long, what is queued, what failed and why, and what finished with its critical / high count — live every 5 seconds while scans run.'],
+        ['Track and enforce (below)', 'Trend: critical / high per day, and the change in 7 / 30 days. Kubernetes compliance: NSA, Pod Security Standards, CIS scores per control (Pro). Vulnerable image policy: Kyverno reports or refuses newly deployed vulnerable images (Pro). Weekly report to Slack / email (Pro).'],
         ['Company network / no internet?', 'If the scanner says it cannot download its database: Test the network (below the scanner status) checks proxy, company CA and firewall and gives settings to apply in one click — KubeEZ can deliver the database itself, and scan the images already on the nodes.']
     ]
     return (
@@ -415,6 +418,7 @@ export default function SecurityTab({ clusterId, canInstall, onOpenAddons }) {
                 <HowItWorks />
                 {data && <ScannerHealth data={data} canInstall={canInstall} onOpenAddons={onOpenAddons} />}
                 {data && canInstall && !missing && <ScanNow clusterId={clusterId} data={data} onStarted={() => { setWatchUntil(Date.now() + 15 * 60e3); load(true) }} />}
+                {data && !missing && <ScanProgress clusterId={clusterId} watch={watchUntil > Date.now()} />}
                 {data && canInstall && <NetworkTest clusterId={clusterId} />}
 
                 {missing && (
@@ -539,6 +543,9 @@ export default function SecurityTab({ clusterId, canInstall, onOpenAddons }) {
                     </>
                 )}
             </div>
+            {data && !missing && !data.limited && <SecurityTrend clusterId={clusterId} />}
+            {data && !missing && <TrivyCompliance clusterId={clusterId} />}
+            {data && !missing && <SecurityAutomation clusterId={clusterId} canInstall={canInstall} limited={data.limited} />}
             {featureUsable('externalSecrets') && <ExternalSecretsCard clusterId={clusterId} />}
             {featuresKnown() && featureOn('externalSecrets') && !featureIncluded('externalSecrets') && <ProLock feature="externalSecrets">Whether External Secrets (Vault, AWS, GCP, Azure) are synced into the cluster, and refreshing them.</ProLock>}
         </div>
