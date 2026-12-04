@@ -6,7 +6,7 @@ import { canAccessResource } from '../utils/access.js'
 import { clusterStore } from '../services/clusterStore.js'
 import { incidentDetector } from '../services/incidentDetector.js'
 import { readSecurity, summarizeSecurity, runOnCluster, rescanScript, parseRescan, forgetSecurity, lastSecurity } from '../services/security.js'
-import { readPulse, parsePulse, weatherOf, samplesOf, focusItems, timelineOf } from '../services/clusterPulse.js'
+import { readPulse, parsePulse, weatherOf, samplesOf, focusItems, timelineOf, withCves } from '../services/clusterPulse.js'
 import { lastCerts, limitCerts } from '../services/certManager.js'
 import { lastClusterHealth } from '../services/explorerInsights.js'
 import { testScript, parseTest, recommend, validateDb } from '../config/addons/trivyDb.js'
@@ -352,7 +352,10 @@ router.get('/:id/pulse', requireFeature('clusterPulse'), requirePermission('clus
         const match = matcherFor(req.user, cluster)
         const p = await pulseOf(cluster, match)
         const security = canOn(req.user, 'security:view', cluster) ? lastSecurity(cluster.id)?.value : null
-        const critical = security ? summarizeSecurity(security, { match, maxCves: Infinity }).cves.filter(c => c.severity === 'CRITICAL').length : 0
+        const sum = security ? summarizeSecurity(security, { match, maxCves: Infinity, maxVulns: 0, maxChecks: 0 }) : null
+        const critical = sum ? sum.cves.filter(c => c.severity === 'CRITICAL').length : 0
+        const canon = (i) => String(i).replace(/^(index\.)?docker\.io\//, '').replace(/^library\//, '').replace(/@sha256:.*$/, '')
+        if (sum) withCves(p, new Map(sum.images.filter(i => i.counts?.critical).map(i => [canon(i.image), i.counts.critical])))
         res.json({ ...p, weather: weatherOf(p, { incidents: incidentsOf(req, cluster).length, critical }), samples: samplesOf(cluster.id) })
     } catch (e) { fail(res, e) }
 })

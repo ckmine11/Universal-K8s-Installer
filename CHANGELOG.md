@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added — the node bay (Overview)
+- The node map is now a **node bay** per node (NodeBay.jsx): node chips (worst first, "Waiting for a node" for unscheduled pods), the node's **capacity** — CPU, memory, pods in use against allocatable, with a tick for what the pods requested — and a dashed **slot per pod** (app name, state, CVE chip, restarts; wider for pods requesting ≥12 % of the node). A **Pods panel** lists the node's pods by **risk score** (state, restarts, critical CVEs of its images, missing requests) with the detail of the one picked and what to do. Filters: Needs a look, namespace, Find a pod.
+- The pulse read adds each pod's CPU / memory requests, images and owner name, and each node's pod limit and requested totals; critical CVEs per image come from the last security read (no extra cluster call).
+- Colours: dark charcoal bay with a dashed floor, white bay on Zen; the picked slot follows the accent colour; status colours keep their meaning. Checked at 375, 1024 and 1440 px, dark and Zen, with no sideways scrolling.
+
 ### Fixed — Change timeline full of "badges seen"; Today's focus listed images without a critical CVE
 - prod: 148 of 150 timeline rows were "Ran badges seen" — opening a tab was recorded in the audit trail as a change. The audit trail no longer records it (nor the Explorer's update check), and the timeline drops such older rows (it now reads up to 1000 audit rows before filtering).
 - prod: "1 critical vulnerability" listed three images — images with only fixable high CVEs were included. Only images with a critical CVE are listed now.

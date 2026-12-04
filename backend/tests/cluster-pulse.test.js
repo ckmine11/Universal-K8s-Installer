@@ -1,7 +1,7 @@
 // Cluster Pulse: the live node / pod map, the weather, Today's focus and the Change timeline
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { parsePulse, podState, weatherOf, focusItems, timelineOf, describeAction, cores, bytes, recordSample, samplesOf, PULSE_SCRIPT } from '../src/services/clusterPulse.js'
+import { parsePulse, podRisk, withCves, podState, weatherOf, focusItems, timelineOf, describeAction, cores, bytes, recordSample, samplesOf, PULSE_SCRIPT } from '../src/services/clusterPulse.js'
 
 const T = (...f) => f.join('\t')
 const OUT = [
@@ -132,4 +132,29 @@ test('timeline: looking at a tab or an update check is not a change', () => {
         { at: '2026-12-04T09:02:00Z', action: 'cluster.upgrade', actor: { username: 'ck' } }
     ], since: 0 })
     assert.deepEqual(items.map(i => i.title), ['Cluster upgrade'])
+})
+
+test('bay data: requests per pod and per node, allocatable pods, images, risk', () => {
+    const out = [
+        '==PU:NODES==', T('n1', 'True', '4', '8Gi', 'v1.34.1', '110'),
+        '==PU:CP==', '==PU:TOP==',
+        '==PU:PODS==',
+        T('shop', 'web-1', 'n1', 'Running', 'true true', '0 0', '', 'ReplicaSet', '', '250m 100m', '256Mi 1Gi', 'nginx:1.25 docker.io/library/redis:7', 'web-7d9'),
+        T('shop', 'bad-1', 'n1', 'Running', 'false', '9', 'CrashLoopBackOff', 'ReplicaSet', '', '', '', 'ghcr.io/x/bad:1', 'bad-5c'),
+        T('shop', 'job-1', 'n1', 'Succeeded', 'false', '0', '', 'Job', '', '2', '4Gi', 'busybox', 'job'),
+        '==PU:EVENTS==', '==PU:END=='
+    ].join('\n')
+    const p = parsePulse(out)
+    const [n] = p.nodes
+    assert.equal(n.maxPods, 110)
+    assert.deepEqual(n.requested, { cores: 0.35, memoryGi: 1.3 })   // the finished job does not count
+    const web = n.pods.find(x => x.name === 'web-1'), bad = n.pods.find(x => x.name === 'bad-1')
+    assert.deepEqual(web.requests, { cpu: 0.35, memoryMi: 1280 })
+    assert.deepEqual(web.images, ['nginx:1.25', 'docker.io/library/redis:7'])
+    assert.equal(web.ownerName, 'web-7d9')
+    assert.equal(web.risk, 0)
+    assert.equal(bad.risk, 70 + 18 + 10)   // crashing, 9 restarts, no requests
+    withCves(p, new Map([['nginx:1.25', 1], ['redis:7', 2]]))
+    assert.equal(web.cves, 3); assert.equal(web.risk, 30)
+    assert.equal(podRisk({ state: 'crashing', restarts: 50, cves: 9 }), 100)
 })

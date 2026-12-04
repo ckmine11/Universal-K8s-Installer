@@ -323,7 +323,8 @@ export default function Docs() {
                         <Table head={['', 'What it shows']} rows={[
                             ['Weather', 'Clear (all fine) · Cloudy (busy nodes, pods starting, critical vulnerabilities) · Rain (pods crashing, an open incident) · Storm (a node down, several incidents) — with the reason.'],
                             ['Heartbeat', "The nodes' average CPU (blue) and memory (pink) while the page is open — hover for a moment. Needs metrics-server."],
-                            ['Node map', 'A card per node with CPU / memory bars; each square is a pod — green running, amber starting, red crashing, grey finished. Click one for why it fails and its logs. "Only problems" and the namespace list narrow it.'],
+                            ['Node bay', 'Pick a node: its CPU, memory and pods in use (the tick is what pods requested) and a slot per pod — state, 🔥 critical vulnerabilities, restarts; big pods get wider slots. "Needs a look", the namespace list and "Find a pod" narrow it.'],
+                            ['Pods panel', 'The node\'s pods, most at risk first. Click one for its owner, requests, images, risk score (state, restarts, vulnerabilities, missing requests) and what to do, with its logs one click away.'],
                             ["Today's focus", 'The most urgent things from every tab — crashing pods, nodes down, incidents, critical vulnerabilities, certificates, Explorer findings, a waiting upgrade — with Fix it. Red first; top 3 shown.'],
                             ['Change timeline (Pro)', 'What changed, by day: changes in KubeEZ and who made them (admin, auditor), incidents and their end, Kubernetes warnings, security up / down. 24 h, 72 h or 7 days.']
                         ]} />

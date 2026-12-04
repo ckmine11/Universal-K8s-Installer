@@ -9,13 +9,13 @@
 const range = (...f) => `{range .items[*]}${f.join('{"\\t"}')}{"\\n"}{end}`
 export const PULSE_SCRIPT = `set -u
 echo '==PU:NODES=='
-kubectl get nodes --request-timeout=20s -o jsonpath='${range('{.metadata.name}', '{.status.conditions[?(@.type=="Ready")].status}', '{.status.allocatable.cpu}', '{.status.allocatable.memory}', '{.status.nodeInfo.kubeletVersion}')}' 2>/dev/null
+kubectl get nodes --request-timeout=20s -o jsonpath='${range('{.metadata.name}', '{.status.conditions[?(@.type=="Ready")].status}', '{.status.allocatable.cpu}', '{.status.allocatable.memory}', '{.status.nodeInfo.kubeletVersion}', '{.status.allocatable.pods}')}' 2>/dev/null
 echo '==PU:CP=='
 kubectl get nodes -l node-role.kubernetes.io/control-plane --request-timeout=20s -o name 2>/dev/null
 echo '==PU:TOP=='
 kubectl top nodes --no-headers --request-timeout=15s 2>/dev/null
 echo '==PU:PODS=='
-kubectl get pods -A --request-timeout=20s -o jsonpath='${range('{.metadata.namespace}', '{.metadata.name}', '{.spec.nodeName}', '{.status.phase}', '{.status.containerStatuses[*].ready}', '{.status.containerStatuses[*].restartCount}', '{.status.containerStatuses[*].state.waiting.reason}', '{.metadata.ownerReferences[0].kind}', '{.metadata.creationTimestamp}')}' 2>/dev/null | head -c 1500000
+kubectl get pods -A --request-timeout=20s -o jsonpath='${range('{.metadata.namespace}', '{.metadata.name}', '{.spec.nodeName}', '{.status.phase}', '{.status.containerStatuses[*].ready}', '{.status.containerStatuses[*].restartCount}', '{.status.containerStatuses[*].state.waiting.reason}', '{.metadata.ownerReferences[0].kind}', '{.metadata.creationTimestamp}', '{.spec.containers[*].resources.requests.cpu}', '{.spec.containers[*].resources.requests.memory}', '{.spec.containers[*].image}', '{.metadata.ownerReferences[0].name}')}' 2>/dev/null | head -c 2500000
 echo '==PU:EVENTS=='
 kubectl get events -A --field-selector type=Warning --request-timeout=20s -o jsonpath='${range('{.lastTimestamp}{.eventTime}', '{.metadata.namespace}', '{.involvedObject.kind}', '{.involvedObject.name}', '{.reason}', '{.count}', '{.message}')}' 2>/dev/null | tail -c 300000
 echo '==PU:END=='
@@ -51,14 +51,27 @@ export function podState(phase, ready, waiting) {
     return { state: 'starting', reason: String(waiting || '').trim().split(/\s+/)[0] || (phase === 'Pending' ? 'Pending' : 'Not ready') }
 }
 
-/** The script's output → { ok, nodes[{ name, ready, controlPlane, cpu, memory, version, pods[] }], unscheduled[], counts, events[], metrics } */
+const sum = (list, f) => String(list || '').trim().split(/\s+/).filter(Boolean).reduce((a, x) => a + f(x), 0)
+
+/**
+ * 0–100: how much a pod needs a look — its state, restarts, critical CVEs in its images,
+ * and no resource requests (the scheduler cannot place it well, it can starve its neighbours)
+ */
+export function podRisk(p) {
+    const base = { crashing: 70, starting: 30, running: 0, done: 0 }[p.state] || 0
+    const score = base + Math.min(25, (p.restarts || 0) * 2) + Math.min(30, (p.cves || 0) * 15) + (p.state !== 'done' && !p.requests?.cpu && !p.requests?.memoryMi ? 10 : 0)
+    return Math.min(100, Math.round(score))
+}
+
+/** The script's output → { ok, nodes[{ name, ready, controlPlane, cpu, memory, version, maxPods, requested, pods[] }], unscheduled[], counts, events[], metrics } */
 export function parsePulse(out, { match = null } = {}) {
     const s = sections(out)
     if (!('END' in s)) return { ok: false, nodes: [], unscheduled: [], counts: {}, events: [], metrics: false }
     const cp = new Set(rows(s.CP).map(([n]) => n.replace(/^node\//, '').trim()))
     const top = new Map(rows(s.TOP).map(l => l[0].trim().split(/\s+/)).filter(p => p.length >= 5).map(p => [p[0], { cpu: parseInt(p[2], 10), memory: parseInt(p[4], 10) }]))
-    const nodes = rows(s.NODES).map(([name, ready, cpu, mem, version]) => ({
-        name, ready: ready === 'True', controlPlane: cp.has(name), version: version || null,
+    const nodes = rows(s.NODES).map(([name, ready, cpu, mem, version, maxPods]) => ({
+        name, ready: ready === 'True', controlPlane: cp.has(name), version: version || null, maxPods: Number(maxPods) || null,
+        requested: { cores: 0, memoryGi: 0 },
         capacity: { cores: cores(cpu), memoryGi: Math.round(bytes(mem) / 2 ** 30 * 10) / 10 },
         cpu: Number.isFinite(top.get(name)?.cpu) ? top.get(name).cpu : null,
         memory: Number.isFinite(top.get(name)?.memory) ? top.get(name).memory : null,
@@ -67,23 +80,43 @@ export function parsePulse(out, { match = null } = {}) {
     const byNode = new Map(nodes.map(n => [n.name, n]))
     const unscheduled = []
     const counts = { running: 0, starting: 0, crashing: 0, done: 0, restarts: 0, hidden: 0 }
-    for (const [ns, name, node, phase, ready, restarts, waiting, owner, created] of rows(s.PODS)) {
+    for (const [ns, name, node, phase, ready, restarts, waiting, owner, created, reqCpu, reqMem, images, ownerName] of rows(s.PODS)) {
         if (!ns || !name) continue
         if (match && !match(ns)) { counts.hidden++; continue }
         const st = podState(phase, ready, waiting)
         const r = String(restarts || '').trim().split(/\s+/).reduce((a, x) => a + (Number(x) || 0), 0)
-        const pod = { namespace: ns, name, ...st, restarts: r, owner: owner || null, created: created || null }
+        const requests = { cpu: Math.round(sum(reqCpu, cores) * 1000) / 1000, memoryMi: Math.round(sum(reqMem, bytes) / 2 ** 20) }
+        const pod = { namespace: ns, name, ...st, restarts: r, owner: owner || null, ownerName: ownerName || null, created: created || null, requests, images: String(images || '').trim().split(/\s+/).filter(Boolean).slice(0, 4), cves: 0 }
+        pod.risk = podRisk(pod)
         counts[st.state]++; counts.restarts += r
         const n = byNode.get(node)
-        if (n) n.pods.push(pod); else unscheduled.push(pod)
+        if (n) {
+            n.pods.push(pod)
+            if (st.state !== 'done') { n.requested.cores += requests.cpu; n.requested.memoryGi += requests.memoryMi / 1024 }
+        } else unscheduled.push(pod)
     }
     const order = { crashing: 0, starting: 1, running: 2, done: 3 }
-    for (const n of nodes) n.pods.sort((a, b) => order[a.state] - order[b.state] || b.restarts - a.restarts || a.name.localeCompare(b.name))
+    for (const n of nodes) {
+        n.pods.sort((a, b) => order[a.state] - order[b.state] || b.restarts - a.restarts || a.name.localeCompare(b.name))
+        n.requested = { cores: Math.round(n.requested.cores * 100) / 100, memoryGi: Math.round(n.requested.memoryGi * 10) / 10 }
+    }
     const events = rows(s.EVENTS).filter(l => l.length >= 7)
         .map(([at, ns, kind, name, reason, count, ...msg]) => ({ at: at || null, namespace: ns || null, kind, name, reason, count: Number(count) || 1, message: msg.join(' ').slice(0, 300) }))
         .filter(e => e.at && !Number.isNaN(Date.parse(e.at)) && (!match || !e.namespace || match(e.namespace)))
         .sort((a, b) => Date.parse(b.at) - Date.parse(a.at)).slice(0, 40)
     return { ok: true, nodes, unscheduled, counts, events, metrics: nodes.some(n => n.cpu != null) }
+}
+
+/** Critical CVEs per image (from the last security read) → each pod's cves and risk again */
+export function withCves(p, criticalByImage) {
+    if (!p?.ok || !criticalByImage?.size) return p
+    const canon = (i) => String(i).replace(/^(index\.)?docker\.io\//, '').replace(/^library\//, '').replace(/@sha256:.*$/, '')
+    const all = p.nodes.flatMap(n => n.pods).concat(p.unscheduled)
+    for (const pod of all) {
+        pod.cves = pod.images.reduce((a, i) => a + (criticalByImage.get(canon(i)) || 0), 0)
+        pod.risk = podRisk(pod)
+    }
+    return p
 }
 
 /** "Weather" of the cluster: one word and a reason, from the pulse and the open problems */
