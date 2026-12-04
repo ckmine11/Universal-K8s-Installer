@@ -710,6 +710,9 @@ curl -fsS -X DELETE https://<your-kubeez>/api/hooks/preview -H "Authorization: B
                         ]} />
                         <Note>The scanner box shows the database server too: <B>not ready</B> with the reason from its log (e.g. the download error), so you never wonder why nothing is scanned.</Note>
                         <P>Under it you also see which scanners are on (● has reports, ○ switched off) and from which severity Trivy reports. The <B>Images scanned</B> card says how many of the images that run now were scanned (e.g. 12 of 38) — far fewer than run means the scans are not keeping up or are failing.</P>
+                        <H4>Scan now</H4>
+                        <P>Scans run by themselves: a new or changed workload within minutes, every image again every 24 hours. <B>Scan now</B> (operators and admins) starts a round yourself — after you fixed something, or to retry failed scans. Choose the whole cluster or one namespace; KubeEZ removes the current reports there and the old scan jobs, and restarts the Trivy Operator, which then scans everything again. The page reads the results every 30 seconds for 15 minutes; the old results are gone until the new ones arrive (5–15 minutes), so download a CSV / PDF first if you need them. Members limited to some namespaces scan one of theirs. A second Scan now within 2 minutes is refused.</P>
+                        <Note>The <B>How it works</B> box at the top of the Security page explains all of this in short — it stays closed once you close it.</Note>
                         <H4>2. The summary</H4>
                         <P>Seven cards — Critical CVEs, High CVEs, CVEs with a fix, images scanned, misconfigured workloads, risky roles, images with secrets — and three bars showing critical / high / medium / low. Click a card to open its list.</P>
                         <H4>3. Find and fix</H4>

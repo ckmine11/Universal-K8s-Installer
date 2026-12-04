@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added — Scan now, and How it works on the Security page
+- **Scan now** (operators and admins; Free and Pro): whole cluster or one namespace — the reports there are deleted, leftover scan jobs cleared and the Trivy Operator restarted, so it scans again (it never retries a failed scan by itself). The page reads again every 30 s for 15 min; the last scan (when, who, what) is shown; a second one within 2 min answers 429; namespace-limited members scan only their namespaces; audit-logged as security.rescan. `POST /api/clusters/:id/security/rescan { namespace? }`.
+- **How it works** box: install → automatic scans → reading the views → fixing → sharing → company networks, in the page itself.
+
 ### Added — scan the images already on the nodes
 - prod, with the database finally loaded (fetched by the node): every scan still failed — Trivy downloads each image from its registry to scan it ("unable to find the specified image … remote"), over the same TLS 1.3 the firewall breaks. Trivy Operator setting **Scan the images: already on the nodes — no registry access** (Trivy's filesystem scan: each scan runs on the workload's node, as root, reading the image there). The network test recommends it whenever the registries are not reachable the plain way.
 

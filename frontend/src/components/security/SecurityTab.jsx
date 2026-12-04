@@ -206,6 +206,78 @@ function ScannerHealth({ data, canInstall, onOpenAddons }) {
     )
 }
 
+// Scan now: the reports (whole cluster or one namespace) are deleted and the operator scans again
+function ScanNow({ clusterId, data, onStarted }) {
+    const [open, setOpen] = useState(false)
+    const nss = [...new Set((data.workloads || []).map(w => w.namespace))].sort()
+    const [ns, setNs] = useState(data.limited ? nss[0] || '' : '')
+    const [busy, setBusy] = useState(false)
+    const [msg, setMsg] = useState(null)
+    const last = data.scanner?.lastRescan
+    const start = async () => {
+        setBusy(true); setMsg(null)
+        try {
+            const res = await apiFetch(`/api/clusters/${clusterId}/security/rescan`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ namespace: ns }) })
+            const d = await res.json().catch(() => ({}))
+            if (!res.ok) throw new Error(d.error || 'Could not start the scan')
+            setMsg({ ok: true, text: `Started: ${d.result.reports} old reports removed${d.result.jobs ? `, ${d.result.jobs} old scan jobs cleared` : ''}${d.result.restarted ? ', operator restarted' : ''}. New results come in over the next 5–15 minutes — this page reads them again every 30 seconds.` })
+            setOpen(false); onStarted()
+        } catch (e) { setMsg({ ok: false, text: e.message }) } finally { setBusy(false) }
+    }
+    return (
+        <div className="rounded-xl border border-white/[0.07] bg-white/[0.02] p-3 text-xs">
+            <div className="flex flex-wrap items-center gap-2">
+                <RefreshCw className="w-4 h-4 text-blue-300" />
+                <span className="flex-1 min-w-[200px] text-slate-300">
+                    <span className="font-semibold text-white">Scan now</span> — scans run by themselves (new images within minutes, all again every {data.scanner?.rescanHours || 24} h). Scan now after fixing something, or to retry failed scans.
+                    {last && <span className="block text-[11px] text-slate-500 mt-0.5">Last started {ago(last.at)} by {last.by} · {last.namespace ? `namespace ${last.namespace}` : 'whole cluster'}</span>}
+                </span>
+                {!open && <button onClick={() => setOpen(true)} className="kz-btn-ghost !py-1.5 !text-xs"><RefreshCw className="w-3.5 h-3.5" /> Scan now</button>}
+            </div>
+            {open && (
+                <div className="mt-3 flex flex-wrap items-center gap-2">
+                    <select value={ns} onChange={e => setNs(e.target.value)} className="kz-input !py-1.5 !text-xs max-w-[240px]" aria-label="What to scan">
+                        {!data.limited && <option value="">Whole cluster (images, configuration, RBAC)</option>}
+                        {nss.map(n => <option key={n} value={n}>Namespace {n}</option>)}
+                    </select>
+                    <button onClick={start} disabled={busy || (data.limited && !ns)} className="kz-btn-primary !py-1.5 !text-xs">{busy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RefreshCw className="w-3.5 h-3.5" />} Start the scan</button>
+                    <button onClick={() => setOpen(false)} className="kz-btn-ghost !py-1.5 !text-xs">Cancel</button>
+                    <p className="w-full text-[11px] text-amber-200/80">The current results of {ns ? `namespace ${ns}` : 'the whole cluster'} disappear until the new scans finish (usually 5–15 minutes; bigger clusters longer). Download a CSV / PDF first if you need the old ones.</p>
+                </div>
+            )}
+            {msg && <p className={`mt-2 text-[11px] ${msg.ok ? 'text-emerald-300' : 'text-red-300'}`}>{msg.text}</p>}
+        </div>
+    )
+}
+
+// How it works — in the page, for whoever opens it the first time
+function HowItWorks() {
+    const [open, setOpen] = useState(() => { try { return localStorage.getItem('kz-sec-how') !== 'closed' } catch { return true } })
+    const toggle = () => { setOpen(o => { try { localStorage.setItem('kz-sec-how', o ? 'closed' : 'open') } catch { /* private mode */ } return !o }) }
+    const steps = [
+        ['1. Install the scanner', 'Add-ons → Security → Trivy Operator → Install. Nothing else to run: it watches the cluster by itself.'],
+        ['2. Scans run automatically', 'Every new or changed workload is scanned within minutes, and every image again every 24 hours. "Scans running / Waiting / Failed" above show what it is doing right now. Scan now starts a new round yourself.'],
+        ['3. Read the results', 'Fix first = what to do first (critical / high with a fix). Workloads, Images and CVEs = known vulnerabilities in the software inside the images. Misconfigurations = risky settings (root, privileged, no limits). RBAC = roles that give too much. Secrets = passwords / keys left inside images.'],
+        ['4. Fix', 'Each finding says how: a newer image tag (change it in your deployment or Helm values, or update the add-on), or a setting to change. After deploying the fix, Scan now (or wait for the next round) to see it gone.'],
+        ['5. Share', 'Download → CSV per list (Excel, tickets) for everyone; the PDF report (scanner state, what to fix, every critical / high finding) on Pro.'],
+        ['Company network / no internet?', 'If the scanner says it cannot download its database: Test the network (below the scanner status) checks proxy, company CA and firewall and gives settings to apply in one click — KubeEZ can deliver the database itself, and scan the images already on the nodes.']
+    ]
+    return (
+        <div className="rounded-xl border border-blue-400/20 bg-blue-500/[0.04] text-xs">
+            <button onClick={toggle} className="w-full flex items-center gap-2 px-3 py-2.5 text-left" aria-expanded={open}>
+                {open ? <ChevronDown className="w-4 h-4 text-blue-300" /> : <ChevronRight className="w-4 h-4 text-blue-300" />}
+                <span className="font-semibold text-white">How it works</span>
+                <span className="text-slate-400">— what is scanned, when, and how to fix it</span>
+            </button>
+            {open && (
+                <div className="grid gap-2 sm:grid-cols-2 px-3 pb-3">
+                    {steps.map(([h, p]) => <div key={h} className="rounded-lg bg-black/20 px-3 py-2"><p className="font-semibold text-blue-100">{h}</p><p className="text-slate-300 mt-0.5 leading-relaxed">{p}</p></div>)}
+                </div>
+            )}
+        </div>
+    )
+}
+
 // download a file from the API (cookies go along), with the server's file name
 async function download(url, fallback) {
     const res = await apiFetch(url)
@@ -282,6 +354,13 @@ export default function SecurityTab({ clusterId, canInstall, onOpenAddons }) {
         } catch (e) { setError(e.message) } finally { setLoading(false) }
     }, [clusterId])
     useEffect(() => { load() }, [load])
+    // after Scan now: read again every 30 seconds for 15 minutes, while the new reports come in
+    const [watchUntil, setWatchUntil] = useState(0)
+    useEffect(() => {
+        if (!watchUntil) return
+        const t = setInterval(() => { if (Date.now() > watchUntil) { setWatchUntil(0); return } load(true) }, 30e3)
+        return () => clearInterval(t)
+    }, [watchUntil, load])
 
     const needle = q.trim().toLowerCase()
     const has = (...vals) => !needle || vals.some(v => v && String(v).toLowerCase().includes(needle))
@@ -333,7 +412,9 @@ export default function SecurityTab({ clusterId, canInstall, onOpenAddons }) {
                 {loading && !data && <div className="flex justify-center py-8"><Loader2 className="w-5 h-5 animate-spin text-blue-400" /></div>}
                 {data?.limited && <p className="text-[11px] text-slate-500">Showing your namespaces only.</p>}
 
+                <HowItWorks />
                 {data && <ScannerHealth data={data} canInstall={canInstall} onOpenAddons={onOpenAddons} />}
+                {data && canInstall && !missing && <ScanNow clusterId={clusterId} data={data} onStarted={() => { setWatchUntil(Date.now() + 15 * 60e3); load(true) }} />}
                 {data && canInstall && <NetworkTest clusterId={clusterId} />}
 
                 {missing && (

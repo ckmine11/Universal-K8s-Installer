@@ -5,7 +5,7 @@ import { canSeeCluster, canOn, accessOn, nsMatches } from '../services/accessCon
 import { canAccessResource } from '../utils/access.js'
 import { clusterStore } from '../services/clusterStore.js'
 import { incidentDetector } from '../services/incidentDetector.js'
-import { readSecurity, summarizeSecurity, runOnCluster } from '../services/security.js'
+import { readSecurity, summarizeSecurity, runOnCluster, rescanScript, parseRescan, forgetSecurity } from '../services/security.js'
 import { testScript, parseTest, recommend, validateDb } from '../config/addons/trivyDb.js'
 import { randomBytes } from 'crypto'
 import { relayUrl } from '../services/trivyDbRelay.js'
@@ -25,6 +25,7 @@ import { badgeSeen } from '../services/badgeSeen.js'
 //   GET /:id/security/export.csv?kind=   the same as CSV (vulnerabilities | images | misconfigurations | rbac | secrets)
 //   GET /:id/security/report.pdf         the security report as PDF (Pro)
 //   POST /:id/security/network-test      can the cluster get Trivy's CVE database, and how? → job; GET …/:testId
+//   POST /:id/security/rescan { namespace? }   scan now: the reports are deleted, the operator scans again
 //   GET /:id/dora?days=&platform=1   DORA delivery metrics
 //   GET /:id/badges            sidebar counts (critical CVEs, certificates needing attention) not seen yet, from the last reads
 //   POST /:id/badges/seen      { kind } — the person opened that tab: what is there now counts as seen
@@ -56,7 +57,7 @@ router.get('/:id/security', requirePermission('security:view'), async (req, res)
     try {
         const r = await withTimeout(readSecurity(cluster, { fresh: req.query.fresh === '1' }), 160e3, 'The cluster did not answer in time')
         const match = matcherFor(req.user, cluster)
-        res.json({ ...summarizeSecurity(r, { match, addonNamespaces: ADDON_NAMESPACES }), at: r.at, limited: !!match, scanner: { settings: scannerSettings(cluster), rescanHours: 24 } })
+        res.json({ ...summarizeSecurity(r, { match, addonNamespaces: ADDON_NAMESPACES }), at: r.at, limited: !!match, scanner: { settings: scannerSettings(cluster), rescanHours: 24, lastRescan: rescans.get(cluster.id) || null } })
     } catch (e) { fail(res, e) }
 })
 
@@ -133,6 +134,32 @@ router.get('/:id/security/network-test/:testId', requirePermission('security:vie
     // the recommended settings carry the CA / proxy the person typed: only for who may apply them
     const may = canOn(req.user, 'addon:install', cluster)
     res.json({ ...t, recommendation: t.recommendation ? { ...t.recommendation, settings: may ? t.recommendation.settings : null } : null })
+})
+
+// ── Scan now: delete the reports (one namespace, or all) so the operator scans again ──
+const rescans = new Map()   // clusterId → { at, by, namespace, result }
+const RESCAN_GAP = 2 * 60e3
+router.post('/:id/security/rescan', requirePermission('addon:install'), async (req, res) => {
+    const cluster = await visibleCluster(req, res)
+    if (!cluster) return
+    const namespace = String(req.body?.namespace || '').trim()
+    // a member limited to some namespaces rescans one of them, never everything
+    const match = matcherFor(req.user, cluster)
+    if (match && (!namespace || !match(namespace))) return res.status(403).json({ error: 'Choose one of your namespaces to scan again.' })
+    const last = rescans.get(cluster.id)
+    if (last && Date.now() - Date.parse(last.at) < RESCAN_GAP) return res.status(429).json({ error: `A scan was started ${Math.round((Date.now() - Date.parse(last.at)) / 1000)} seconds ago by ${last.by} — wait a moment; the scans are still being created.`, last })
+    let script
+    try { script = rescanScript({ namespace }) } catch (e) { return fail(res, e) }
+    try {
+        const r = parseRescan((await runOnCluster(cluster, script, { timeoutMs: 120e3 }))?.stdout)
+        if (r.error) return res.status(409).json({ error: r.error })
+        const reports = Object.values(r.deleted).reduce((a, b) => a + b, 0)
+        const entry = { at: new Date().toISOString(), by: req.user.username, namespace: namespace || null, result: { ...r, reports } }
+        rescans.set(cluster.id, entry)
+        forgetSecurity(cluster.id)
+        auditLog.record({ orgId: req.user.orgId, actor: req.user, ip: req.ip, action: 'security.rescan', target: { clusterId: cluster.id, clusterName: cluster.clusterName }, detail: `${namespace ? `namespace ${namespace}` : 'whole cluster'}: ${reports} reports, ${r.jobs} scan jobs` })
+        res.json(entry)
+    } catch (e) { fail(res, e) }
 })
 
 // The PDF report (Pro)

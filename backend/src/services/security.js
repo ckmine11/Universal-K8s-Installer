@@ -415,6 +415,52 @@ async function defaultConnect(cluster) {
 // tests only: answer every cluster call with a fake connection
 export const _test = { useConnect(fn) { testConnect = fn; cache.clear() } }
 
+// ── Scan now ──
+// The Trivy Operator scans a workload when it has no report (and again when the report is
+// older than its TTL), and never retries a failed scan. So "scan now" = delete the reports
+// (of one namespace, or all of them), the leftover scan jobs, and restart the operator so it
+// looks at every workload again. The old results are gone until the new scans finish.
+const NS_KINDS = ['vulnerabilityreports', 'exposedsecretreports', 'configauditreports', 'rbacassessmentreports', 'infraassessmentreports', 'sbomreports']
+const CLUSTER_KINDS = ['clusterrbacassessmentreports', 'clustervulnerabilityreports', 'clusterconfigauditreports', 'clusterinfraassessmentreports', 'clustersbomreports']
+
+/** The script that starts a new scan of one namespace (or, with no namespace, of everything) */
+export function rescanScript({ namespace = '' } = {}) {
+    if (namespace && !/^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$/.test(namespace)) throw Object.assign(new Error('namespace: not a valid namespace name'), { status: 400 })
+    const where = namespace ? `-n ${namespace}` : '-A'
+    return `set -u
+OP=$(kubectl get deploy -A -l app.kubernetes.io/name=trivy-operator -o jsonpath='{range .items[*]}{.metadata.namespace}/{.metadata.name}{"\\n"}{end}' 2>/dev/null | head -1)
+if [ -z "$OP" ]; then echo "KZRS|error|The Trivy Operator is not installed on this cluster"; exit 0; fi
+for K in ${NS_KINDS.join(' ')}${namespace ? '' : ' ' + CLUSTER_KINDS.join(' ')}; do
+  N=$(kubectl get "$K" ${where} -o name 2>/dev/null | wc -l)
+  [ "$N" -gt 0 ] && kubectl delete "$K" ${where} --all --wait=false >/dev/null 2>&1
+  echo "KZRS|$K|$N"
+done
+J=$(kubectl -n "\${OP%%/*}" get jobs -l app.kubernetes.io/managed-by=trivy-operator -o name 2>/dev/null | wc -l)
+[ "$J" -gt 0 ] && kubectl -n "\${OP%%/*}" delete jobs -l app.kubernetes.io/managed-by=trivy-operator --wait=false >/dev/null 2>&1
+echo "KZRS|jobs|$J"
+if kubectl -n "\${OP%%/*}" rollout restart "deploy/\${OP#*/}" >/dev/null 2>&1; then echo "KZRS|restarted|1"; else echo "KZRS|restarted|0"; fi
+echo "KZRS|operator|$OP"
+`
+}
+
+/** rescanScript()'s output → { deleted: { kind: n }, jobs, restarted, operator, error } */
+export function parseRescan(out) {
+    const r = { deleted: {}, jobs: 0, restarted: false, operator: null, error: null }
+    for (const line of String(out || '').split('\n')) {
+        const [tag, k, v = ''] = line.trim().split('|')
+        if (tag !== 'KZRS') continue
+        if (k === 'error') r.error = v
+        else if (k === 'jobs') r.jobs = Number(v) || 0
+        else if (k === 'restarted') r.restarted = v === '1'
+        else if (k === 'operator') r.operator = v
+        else r.deleted[k] = Number(v) || 0
+    }
+    return r
+}
+
+/** Forget the cached read, so the next one shows the new scans */
+export const forgetSecurity = (clusterId) => cache.delete(clusterId)
+
 /** Run a script on the cluster (the network test) → { stdout, stderr, code } */
 export async function runOnCluster(cluster, script, { timeoutMs = 8 * 60e3 } = {}) {
     const ssh = await defaultConnect(cluster)
