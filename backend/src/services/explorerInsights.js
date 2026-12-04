@@ -39,12 +39,15 @@ export function summarizeAudit(a, clusterId) {
     const passing = s.passing || 0, warning = s.warning || 0, danger = s.danger || 0
     const total = passing + warning + danger
     const score = total ? Math.round(100 * (passing + 0.4 * warning) / total) : 100
+    // Radar ≤1.15 says danger / warning; 1.16 says critical / high / medium / low
+    const level = (v) => ({ danger: 'danger', critical: 'danger', high: 'danger', warning: 'warning', medium: 'warning' })[String(v || '').toLowerCase()] || null
     const sev = { danger: 0, warning: 1 }
     const top = (a?.groupedChecks || [])
-        .filter(c => c.effectiveSeverity === 'danger' || c.effectiveSeverity === 'warning')
-        .sort((x, y) => (sev[x.effectiveSeverity] - sev[y.effectiveSeverity]) || ((y.affectedResources || 0) - (x.affectedResources || 0)))
+        .map(c => ({ ...c, level: level(c.effectiveSeverity || c.severity) }))
+        .filter(c => c.level)
+        .sort((x, y) => (sev[x.level] - sev[y.level]) || ((y.affectedResources || 0) - (x.affectedResources || 0)))
         .slice(0, 6)
-        .map(c => ({ title: c.title, category: c.category, severity: c.effectiveSeverity, resources: c.affectedResources || 0, message: c.message }))
+        .map(c => ({ title: c.title, category: c.category, severity: c.level, resources: c.affectedResources || 0, message: c.message }))
     return {
         installed: true,
         score,

@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed — Overview health card said "No warnings" with 73 warnings
+- Radar 1.16 names check severities critical / high / medium / low (was danger / warning): the top checks list came back empty and the card said "No warnings — nicely done." next to 73 warnings. Both namings are read now; with findings but no list the card points to All checks.
+
 ### Fixed — Apps drift for charts that put an object in another namespace
 - prod: Apps → Drift showed an error for metrics-server ("the namespace from the provided object \"kube-system\" does not match the namespace \"metrics-server\"") — its chart puts a RoleBinding in kube-system and the drift check ran kubectl diff -n <release namespace> on the whole manifest. Objects that name their own namespace are now diffed without -n, the rest with it.
 

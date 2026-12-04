@@ -235,3 +235,13 @@ test('upgrade check: Radar reading the control plane one minor low does not bloc
     const same = { ...base, currentVersion: '1.34', blockers: [path] }
     assert.equal(correctVersionPath(same, '1.34.0', '1.35'), same)
 })
+
+test('health card: Radar 1.16 severities (critical / high / medium) give the top checks', async () => {
+    const { summarizeAudit } = await import('../src/services/explorerInsights.js')
+    const r = summarizeAudit({ summary: { passing: 292, warning: 73, danger: 2 }, groupedChecks: [
+        { title: 'Token auto-mount', effectiveSeverity: 'medium', affectedResources: 11 },
+        { title: 'Dangerous capabilities', effectiveSeverity: 'high', affectedResources: 1 },
+        { title: 'Low thing', effectiveSeverity: 'low', affectedResources: 40 }
+    ] }, 'c1')
+    assert.deepEqual(r.top.map(t => [t.title, t.severity]), [['Dangerous capabilities', 'danger'], ['Token auto-mount', 'warning']])
+})

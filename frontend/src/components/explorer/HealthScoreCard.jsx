@@ -78,7 +78,9 @@ export default function HealthScoreCard({ clusterId, installed, onOpenExplorer }
                                     <span className="text-slate-500 shrink-0">{t.resources} resource{t.resources === 1 ? '' : 's'}</span>
                                 </li>
                             ))}
-                            {!(data.top || []).length && <li className="text-[11px] text-emerald-300">No warnings — nicely done.</li>}
+                            {!(data.top || []).length && (data.warning || data.danger
+                                ? <li className="text-[11px] text-slate-400">{data.danger + data.warning} findings — open All checks for the list and the fixes.</li>
+                                : <li className="text-[11px] text-emerald-300">No warnings — nicely done.</li>)}
                         </ul>
                     </div>
                 </div>
