@@ -45,6 +45,7 @@ const upstreamOf = (src) => String(src || '').replace(/^kubeez-/, '')   // mirro
 export const DB_FIELDS = [
     { key: 'dbSource', type: 'select', label: 'Vulnerability database from', default: 'kubeez-mirror', options: DB_SOURCES, group: 'Database & network', help: 'With the KubeEZ database server only one pod in the cluster downloads the CVE database (and keeps it up to date); the scans ask it. Use "Test the network" on the Security page to find what works on your network.' },
     { key: 'dbRegistry', type: 'text', label: 'Your registry', default: '', placeholder: 'registry.company.com:5000', group: 'Database & network', showIf: { dbSource: ['custom', 'kubeez-custom'] }, help: 'It must hold aquasec/trivy-db:2 and aquasec/trivy-java-db:1 (copy them with: oras copy ghcr.io/aquasecurity/trivy-db:2 <registry>/aquasec/trivy-db:2).' },
+    { key: 'relayVia', type: 'select', label: 'Fetched by', default: 'pod', options: [['pod', 'The database server pod'], ['node', 'The node itself (curl, TLS 1.2)']], group: 'Database & network', showIf: { dbSource: 'kubeez-relay' }, help: 'The node: a cron job on the first control-plane fetches the copy every 6 hours with the node\'s own curl, and the database server runs there and reads it from disk — when TLS from pods is broken off but curl on the node works.' },
     { key: 'dbUrl', type: 'text', label: 'Database file (URL)', default: '', placeholder: 'http://files.company.lan/trivy/db.tar.gz', group: 'Database & network', showIf: { dbSource: 'kubeez-file' }, help: 'db.tar.gz from "oras pull ghcr.io/aquasecurity/trivy-db:2", on a web server or bucket the cluster reaches. Replace the file every day or two, then Repair (or Apply) to load it.' },
     { key: 'httpsProxy', type: 'text', label: 'HTTPS proxy', default: '', placeholder: 'http://proxy.company.lan:3128', group: 'Database & network', showIf: { dbSource: KUBEEZ }, help: 'When the network reaches the internet only through a proxy.' },
     { key: 'noProxy', type: 'text', label: 'No proxy for', default: '', placeholder: '.company.lan,10.0.0.0/8', group: 'Database & network', showIf: { dbSource: KUBEEZ }, help: 'Addresses reached directly (the cluster\'s own addresses are added for you).' },
@@ -63,7 +64,7 @@ export function validateDb(s = {}, ctx = {}) {
     const dbSource = DB_SOURCES.some(([v]) => v === (s.dbSource || 'kubeez-mirror')) ? (s.dbSource || 'kubeez-mirror') : null
     if (!dbSource) throw bad('Vulnerability database from: pick one of the options')
     const up = upstreamOf(dbSource)
-    const out = { dbSource, dbRegistry: '', dbUrl: '', httpsProxy: '', noProxy: '', caBundle: '', classicTls: false, hostNetwork: false }
+    const out = { dbSource, dbRegistry: '', dbUrl: '', relayVia: 'pod', httpsProxy: '', noProxy: '', caBundle: '', classicTls: false, hostNetwork: false }
     if (up === 'custom') {
         const r = String(s.dbRegistry || '').trim()
         if (!REGISTRY_RE.test(r)) throw bad('Your registry: a host name or IP, optionally with :port (e.g. registry.company.com:5000)')
@@ -78,6 +79,7 @@ export function validateDb(s = {}, ctx = {}) {
     if (dbSource === 'kubeez-relay') {
         if (!ctx.trivyDbUrl) throw bad('Delivered by KubeEZ needs KubeEZ\'s public address (KUBEEZ_PUBLIC_URL on the KubeEZ server), which the cluster must reach.')
         out.dbUrl = ctx.trivyDbUrl
+        out.relayVia = s.relayVia === 'node' ? 'node' : 'pod'
     }
     if (usesServer(out)) {
         const p = String(s.httpsProxy || '').trim()
@@ -123,6 +125,7 @@ const tlsEnv = (s) => [
 export function serverManifests(s, image = DEFAULT_IMAGE) {
     const labels = { 'app.kubernetes.io/name': SERVER, 'app.kubernetes.io/managed-by': 'kubeez' }
     const file = fileLike(s)
+    const viaNode = s.dbSource === 'kubeez-relay' && s.relayVia === 'node'
     const up = upstreamOf(s.dbSource)
     const reg = up === 'custom' ? { host: s.dbRegistry, db: 'aquasec/trivy-db' } : REGISTRIES[up] || REGISTRIES.mirror
     const caMount = s.caBundle ? [{ name: 'ca', mountPath: '/etc/kubeez-ca', readOnly: true }] : []
@@ -140,12 +143,13 @@ export function serverManifests(s, image = DEFAULT_IMAGE) {
                     containers: [{
                         name: 'server', image, imagePullPolicy: 'IfNotPresent',
                         ...(file ? { command: ['sh', '-c', LOAD_LOOP] } : { args: ['server', '--listen', '0.0.0.0:4954', '--cache-dir', '/cache', '--db-repository', `${reg.host}/${reg.db}`] }),
-                        env: file ? [...env, { name: 'DB_URL', value: s.dbUrl }] : env, ports: [{ name: 'trivy', containerPort: 4954 }],
+                        env: file ? [...env, { name: 'DB_URL', value: viaNode ? `file://${HOST_DIR_MOUNT}/db.tar.gz` : s.dbUrl }] : env, ports: [{ name: 'trivy', containerPort: 4954 }],
                         readinessProbe: { httpGet: { path: '/healthz', port: 4954 }, initialDelaySeconds: 5, periodSeconds: 10, failureThreshold: 3 },
                         resources: { requests: { cpu: '50m', memory: '256Mi' }, limits: { memory: '1Gi' } },
-                        volumeMounts: [{ name: 'cache', mountPath: '/cache' }, ...caMount]
+                        volumeMounts: [{ name: 'cache', mountPath: '/cache' }, ...caMount, ...(viaNode ? [{ name: 'node-db', mountPath: HOST_DIR_MOUNT, readOnly: true }] : [])]
                     }],
-                    volumes: [{ name: 'cache', emptyDir: { sizeLimit: '3Gi' } }, ...(s.caBundle ? [{ name: 'ca', configMap: { name: `${SERVER}-ca` } }] : [])]
+                    volumes: [{ name: 'cache', emptyDir: { sizeLimit: '3Gi' } }, ...(s.caBundle ? [{ name: 'ca', configMap: { name: `${SERVER}-ca` } }] : []), ...(viaNode ? [{ name: 'node-db', hostPath: { path: HOST_DIR, type: 'DirectoryOrCreate' } }] : [])],
+                    // the node that holds the copy (set by the post script: nodeName, so taints do not matter)
                 }
             }
         }
@@ -156,12 +160,16 @@ export function serverManifests(s, image = DEFAULT_IMAGE) {
 
 // busybox wget (TLS 1.2 — it works where Go's TLS 1.3 is broken off) loads db.tar.gz; the server
 // runs 12 hours on it with --skip-db-update, then it is loaded again. A failed load keeps the last good database.
+export const HOST_DIR = '/var/lib/kubeez/trivy-db'
+const HOST_DIR_MOUNT = '/node-db'
+const CRON = '/etc/cron.d/kubeez-trivy-db'
 export const LOAD_LOOP = [
     'mkdir -p /cache/db',
     'while true; do',
     '  echo "Loading the vulnerability database from $DB_URL"',
     '  rm -rf /tmp/n /tmp/db.tar.gz; mkdir -p /tmp/n',
-    '  if wget -q -O /tmp/db.tar.gz "$DB_URL" && tar -xzf /tmp/db.tar.gz -C /tmp/n && test -s /tmp/n/trivy.db && test -s /tmp/n/metadata.json; then',
+    '  case "$DB_URL" in file://*) cp "${DB_URL#file://}" /tmp/db.tar.gz ;; *) wget -q -O /tmp/db.tar.gz "$DB_URL" ;; esac',
+    '  if [ -s /tmp/db.tar.gz ] && tar -xzf /tmp/db.tar.gz -C /tmp/n && test -s /tmp/n/trivy.db && test -s /tmp/n/metadata.json; then',
     '    cp /tmp/n/* /cache/db/ && echo "Database loaded"',
     '  else echo "Loading failed: could not download $DB_URL, or it is not a Trivy database (db.tar.gz with trivy.db and metadata.json)"; fi',
     '  rm -rf /tmp/n /tmp/db.tar.gz',
@@ -172,6 +180,19 @@ export const LOAD_LOOP = [
 /** After Helm: the server's image = the chart's Trivy image; the old server goes when it is not used. */
 export function postScript(s) {
     const lines = []
+    if (s.dbSource === 'kubeez-relay' && s.relayVia === 'node') {
+        // the node's own curl (TLS 1.2) fetches KubeEZ's copy now and every 6 hours; the server runs on this node
+        const fetch = `curl -fsS --retry 3 --max-time 900 -o ${HOST_DIR}/db.tar.gz.tmp '${s.dbUrl}' && mv -f ${HOST_DIR}/db.tar.gz.tmp ${HOST_DIR}/db.tar.gz`
+        lines.push(
+            `mkdir -p ${HOST_DIR}`,
+            `printf '%s\\n' 'SHELL=/bin/sh' "17 */6 * * * root ${fetch} >/dev/null 2>&1" > ${CRON} && chmod 0644 ${CRON}`,
+            `if { ${fetch}; } 2>/tmp/kubeez-trivy-db.err; then log "✓ The node fetched the vulnerability database from KubeEZ ($(du -h ${HOST_DIR}/db.tar.gz | cut -f1)); it does again every 6 hours"; else log "⚠ The node could not fetch the database from KubeEZ: $(tail -c 300 /tmp/kubeez-trivy-db.err)"; fi`,
+            `NODE=$(kubectl get nodes -o jsonpath='{range .items[*]}{.metadata.name}{" "}{.status.addresses[?(@.type=="InternalIP")].address}{"\\n"}{end}' | awk -v ips=" $(hostname -I 2>/dev/null) " 'index(ips, " " $2 " ") {print $1; exit}')`,
+            `[ -n "$NODE" ] && kubectl -n ${NS} patch deploy ${SERVER} --type merge -p "{\\"spec\\":{\\"template\\":{\\"spec\\":{\\"nodeName\\":\\"$NODE\\"}}}}" >/dev/null`
+        )
+    } else {
+        lines.push(`rm -f ${CRON}`)
+    }
     if (usesServer(s)) {
         lines.push(
             `IMG="$(kubectl -n ${NS} get cm trivy-operator-trivy-config -o jsonpath='{.data.trivy\\.repository}' 2>/dev/null):$(kubectl -n ${NS} get cm trivy-operator-trivy-config -o jsonpath='{.data.trivy\\.tag}' 2>/dev/null)"`,
@@ -238,6 +259,7 @@ export function testScript(s, image = DEFAULT_IMAGE) {
     return [
         `IMG="$(${K} -n ${NS} get cm trivy-operator-trivy-config -o jsonpath='{.data.trivy\\.repository}' 2>/dev/null):$(${K} -n ${NS} get cm trivy-operator-trivy-config -o jsonpath='{.data.trivy\\.tag}' 2>/dev/null)"`,
         `case "$IMG" in *:?*) ;; *) IMG='${image}' ;; esac`,
+        ...(s.relayUrl ? [`if [ -f /etc/kubernetes/admin.conf ]; then if O=$(curl -sS -o /dev/null -I --max-time 40 '${s.relayUrl}' 2>&1); then echo 'KZNET|host|kubeez|default|OK'; else echo "KZNET|host|kubeez|default|$O" | tr -d '\\n'; echo; fi; fi`] : []),
         `${K} -n ${NS} delete pod ${TEST_POD}-pod ${TEST_POD}-node --ignore-not-found --wait=true >/dev/null 2>&1`,
         `echo '${b64}' | base64 -d | sed "s#${image.replace(/[.]/g, '\\.')}#$IMG#g" | ${K} apply -f - >/dev/null || { echo 'KZNET-FAIL|could not start the test pods'; exit 1; }`,
         'for i in $(seq 1 100); do',
@@ -257,7 +279,7 @@ export function classify(out) {
     // the registry answered (the probe tag does not exist / needs a login): the way there works
     if (/MANIFEST_UNKNOWN|NAME_UNKNOWN|NOT_FOUND|manifest unknown|not found|UNAUTHORIZED|unauthorized|DENIED|40[134]/i.test(t) && !/tls:|x509|proxyconnect|timeout|no such host|refused|reset/i.test(t)) return { ok: true, kind: 'ok', text: 'reachable' }
     const kinds = [
-        ['tls', /tls: internal error|remote error: tls|connection reset|handshake failure|unexpected EOF|: EOF/i, 'the TLS handshake is broken off (firewall / TLS inspection)'],
+        ['tls', /tls: internal error|remote error: tls|alert internal error|SSL alert number|connection reset|handshake failure|unexpected EOF|: EOF/i, 'the TLS handshake is broken off (firewall / TLS inspection)'],
         ['ca', /x509|certificate signed by unknown authority|certificate is not trusted/i, 'the certificate is not trusted (a company CA inspects HTTPS)'],
         ['proxy', /proxyconnect|Proxy Authentication|407/i, 'the proxy refused it'],
         ['dns', /no such host|server misbehaving|bad address/i, 'the name does not resolve (DNS)'],
@@ -301,7 +323,8 @@ export function recommend(results, current = {}) {
             return { settings, text: `Use the KubeEZ database server, from ${from}${via.length ? `, with ${via.join(' and ')}` : ''}.`, why: via.length ? (mode === 'classic' ? `${from} answers only without the post-quantum key share — a firewall breaks the newer TLS handshake.` : `Pods cannot reach ${from}, the nodes can.`) : null }
         }
     }
-    if (results.some(r => r.target === 'kubeez' && r.ok)) return { settings: { ...base, dbSource: 'kubeez-relay', classicTls: false, hostNetwork: results.some(r => r.target === 'kubeez' && r.net === 'pod' && r.ok) ? false : true }, text: 'Use the KubeEZ database server, delivered by KubeEZ: KubeEZ downloads the database from its own network and the cluster loads it from KubeEZ.', why: 'The registries cannot be reached from this network over Go\'s TLS (TLS 1.3 is broken off), but KubeEZ can be reached.' }
+    if (!results.some(r => r.target === 'kubeez' && r.net !== 'host' && r.ok) && results.some(r => r.target === 'kubeez' && r.net === 'host' && r.ok)) return { settings: { ...base, dbSource: 'kubeez-relay', relayVia: 'node', classicTls: false, hostNetwork: false }, text: 'Use the KubeEZ database server, delivered by KubeEZ and fetched by the node: the node\'s own curl (TLS 1.2) gets the database from KubeEZ every 6 hours, and the server reads it from the node\'s disk.', why: 'Every TLS 1.3 connection from this network is broken off (pods and nodes alike) — only the node\'s curl with TLS 1.2 gets through.' }
+    if (results.some(r => r.target === 'kubeez' && r.ok)) return { settings: { ...base, dbSource: 'kubeez-relay', relayVia: 'pod', classicTls: false, hostNetwork: results.some(r => r.target === 'kubeez' && r.net === 'pod' && r.ok) ? false : true }, text: 'Use the KubeEZ database server, delivered by KubeEZ: KubeEZ downloads the database from its own network and the cluster loads it from KubeEZ.', why: 'The registries cannot be reached from this network over Go\'s TLS (TLS 1.3 is broken off), but KubeEZ can be reached.' }
     if (results.some(r => r.target === 'file' && r.ok)) return { settings: { ...base, dbSource: 'kubeez-file' }, text: 'Load the database from your file (air-gapped).', why: null }
     const kinds = new Set(results.filter(r => !r.ok).map(r => r.kind))
     if (kinds.has('ca')) return { settings: null, text: 'Add your company CA certificate (Trivy Operator settings → Company CA certificate) and test again.', why: 'HTTPS is inspected with a certificate the cluster does not trust.' }

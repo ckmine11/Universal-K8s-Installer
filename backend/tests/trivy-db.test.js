@@ -27,7 +27,7 @@ const CA = '-----BEGIN CERTIFICATE-----\nMIIBszCCAVmgAwIBAgIUQ29tcGFueQ==\n-----
 describe('settings', () => {
     test('validation: sources, registry, file URL, proxy, no-proxy, CA', () => {
         assert.equal(db.validateDb({}).dbSource, 'kubeez-mirror', 'the KubeEZ server is the default')
-        assert.deepEqual(db.validateDb({ dbSource: 'ghcr', httpsProxy: 'http://p:3128' }), { dbSource: 'ghcr', dbRegistry: '', dbUrl: '', httpsProxy: '', noProxy: '', caBundle: '', classicTls: false, hostNetwork: false }, 'network settings only with the server')
+        assert.deepEqual(db.validateDb({ dbSource: 'ghcr', httpsProxy: 'http://p:3128' }), { dbSource: 'ghcr', dbRegistry: '', dbUrl: '', relayVia: 'pod', httpsProxy: '', noProxy: '', caBundle: '', classicTls: false, hostNetwork: false }, 'network settings only with the server')
         const s = db.validateDb({ dbSource: 'kubeez-ghcr', httpsProxy: 'http://user:pw@proxy.corp.lan:3128', noProxy: '.corp.lan, 10.0.0.0/8', caBundle: CA, classicTls: 'true', hostNetwork: true })
         assert.equal(s.noProxy, '.corp.lan,10.0.0.0/8'); assert.equal(s.caBundle, `${CA}\n`); assert.equal(s.classicTls, true); assert.equal(s.hostNetwork, true)
         for (const bad of [{ dbSource: 'x' }, { dbSource: 'kubeez-custom', dbRegistry: 'http://x/y' }, { dbSource: 'kubeez-file', dbUrl: 'ftp://x/db.tgz' }, { dbSource: 'kubeez-file', dbUrl: 'http://x/a$(id)' }, { dbSource: 'kubeez-mirror', httpsProxy: 'proxy:3128; rm' }, { dbSource: 'kubeez-mirror', noProxy: 'a;b' }, { dbSource: 'kubeez-mirror', caBundle: 'not a cert' }])
@@ -189,6 +189,27 @@ describe('delivered by KubeEZ (prod: TLS 1.3 broken off to every registry)', () 
             assert.equal((await fetch(`${b}${key.replace('n1.', 'zz.')}/db.tar.gz`)).status, 404)
             assert.equal((await fetch(`${b}nope/db.tar.gz`)).status, 404)
         } finally { srv.close() }
+    })
+
+    test('fetched by the node (prod: TLS 1.3 broken off from pods and nodes, only the node\'s curl gets through)', { skip: !bash && 'no bash' }, () => {
+        const url = 'https://k.example.com/api/trivy-db/n1.abc/db.tar.gz'
+        const s = db.validateDb({ dbSource: 'kubeez-relay', relayVia: 'node' }, { trivyDbUrl: url })
+        const sc = db.postScript(s)
+        assert.match(sc, /17 \*\/6 \* \* \* root curl -fsS --retry 3 --max-time 900 -o \/var\/lib\/kubeez\/trivy-db\/db\.tar\.gz\.tmp 'https:\/\/k\.example\.com\/api\/trivy-db\/n1\.abc\/db\.tar\.gz' && mv -f/)
+        assert.match(sc, /if \{ curl .*; \} 2>\/tmp\/kubeez-trivy-db\.err; then/)
+        assert.match(sc, /patch deploy kubeez-trivy-db --type merge -p .*nodeName/)
+        assert.equal(spawnSync(bash, ['-n'], { input: `log() { :; }\n${sc}` }).status, 0)
+        const dep = db.serverManifests(s).find(m => m.kind === 'Deployment')
+        assert.deepEqual(dep.spec.template.spec.volumes.find(v => v.name === 'node-db').hostPath, { path: '/var/lib/kubeez/trivy-db', type: 'DirectoryOrCreate' })
+        assert.equal(dep.spec.template.spec.containers[0].env.find(e => e.name === 'DB_URL').value, 'file:///node-db/db.tar.gz')
+        assert.match(db.LOAD_LOOP, /file:\/\/\*\) cp "\$\{DB_URL#file:\/\/\}" \/tmp\/db\.tar\.gz/)
+        assert.match(db.postScript(db.validateDb({})), /rm -f \/etc\/cron\.d\/kubeez-trivy-db/, 'no cron when not used')
+        // the test tries the node's curl; OpenSSL's alert 80 is "TLS broken off"
+        assert.match(db.testScript({ ...db.validateDb({}), relayUrl: url }), /if \[ -f \/etc\/kubernetes\/admin\.conf \]; then if O=\$\(curl -sS -o \/dev\/null -I --max-time 40 'https:\/\/k\.example\.com/)
+        assert.equal(db.classify('error:0A000438:SSL routines:ssl3_read_bytes:tlsv1 alert internal error:ssl/record/rec_layer_s3.c:918:SSL alert number 80').kind, 'tls')
+        const R = (rows) => rows.map(([net, target, ok]) => ({ net, target, mode: 'default', ok, kind: ok ? 'ok' : 'tls' }))
+        const rec = db.recommend(R([['pod', 'mirror', false], ['node', 'ghcr', false], ['pod', 'kubeez', false], ['node', 'kubeez', false], ['host', 'kubeez', true]]))
+        assert.deepEqual([rec.settings.dbSource, rec.settings.relayVia], ['kubeez-relay', 'node']); assert.match(rec.why, /only the node's curl with TLS 1\.2/)
     })
 
     test('the network test tries KubeEZ too, and recommends it when no registry works', () => {

@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added — the CVE database fetched by the node itself
+- prod again: KubeEZ's copy was broken off too from pods and nodes (OpenSSL: "tlsv1 alert internal error … SSL alert number 80") — the firewall breaks every TLS 1.3 connection; only the node's own curl (TLS 1.2) gets through. Delivered by KubeEZ → **Fetched by: the node**: a cron job on the first control-plane fetches KubeEZ's copy now and every 6 hours with the node's curl into /var/lib/kubeez/trivy-db, and the database server runs on that node (nodeName) and loads it from disk. The network test tries the node's curl too (column "Node curl (TLS 1.2)") and recommends this when only it works; OpenSSL's alert 80 now reads "TLS broken off".
+
 ### Added — Trivy's CVE database delivered by KubeEZ
 - prod's network test: mirror.gcr.io and ghcr.io failed from pods and nodes, with the classic handshake too ("TLS broken off" — a firewall breaking TLS 1.3, which Go programs like Trivy use; curl with TLS 1.2 worked). New source **KubeEZ database server, delivered by KubeEZ**: the KubeEZ server downloads the database (the OCI artifact, from ghcr.io or mirror.gcr.io) from its own network, checks its sha256 digest, keeps a copy for 6 hours, and serves it at `/api/trivy-db/<cluster>.<key>/db.tar.gz` (a key signed per cluster, no session). The cluster's database server loads it with busybox wget (TLS 1.2) and serves it for 12 hours, then loads it again; a failed load keeps the last good database (also for the air-gapped file).
 - The network test tries KubeEZ too, and recommends it when no registry works but KubeEZ does.
