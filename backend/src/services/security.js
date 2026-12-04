@@ -303,6 +303,9 @@ export function summarizeSecurity({ reports, audits, rbac = [], secrets = [], to
             if (v.fixed) w.fixable++
             w.vulns.push({ ...v, container: r.container })
             const c = cves.get(v.id) || { id: v.id, severity: v.severity, score: v.score, title: v.title, packages: new Set(), fixed: new Set(), workloads: new Set(), images: new Set() }
+            // the same CVE can be rated differently per package / distribution: the CVE counts at its worst
+            if (SEV_RANK[v.severity] < SEV_RANK[c.severity]) c.severity = v.severity
+            if ((v.score || 0) > (c.score || 0)) c.score = v.score
             c.packages.add(`${v.pkg} ${v.installed}`); if (v.fixed) c.fixed.add(v.fixed)
             c.workloads.add(k); if (r.image) c.images.add(r.image)
             cves.set(v.id, c)

@@ -168,3 +168,10 @@ test('CVE chips: distinct critical CVEs per image from the newest report of each
     ] })
     assert.deepEqual([...m.get('registry.k8s.io/ingress:v1')], ['CVE-1'])
 })
+
+test('a CVE rated high in one image and critical in another counts as critical', async () => {
+    const { summarizeSecurity } = await import('../src/services/security.js')
+    const r = (name, image, sev) => ({ namespace: 'ns', kind: 'ReplicaSet', name, container: 'c', image, updatedAt: '2026-12-04T00:00:00Z', counts: {}, vulns: [{ id: 'CVE-2026-111497', pkg: 'brotli-libs', severity: sev }], more: [] })
+    const s = summarizeSecurity({ reports: [r('a', 'img-a', 'HIGH'), r('b', 'img-b', 'CRITICAL')], audits: [] }, { maxCves: Infinity })
+    assert.equal(s.cves.find(c => c.id === 'CVE-2026-111497').severity, 'CRITICAL')
+})

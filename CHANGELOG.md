@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed — a critical CVE counted as high
+- prod: CVE-2026-111497 (brotli-libs) is CRITICAL in four images but HIGH elsewhere; the CVE list kept the severity of the first report it met, so the weather, the sidebar badge, Today's focus and the CVE list said 1 critical CVE while the node bay showed it on four images. A CVE now counts at its worst severity (and highest score) across reports.
+
 ### Fixed — node bay on prod
 - Static pods (etcd, kube-apiserver, kube-controller-manager, kube-scheduler) are owned by their Node: four slots were named "master.mine.com". The slot now shows the pod's own name without the node suffix (etcd, kube-apiserver …).
 - The CVE chip counted an image's critical findings once per package (ingress-nginx: "4 CVE" for what the weather called 1 critical vulnerability). It now counts distinct critical CVE ids per image.
