@@ -161,9 +161,11 @@ export function focusItems({ pulse, incidents = [], security = null, certs = [],
 
 // ── Change timeline: what happened on the cluster, newest first ──
 /** audit rows, incidents, warning events, security trend points → [{ at, kind, title, detail, tone, by? }] */
+// audit rows that are not changes (recorded before the audit trail skipped them): a tab looked at, update checks
+export const NOT_A_CHANGE = /badges\/seen|version-check/
 export function timelineOf({ audit = [], incidents = [], events = [], trend = [], since = 0 } = {}) {
     const out = []
-    for (const a of audit) out.push({ at: a.at, kind: 'change', tone: a.ok === false ? 'bad' : 'info', title: describeAction(a.action), detail: a.detail || null, by: a.actor?.username || 'KubeEZ' })
+    for (const a of audit.filter(a => !NOT_A_CHANGE.test(a.action))) out.push({ at: a.at, kind: 'change', tone: a.ok === false ? 'bad' : 'info', title: describeAction(a.action), detail: a.detail || null, by: a.actor?.username || 'KubeEZ' })
     for (const i of incidents) {
         out.push({ at: i.timestamp, kind: 'incident', tone: i.severity === 'critical' ? 'bad' : 'warn', title: `Incident: ${String(i.reason || '').replace(/([a-z])([A-Z])/g, '$1 $2')}`, detail: `${i.namespace ? i.namespace + '/' : ''}${i.target} — ${i.message || ''}`.slice(0, 240) })
         if (['resolved', 'cleared'].includes(i.status) && i.lastSeen) out.push({ at: i.lastSeen, kind: 'resolved', tone: 'good', title: `Resolved: ${i.target}`, detail: i.details || null })

@@ -124,3 +124,12 @@ test('heartbeat samples: averages, at most one per 20 s', () => {
     assert.equal(s.length, 2)
     assert.deepEqual([s[0].cpu, s[0].memory, s[0].crashing], [54, 55, 1])
 })
+
+test('timeline: looking at a tab or an update check is not a change', () => {
+    const items = timelineOf({ audit: [
+        { at: '2026-12-04T09:00:00Z', action: 'POST /api/clusters/:id/badges/seen', actor: { username: 'ck' } },
+        { at: '2026-12-04T09:01:00Z', action: 'POST /api/clusters/:id/explorer/api/version-check/browser', actor: { username: 'ck' } },
+        { at: '2026-12-04T09:02:00Z', action: 'cluster.upgrade', actor: { username: 'ck' } }
+    ], since: 0 })
+    assert.deepEqual(items.map(i => i.title), ['Cluster upgrade'])
+})

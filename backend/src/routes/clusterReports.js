@@ -357,7 +357,7 @@ router.get('/:id/pulse', requireFeature('clusterPulse'), requirePermission('clus
     } catch (e) { fail(res, e) }
 })
 // distinct critical CVEs, how many have a fixed version, the images to update first
-const criticalOf = (s) => { const c = s.cves.filter(x => x.severity === 'CRITICAL'); return { critical: c.length, fixable: c.filter(x => x.fixed.length).length, images: (s.fixFirst.length ? s.fixFirst : s.images).filter(i => i.fixableCritical || i.counts?.critical).map(i => i.image) } }
+const criticalOf = (s) => { const c = s.cves.filter(x => x.severity === 'CRITICAL'); return { critical: c.length, fixable: c.filter(x => x.fixed.length).length, images: (s.fixFirst.length ? s.fixFirst : s.images).filter(i => i.counts?.critical).map(i => i.image) } }
 router.get('/:id/focus', requireFeature('clusterPulse'), requirePermission('cluster:view'), async (req, res) => {
     const cluster = await visibleCluster(req, res)
     if (!cluster) return
@@ -381,7 +381,7 @@ router.get('/:id/timeline', requireFeature('changeTimeline'), requirePermission(
     const pulse = await pulseOf(cluster, match).catch(() => null)
     // who changed what: only for those who may read the audit trail
     const audit = canOn(req.user, 'audit:view', cluster)
-        ? auditLog.query({ orgId: req.user.role === 'superadmin' ? undefined : (req.user.orgId ?? null), clusterId: cluster.id, from: since, limit: 150 }).filter(a => !/^GET /.test(a.action))
+        ? auditLog.query({ orgId: req.user.role === 'superadmin' ? undefined : (req.user.orgId ?? null), clusterId: cluster.id, from: since, limit: 1000 }).filter(a => !/^GET /.test(a.action))
         : []
     const trend = match || !canOn(req.user, 'security:view', cluster) ? [] : trendOf(cluster.id, Math.ceil(hours / 24) + 1).points
     res.json({

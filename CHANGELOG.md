@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed — Change timeline full of "badges seen"; Today's focus listed images without a critical CVE
+- prod: 148 of 150 timeline rows were "Ran badges seen" — opening a tab was recorded in the audit trail as a change. The audit trail no longer records it (nor the Explorer's update check), and the timeline drops such older rows (it now reads up to 1000 audit rows before filtering).
+- prod: "1 critical vulnerability" listed three images — images with only fixable high CVEs were included. Only images with a critical CVE are listed now.
+
 ### Added — a new Overview: Cluster Pulse, Today's focus, Change timeline; a smarter Ctrl + K
 - **Cluster Pulse** (every plan, feature `clusterPulse`): one short cluster read (`GET /api/clusters/:id/pulse`, cached 10 s; services/clusterPulse.js) — nodes (ready, control-plane, CPU / memory from kubectl top), every pod by node (running / starting / crashing with the reason / done, restarts), pods waiting for a node, the latest Warning events. The page shows the cluster **weather** (Clear / Cloudy / Rain / Storm and why), the pod counts, a **heartbeat line** of average CPU and memory (samples kept 2 hours in memory), and a **node map** — a card per node with its pods as coloured squares; click one for the reason, a hint and Logs & events.
 - **Today's focus** (every plan, `GET …/focus`): the most urgent things across tabs, most urgent first, each with **Fix it** — nodes down, crashing pods, pods waiting for a node, busy nodes, open incidents, distinct critical CVEs (and how many are fixable), certificates expiring / failing, serious Explorer findings, a waiting (or out-of-support) Kubernetes upgrade. Built from what KubeEZ already read — no extra cluster load.
