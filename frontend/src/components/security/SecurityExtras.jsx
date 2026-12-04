@@ -20,6 +20,21 @@ const STATE = {
     failed: ['Failed', 'text-red-200 border-red-400/30 bg-red-500/10']
 }
 
+// "How to use": numbered steps in the panel itself (open until closed, remembered per panel)
+export function HowTo({ id, steps }) {
+    const key = `kz-howto-${id}`
+    const [open, setOpen] = useState(() => { try { return localStorage.getItem(key) !== 'closed' } catch { return true } })
+    const toggle = () => setOpen(o => { try { localStorage.setItem(key, o ? 'closed' : 'open') } catch { /* private mode */ } return !o })
+    return (
+        <div className="rounded-lg border border-blue-400/20 bg-blue-500/[0.04] text-xs">
+            <button onClick={toggle} className="w-full flex items-center gap-1.5 px-2.5 py-1.5 text-left text-blue-200" aria-expanded={open}>
+                {open ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronRight className="w-3.5 h-3.5" />}<span className="font-semibold">How to use</span>
+            </button>
+            {open && <ol className="list-decimal space-y-1 px-2.5 pb-2.5 pl-7 text-slate-300 leading-relaxed">{steps.map((x, i) => <li key={i}>{x}</li>)}</ol>}
+        </div>
+    )
+}
+
 // ── Live scan progress ────────────────────────────────────────────────────────
 export function ScanProgress({ clusterId, watch }) {
     const [p, setP] = useState(null)
@@ -52,6 +67,13 @@ export function ScanProgress({ clusterId, watch }) {
             </button>
             {open && (
                 <div className="px-3 pb-3 space-y-3">
+                    <HowTo id="progress" steps={[
+                        'Nothing to start: the Trivy Operator scans new and changed workloads by itself; this panel shows it happening.',
+                        'The bar = workloads that have a report out of all running workloads. "Not scanned yet" lists the rest.',
+                        'Each row is one scan: Scanning (running now), Queued (waiting for a free slot — raise "Scans at the same time" in the Trivy settings to go faster), Failed (the Why column says the reason).',
+                        'Want everything again now? Use Scan now above — this panel switches to LIVE (every 5 seconds) and you watch each workload finish under "Finished in the last 3 hours".',
+                        'Scans keep failing? Open the Trivy Operator add-on (logs) or run Test the network.'
+                    ]} />
                     {err && <p className="flex items-center gap-1.5 text-red-300"><AlertTriangle className="w-3.5 h-3.5" />{err}</p>}
                     {!p && !err && <div className="flex justify-center py-3"><Loader2 className="w-4 h-4 animate-spin text-blue-400" /></div>}
                     {p && (<>
@@ -163,6 +185,12 @@ export function SecurityTrend({ clusterId }) {
                 </div>
                 <button onClick={() => setTable(s => !s)} className="kz-btn-ghost !py-1 !text-[11px]" aria-pressed={table}><Table2 className="w-3.5 h-3.5" /> {table ? 'Chart' : 'Table'}</button>
             </div>
+            <HowTo id="trend" steps={[
+                'Nothing to set up: KubeEZ saves one point a day for this cluster (every hour and whenever this page is read).',
+                'Choose 30, 90 or 365 days; hover the chart for one day\'s numbers, or click Table for every day.',
+                'Last 7 / 30 days: green = fewer critical CVEs than before (your fixes work), red = more (new vulnerable images or new CVEs published).',
+                'Going up? Open Fix first above, update those images, then Scan now — tomorrow\'s point shows the drop.'
+            ]} />
             {err && <p className="text-xs text-red-300">{err}</p>}
             {t && <div className="flex flex-wrap gap-2"><Delta label="Last 7 days" d={t.week} /><Delta label="Last 30 days" d={t.month} /></div>}
             {t && pts.length < 2 && <p className="text-xs text-slate-400">The trend builds up by itself: KubeEZ keeps one point a day (from the hourly check and every time this page is read). Come back tomorrow for the first line.</p>}
@@ -238,6 +266,12 @@ export function TrivyCompliance({ clusterId }) {
                 <button onClick={csv} disabled={!c?.reports?.length} className="kz-btn-ghost !py-1 !text-[11px]"><Download className="w-3.5 h-3.5" /> CSV</button>
                 <button onClick={() => load(true)} disabled={loading} className="kz-btn-ghost !py-1 !text-[11px]">{loading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : 'Read again'}</button>
             </div>
+            <HowTo id="compliance" steps={[
+                'Nothing to set up: the Trivy Operator writes these reports every 6 hours (first ones up to 6 hours after installing it).',
+                'Each row is a framework with its score (green 90%+, amber 70%+, red below). Click it to see every control.',
+                '"Failing controls only" hides what passes; untick it for the full list (for an auditor). CSV downloads all of it.',
+                'To fix: a failing control names the rule (e.g. "Preventing privileged containers") — the workloads breaking it, with the fix, are in Misconfigurations and RBAC above. Change them, then Read again after the next run.'
+            ]} />
             {err && <p className="text-xs text-red-300">{err}</p>}
             {loading && !c && <div className="flex justify-center py-4"><Loader2 className="w-4 h-4 animate-spin text-blue-400" /></div>}
             {c && !c.installed && <p className="text-xs text-slate-400">No compliance reports: the Trivy Operator is not installed, or too old. Install / update it under Add-ons → Security.</p>}
@@ -309,6 +343,13 @@ export function SecurityAutomation({ clusterId, canInstall, limited }) {
                 <div className="kz-card p-5 space-y-3 text-xs">
                     <div className="flex items-center gap-2"><ShieldBan className="w-5 h-5 text-blue-300" /><h3 className="text-base font-semibold text-white">Vulnerable image policy</h3></div>
                     <p className="text-slate-400">Kyverno checks every new Deployment, StatefulSet, DaemonSet and pod: an image Trivy found {pol?.severity === 'HIGH' ? 'critical or high' : 'critical'} vulnerabilities in is reported (Audit) or refused (Enforce). KubeEZ refreshes the list every hour from the scans. What already runs keeps running and restarting — only a <b>newly introduced</b> image is checked. Needs the Kyverno add-on; kube-system, kyverno and trivy-system are never checked. A brand-new image is checked once it has been scanned.</p>
+                    <HowTo id="policy" steps={[
+                        <>Install <b>Kyverno policies</b> first (Add-ons → Security).</>,
+                        <>Choose Mode <b>Audit</b>, keep "Only when a fixed version exists" on, click <b>Save and apply</b>. The box below says how many images are listed — Show the images to see them.</>,
+                        'Run in Audit for a few days: nothing is blocked, Kyverno only records who deployed a listed image (kubectl get policyreports -A).',
+                        <>Ready? Switch to <b>Enforce</b>: a new deploy of a listed image is refused with a message telling the developer to use a fixed version. Running apps are not touched.</>,
+                        'An image you must run anyway (accepted risk)? Put it in "Allowed anyway" and save. To turn everything off: Mode Off → Save (the policy is removed from the cluster).'
+                    ]} />
                     {msg.load && <p className="text-red-300">{msg.load}</p>}
                     {pol && (<>
                         <div className="grid gap-2 sm:grid-cols-2">
@@ -346,6 +387,12 @@ export function SecurityAutomation({ clusterId, canInstall, limited }) {
                 <div className="kz-card p-5 space-y-3 text-xs">
                     <div className="flex items-center gap-2"><Mail className="w-5 h-5 text-blue-300" /><h3 className="text-base font-semibold text-white">Weekly security report</h3></div>
                     <p className="text-slate-400">Sent to your alert channels (Settings → Alerts: Slack, Teams, email, Telegram, webhook): critical / high / fixable totals, the change in 7 days, the 5 images to fix first, compliance scores, the image policy and any scanner problem — with a link to this page for the PDF.</p>
+                    <HowTo id="weekly" steps={[
+                        <>Add an alert channel first: <Link to="/settings" className="text-blue-300 hover:underline">Settings → Alerts</Link> (Slack, Teams, email, Telegram or webhook). Keep the event "Weekly security report" on.</>,
+                        <>Tick <b>Send every week</b>, pick the day and hour (server time), click <b>Save</b>.</>,
+                        <>Click <b>Send one now</b> to check that it arrives — the "Last sent" line updates.</>,
+                        'Every week the report then arrives by itself; to stop it, untick and Save.'
+                    ]} />
                     {wk && (<>
                         <label className="flex items-center gap-2 text-slate-200"><input type="checkbox" disabled={!may} checked={wk.on} onChange={e => setWk({ ...wk, on: e.target.checked })} /> Send every week</label>
                         <div className="flex flex-wrap items-center gap-2">

@@ -15,7 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Kubernetes compliance** (Pro, `securityCompliance`): the Trivy Operator's ClusterComplianceReports (NSA, PSS baseline / restricted, CIS) with controls and CSV. `GET …/security/compliance`.
 - **Vulnerable image policy** (Pro, `cvePolicy`, Kyverno): a ValidatingPolicy `kubeez-block-vulnerable-images`, Audit or Enforce, critical or critical+high, fixable only, allow-list; refreshed hourly when the list changes. Only newly introduced images: controller-made pods are not checked, updates keeping an image pass. `PUT …/security/policy`.
 - **Weekly security report** (Pro, `securityWeekly`): weekday / hour in server time, to the alert channels (new event `security_report`), "Send one now". `PUT …/security/weekly`, `POST …/security/weekly/send`.
-- The How it works box covers all of it.
+- The How it works box covers all of it, and every panel (Scan now, Scan progress, Trend, Compliance, Image policy, Weekly report) has its own numbered **How to use** steps (closable, remembered).
 
 ### Added — Scan now, and How it works on the Security page
 - **Scan now** (operators and admins; Free and Pro): whole cluster or one namespace — the reports there are deleted, leftover scan jobs cleared and the Trivy Operator restarted, so it scans again (it never retries a failed scan by itself). The page reads again every 30 s for 15 min; the last scan (when, who, what) is shown; a second one within 2 min answers 429; namespace-limited members scan only their namespaces; audit-logged as security.rescan. `POST /api/clusters/:id/security/rescan { namespace? }`.

@@ -237,6 +237,7 @@ function ScanNow({ clusterId, data, onStarted }) {
             </div>
             {open && (
                 <div className="mt-3 flex flex-wrap items-center gap-2">
+                    <p className="w-full text-[11px] text-slate-400">1. Choose the whole cluster or one namespace · 2. Start the scan · 3. Watch it below in Scan progress (live) · 4. The results here fill up again as each scan finishes.</p>
                     <select value={ns} onChange={e => setNs(e.target.value)} className="kz-input !py-1.5 !text-xs max-w-[240px]" aria-label="What to scan">
                         {!data.limited && <option value="">Whole cluster (images, configuration, RBAC)</option>}
                         {nss.map(n => <option key={n} value={n}>Namespace {n}</option>)}
