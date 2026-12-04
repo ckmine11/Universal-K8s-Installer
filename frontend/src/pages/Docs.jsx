@@ -140,7 +140,7 @@ const NAV = [
         { id: 'chat-deploy', label: 'Deploy from Chat', k: 'chatops slack telegram deploy confirm' },
         { id: 'guards', label: 'Deploy Guards', k: 'cve gate trivy cosign signature signing key sign verify risk score' },
         { id: 'operations', label: 'Day-2 Operations', k: 'hibernate wake schedule sleep debug container canary rollout argo rollouts keda autoscaling' },
-        { id: 'security-scans', label: 'Security Scans', k: 'trivy vulnerabilities cve scan scanner misconfiguration rbac role secrets fix first image update report pdf csv excel download export dashboard monitor' },
+        { id: 'security-scans', label: 'Security Scans', k: 'on-premises onprem air-gapped airgapped offline proxy firewall tls inspection company ca certificate network test database mirror trivy vulnerabilities cve scan scanner misconfiguration rbac role secrets fix first image update report pdf csv excel download export dashboard monitor' },
         { id: 'insight', label: 'Certificates & Metrics', k: 'certificates cert-manager renew expiry dora lead time cost metrics prometheus external secrets' },
         { id: 'features', label: 'Features & Plans', k: 'feature flags turn off on upgrade pro free' }
     ] },
@@ -691,11 +691,23 @@ curl -fsS -X DELETE https://<your-kubeez>/api/hooks/preview -H "Authorization: B
                             [<span key="st" className="text-amber-200">Scanning has stopped</span>, 'Only a few of the running images were scanned and nothing has scanned for 30+ minutes. Trivy does not retry scans that failed earlier (for example before you changed a setting).', <><B>Open Add-ons</B> → Trivy Operator → <B>Repair</B>: it restarts the operator, which goes through every workload again. (Applying Trivy settings restarts it too.)</>],
                             [<span key="d" className="text-red-300">Image scans are failing: cannot download the vulnerability database</span>, 'Every scan pod downloads Trivy’s CVE database (from mirror.gcr.io by default). The nodes cannot reach it — a firewall, a proxy or TLS inspection ("tls: internal error", "i/o timeout").', <>Let the nodes reach it over HTTPS, or Add-ons → Trivy Operator → Settings → <B>Vulnerability database from</B>: <B>ghcr.io</B> or <B>your own registry</B> (a mirror that holds aquasec/trivy-db:2 and aquasec/trivy-java-db:1).</>]
                         ]} />
-                        <H4>When the nodes cannot download the database</H4>
-                        <P>"tls: internal error", "connection reset" or a timeout for <B>both</B> mirror.gcr.io and ghcr.io means the network breaks HTTPS to them (a firewall, proxy or TLS inspection). Check from a node: <C>curl -sv https://ghcr.io/v2/ -o /dev/null</C>. Either open HTTPS to these hosts for the nodes, or keep a copy of the database in a registry the nodes can reach (HTTPS) — copy it from any machine with internet access, again every day or two (the database is updated every few hours):</P>
-                        <Code>{`oras copy ghcr.io/aquasecurity/trivy-db:2 registry.company.com/aquasec/trivy-db:2
-oras copy ghcr.io/aquasecurity/trivy-java-db:1 registry.company.com/aquasec/trivy-java-db:1`}</Code>
-                        <P>Then Trivy Operator → Settings → <B>Vulnerability database from</B> = <B>Your own registry</B>, <C>registry.company.com</C> → Apply (the operator restarts and scans again). The page shows when the last download failed and stops showing it once an image has been scanned after that.</P>
+                        <H4>On-premises networks: proxy, company CA, firewalls, air-gapped</H4>
+                        <P>Image scans need Trivy&apos;s CVE database (138 MB, updated every few hours). By default KubeEZ runs its own <B>database server</B> in the cluster (<C>kubeez-trivy-db</C>): it alone downloads the database and keeps it current, and the scans ask it — so one place needs the way out, and that place understands your network. Set it under Add-ons → Trivy Operator → Settings → <B>Database &amp; network</B>:</P>
+                        <Table head={['Your network', 'Setting']} rows={[
+                            ['Internet only through a proxy', <><B>HTTPS proxy</B> (and <B>No proxy for</B> your own domains).</>],
+                            ['A firewall / proxy inspects HTTPS with your company certificate ("x509: certificate signed by unknown authority")', <><B>Company CA certificate</B> — paste the PEM; it is trusted on top of the public ones.</>],
+                            ['A firewall breaks the newer TLS handshake ("remote error: tls: internal error", while curl on a node works)', <><B>Classic TLS handshake</B> — turns off the post-quantum key share those firewalls drop.</>],
+                            ['Nodes reach the internet, pods do not (pod network, NAT, MTU)', <><B>Download from the node&apos;s network</B>.</>],
+                            ['A registry of your own', <><B>KubeEZ database server, from your registry</B> — copy it there with <C>oras copy ghcr.io/aquasecurity/trivy-db:2 &lt;registry&gt;/aquasec/trivy-db:2</C> (and trivy-java-db:1).</>],
+                            ['No internet at all (air-gapped)', <><B>KubeEZ database server, from a file</B>: put <C>db.tar.gz</C> (from <C>oras pull ghcr.io/aquasecurity/trivy-db:2</C> on any machine with internet) on a web server or bucket in your network and give its URL. Replace the file every day or two and Repair to load it. (The Java index for JAR files is skipped in this mode.)</>]
+                        ]} />
+                        <H4>Test the network — KubeEZ finds the setting for you</H4>
+                        <Steps items={[
+                            <>Security → <B>Test the network</B> (operators and admins). Optionally add a proxy, a company CA, your registry or a database file to try.</>,
+                            'Two short-lived pods — one on the pod network, one on the node network — try mirror.gcr.io and ghcr.io (and yours) with the normal and the classic TLS handshake, with the same Trivy the scans use. Nothing is downloaded; it takes 1–5 minutes.',
+                            <>A table shows what works (✓) and why the rest fails (TLS broken off, certificate not trusted, proxy refused, name not found, no answer), and KubeEZ recommends the settings — e.g. “Use the KubeEZ database server, from mirror.gcr.io, with the classic TLS handshake”. <B>Apply these Trivy settings</B> applies them; the server downloads the database and every workload is scanned again.</>
+                        ]} />
+                        <Note>The scanner box shows the database server too: <B>not ready</B> with the reason from its log (e.g. the download error), so you never wonder why nothing is scanned.</Note>
                         <P>Under it you also see which scanners are on (● has reports, ○ switched off) and from which severity Trivy reports. The <B>Images scanned</B> card says how many of the images that run now were scanned (e.g. 12 of 38) — far fewer than run means the scans are not keeping up or are failing.</P>
                         <H4>2. The summary</H4>
                         <P>Seven cards — Critical CVEs, High CVEs, CVEs with a fix, images scanned, misconfigured workloads, risky roles, images with secrets — and three bars showing critical / high / medium / low. Click a card to open its list.</P>

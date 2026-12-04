@@ -275,6 +275,10 @@ How to fix: **a vulnerable image** → a newer tag (or rebuild on an updated bas
 
 **4. Download** (top right): **CSV** for every plan — vulnerabilities (every CVE, not only the first 40 shown), images and their fixes, misconfigurations, RBAC, secrets — for Excel or tickets; a **PDF security report** on Pro for your team or auditor (scanner status, summary, fix first, every critical / high finding with its fix). Members limited to namespaces get only theirs; downloads are in the audit trail.
 
+**On-premises networks.** By default KubeEZ runs its own **database server** in the cluster (`kubeez-trivy-db`): it alone downloads Trivy's CVE database and the scans ask it. Under Trivy Operator → Settings → **Database & network**: **HTTPS proxy** (+ No proxy for), **Company CA certificate** (TLS inspection, "x509 … unknown authority"), **Classic TLS handshake** (firewalls that break the newer handshake — "tls: internal error" while curl on a node works), **Download from the node's network** (pods cannot get out), **your registry** (a copy made with `oras copy`), or **a database file** on your network for air-gapped clusters (`db.tar.gz` from `oras pull ghcr.io/aquasecurity/trivy-db:2`).
+
+**Test the network** (Security page, operators and admins): two short-lived pods (pod and node network) try mirror.gcr.io, ghcr.io (and yours) with the normal and the classic TLS handshake, using the same Trivy the scans use; nothing is downloaded. A table shows what works and why the rest fails, KubeEZ recommends the settings, and **Apply these Trivy settings** applies them.
+
 **Routine:** weekly, open Fix first, update the top images, download the PDF as evidence.
 
 ### Certificates and metrics

@@ -5,7 +5,7 @@ import net from 'net'
 //   label, ns, detect, tier ('free'|'pro'), summary, keepsData, needsSettings
 //   versions   [{ id, app, charts: { <release>: <chart version> }, kube: [minMinor, maxMinor] }]
 //              newest first; the first one the cluster supports is recommended
-//   fields     the settings form (bool | number | select | text, showIf, group, help)
+//   fields     the settings form (bool | number | select | text | textarea, showIf, group, help)
 //   validate   (form, ctx) → clean settings, or throw bad(reason)
 //   releases   (settings, ctx, version) → [{ name, repo | local, chart, version, values,
 //              crds (apply the chart's CRDs first), rollback (default true) }]

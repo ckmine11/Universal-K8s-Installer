@@ -46,7 +46,9 @@ export const SECURITY_SCRIPT = [
     `echo '==${TAG}:PENDING=='; ${KUBECTL} get pods -A --field-selector=status.phase=Pending -o ${PENDING_PATH} --request-timeout=20s 2>/dev/null | grep -F 'scan-vulnerabilityreport-' | head -c 20000; echo`,
     // Is the operator itself running? Its reports stay after it is gone. Only
     // when Deployments could be listed (no section = unknown, not "stopped").
-    `if D=$(${KUBECTL} get deploy -A -o ${OPERATOR_PATH} --request-timeout=20s 2>/dev/null); then echo '==${TAG}:OPERATOR=='; printf '%s\\n' "$D" | grep -F 'trivy-operator' | head -c 2000; echo; fi`,
+    `if D=$(${KUBECTL} get deploy -A -o ${OPERATOR_PATH} --request-timeout=20s 2>/dev/null); then echo '==${TAG}:OPERATOR=='; printf '%s\\n' "$D" | grep -E 'trivy-operator|kubeez-trivy-db' | head -c 2000; echo; fi`,
+    // KubeEZ's database server (on-premises): why it is not ready — the download / file loading
+    `if printf '%s\\n' "$D" | grep -q 'kubeez-trivy-db'; then echo '==${TAG}:DBSRV=='; ${KUBECTL} -n trivy-system logs deploy/kubeez-trivy-db --all-containers --tail=3000 2>/dev/null | grep -iE 'failed|fatal|error|not a Trivy database|Loading|Database loaded|Listening' | tail -4 | cut -c1-600; echo; fi`,
     // scans that fail at once (the database cannot be downloaded) leave no pod behind:
     // only the operator's own log says so
     `ONS=$(printf '%s\\n' "$D" | awk -F'\\t' '$2 ~ /(^|-)trivy-operator$/ {print $1; exit}'); if [ -n "$ONS" ]; then echo '==${TAG}:DBERR=='; ${KUBECTL} -n "$ONS" logs deploy/$(printf '%s\\n' "$D" | awk -F'\\t' '$2 ~ /(^|-)trivy-operator$/ {print $2; exit}') --tail=20000 2>/dev/null | grep -oE '"ts":"[^"]+".*failed to download [a-z ]+DB.{0,600}' | tail -1 | head -c 4000; echo; fi`,
@@ -155,6 +157,8 @@ export function parseSecurity(out, now = Date.now()) {
         const running = deps.some(f => num(f[2]) > 0)
         const d = deps.find(f => num(f[2]) > 0) || deps[0]
         tools.operator = { running, found: deps.length > 0, ...(d ? { namespace: d[0], ready: num(d[2]), wanted: num(d[3]) || 1, version: str((d[4] || '').split(':').pop(), 40) } : {}) }
+        const srv = s.OPERATOR.split('\n').map(l => l.split('\t')).find(f => f[1] === 'kubeez-trivy-db')
+        if (srv) tools.dbServer = { ready: num(srv[2]), wanted: num(srv[3]) || 1 }
         if (!running && (reports.length || audits.length)) {
             const why = deps.length ? `its Deployment ${deps[0][0]}/${deps[0][1]} has ${num(deps[0][2])} of ${num(deps[0][3]) || 1} pods ready` : 'it is not installed any more'
             tools.vulnerabilities = { state: 'stopped', message: `The Trivy Operator is not running (${why}). What is shown is from its last scans and is no longer updated — new images and changed workloads are not checked${reports.length ? '' : ', and no image was scanned, so 0 vulnerabilities does not mean safe'}. Repair or reinstall Trivy Operator under Add-ons.` }
@@ -183,6 +187,17 @@ export function parseSecurity(out, now = Date.now()) {
             state: 'failing',
             message: `Image scans are failing: the scan pods cannot download Trivy's vulnerability database from ${from}${why ? ` (${why})` : ''}.${when}${network} ${reports.length ? 'The results below are from older scans; new and changed images are not checked' : 'No image could be scanned, so 0 vulnerabilities does not mean safe'}. Let the nodes reach ${from} over HTTPS, or ${from === 'ghcr.io' ? 'use your own registry with a copy of the database' : 'choose another source'} in Trivy Operator settings → Vulnerability database from.`,
             error: dbErr, at: errAt
+        }
+    }
+    // the KubeEZ database server is not ready: the scans have no database to ask
+    if (tools.dbServer && !tools.dbServer.ready && tools.operator?.running && !['missing', 'forbidden'].includes(tools.vulnerabilities.state)) {
+        const lines = String(s.DBSRV || '').split('\n').map(l => l.trim()).filter(Boolean)
+        const failed = [...lines].reverse().find(l => /fail|fatal|error|not a Trivy/i.test(l))
+        const why = failed ? str(failed.replace(/\t/g, ' ').replace(/^\S+Z\s+(FATAL|ERROR)\s+/i, ''), 300) : (lines.some(l => /Loading|Downloading/i.test(l)) ? 'it is still downloading the database' : 'it has not started yet')
+        tools.vulnerabilities = {
+            state: 'failing',
+            message: `The KubeEZ database server is not ready: ${why}. ${reports.length ? 'The results below are from older scans; new and changed images are not checked' : 'No image could be scanned yet'}. Security → Test the network finds the settings that work on this network.`,
+            error: why
         }
     }
     const running = parseInt(String(s.RUNNING || '').trim(), 10)
@@ -399,3 +414,9 @@ async function defaultConnect(cluster) {
 
 // tests only: answer every cluster call with a fake connection
 export const _test = { useConnect(fn) { testConnect = fn; cache.clear() } }
+
+/** Run a script on the cluster (the network test) → { stdout, stderr, code } */
+export async function runOnCluster(cluster, script, { timeoutMs = 8 * 60e3 } = {}) {
+    const ssh = await defaultConnect(cluster)
+    try { return await ssh.execCommand(script, { timeoutMs }) } finally { ssh.dispose?.() }
+}

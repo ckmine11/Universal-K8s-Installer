@@ -5,7 +5,9 @@ import { canSeeCluster, canOn, accessOn, nsMatches } from '../services/accessCon
 import { canAccessResource } from '../utils/access.js'
 import { clusterStore } from '../services/clusterStore.js'
 import { incidentDetector } from '../services/incidentDetector.js'
-import { readSecurity, summarizeSecurity } from '../services/security.js'
+import { readSecurity, summarizeSecurity, runOnCluster } from '../services/security.js'
+import { testScript, parseTest, recommend, validateDb } from '../config/addons/trivyDb.js'
+import { randomBytes } from 'crypto'
 import { securityCsv, securityPdf, CSV_KINDS } from '../services/securityReport.js'
 import { addonSettingsStore } from '../services/addonSettings.js'
 import { auditLog } from '../services/auditLog.js'
@@ -21,6 +23,7 @@ import { badgeSeen } from '../services/badgeSeen.js'
 //   GET /:id/security          Trivy: vulnerabilities, misconfigurations, RBAC risks, secrets in images, the scanner's state
 //   GET /:id/security/export.csv?kind=   the same as CSV (vulnerabilities | images | misconfigurations | rbac | secrets)
 //   GET /:id/security/report.pdf         the security report as PDF (Pro)
+//   POST /:id/security/network-test      can the cluster get Trivy's CVE database, and how? → job; GET …/:testId
 //   GET /:id/dora?days=&platform=1   DORA delivery metrics
 //   GET /:id/badges            sidebar counts (critical CVEs, certificates needing attention) not seen yet, from the last reads
 //   POST /:id/badges/seen      { kind } — the person opened that tab: what is there now counts as seen
@@ -78,6 +81,57 @@ router.get('/:id/security/export.csv', requirePermission('security:view'), async
         res.setHeader('Content-Disposition', `attachment; filename="${fileName(x.cluster, `security-${kind}`, 'csv')}"`)
         res.send('﻿' + body)   // BOM: Excel opens it as UTF-8
     } catch (e) { fail(res, e) }
+})
+
+// ── Test the network (on-premises): can this cluster get Trivy's CVE database, and how? ──
+// Two short-lived pods (pod network, node network) try every registry with the normal and
+// the classic TLS handshake — the same Trivy binary the scans use — then the settings
+// that work are recommended. Takes 1–5 minutes, so it runs as a job.
+const netTests = new Map()   // id → { clusterId, status, startedAt, finishedAt, results, recommendation, error, by }
+const NET_TTL = 60 * 60e3
+router.post('/:id/security/network-test', requirePermission('addon:install'), async (req, res) => {
+    const cluster = await visibleCluster(req, res)
+    if (!cluster) return
+    for (const [k, t] of netTests) if (t.status !== 'running' && Date.now() - Date.parse(t.finishedAt) > NET_TTL) netTests.delete(k)
+    const running = [...netTests.values()].find(t => t.clusterId === cluster.id && t.status === 'running')
+    if (running) return res.status(409).json({ error: 'A network test is already running on this cluster.', id: running.id })
+    // the saved settings, with what the person wants to try (proxy, CA, registry, file) on top
+    const saved = scannerSettings(cluster) || {}
+    const b = req.body || {}
+    const pick = (k) => b[k] !== undefined ? b[k] : saved[k]
+    let s
+    try {
+        const net = validateDb({ dbSource: 'kubeez-mirror', httpsProxy: pick('httpsProxy'), noProxy: pick('noProxy'), caBundle: pick('caBundle') })
+        const reg = String(pick('dbRegistry') || '').trim()
+        if (reg) validateDb({ dbSource: 'custom', dbRegistry: reg })
+        const url = String(pick('dbUrl') || '').trim()
+        s = { ...net, dbRegistry: reg, dbUrl: url ? validateDb({ dbSource: 'kubeez-file', dbUrl: url }).dbUrl : '' }
+    } catch (e) { return fail(res, e) }
+    const id = randomBytes(6).toString('hex')
+    const t = { id, clusterId: cluster.id, status: 'running', startedAt: new Date().toISOString(), by: req.user.username, tried: { proxy: !!s.httpsProxy, ca: !!s.caBundle, registry: s.dbRegistry || null, file: !!s.dbUrl } }
+    netTests.set(id, t)
+    auditLog.record({ orgId: req.user.orgId, actor: req.user, ip: req.ip, action: 'security.network_test', target: { clusterId: cluster.id, clusterName: cluster.clusterName }, detail: 'Trivy database reachability test' })
+    ;(async () => {
+        try {
+            const r = await runOnCluster(cluster, testScript(s), { timeoutMs: 9 * 60e3 })
+            const p = parseTest(r?.stdout)
+            if (!p.results.length) throw new Error(p.error || Object.entries(p.states).map(([n, st]) => `${n} network test pod: ${st || 'did not run'}`).join('; ') || String(r?.stderr || '').trim().slice(-300) || 'The test pods did not run')
+            const current = { ...saved, httpsProxy: s.httpsProxy, noProxy: s.noProxy, caBundle: s.caBundle, dbRegistry: s.dbRegistry, dbUrl: s.dbUrl }
+            Object.assign(t, { status: 'done', results: p.results, recommendation: recommend(p.results, current) })
+        } catch (e) {
+            Object.assign(t, { status: 'failed', error: e.message })
+        } finally { t.finishedAt = new Date().toISOString() }
+    })()
+    res.status(202).json({ id })
+})
+router.get('/:id/security/network-test/:testId', requirePermission('security:view'), async (req, res) => {
+    const cluster = await visibleCluster(req, res)
+    if (!cluster) return
+    const t = netTests.get(req.params.testId)
+    if (!t || t.clusterId !== cluster.id) return res.status(404).json({ error: 'Test not found (it may have finished more than an hour ago, or the server restarted).' })
+    // the recommended settings carry the CA / proxy the person typed: only for who may apply them
+    const may = canOn(req.user, 'addon:install', cluster)
+    res.json({ ...t, recommendation: t.recommendation ? { ...t.recommendation, settings: may ? t.recommendation.settings : null } : null })
 })
 
 // The PDF report (Pro)

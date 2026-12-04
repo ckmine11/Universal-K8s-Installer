@@ -28,6 +28,9 @@ function Field({ f, value, onChange }) {
                 <select id={id} className={inputCls} value={String(value ?? '')} onChange={e => onChange(e.target.value)}>
                     {f.options.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
                 </select>
+            ) : f.type === 'textarea' ? (
+                <textarea id={id} className={`${inputCls} font-mono !text-xs min-h-[110px]`} placeholder={f.placeholder || ''} spellCheck={false}
+                    value={value ?? ''} onChange={e => onChange(e.target.value)} />
             ) : (
                 <input id={id} className={inputCls} type={f.type === 'number' ? 'number' : 'text'} min={f.min} max={f.max} placeholder={f.placeholder || ''}
                     value={value ?? ''} onChange={e => onChange(f.type === 'number' ? (e.target.value === '' ? '' : Number(e.target.value)) : e.target.value)} />

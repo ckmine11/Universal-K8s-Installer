@@ -31,7 +31,7 @@ test('all 30 add-ons are Helm add-ons with a form, versions and an uninstall not
         const a = HELM_ADDONS[k]
         assert.ok(a.fields.length && a.versions.length && a.uninstallNote && a.summary, k)
         assert.ok(ADDON_REGISTRY[k]?.helm, `${k} in the status registry`)
-        for (const f of a.fields) assert.ok(['bool', 'number', 'select', 'text'].includes(f.type), `${k}.${f.key}`)
+        for (const f of a.fields) assert.ok(['bool', 'number', 'select', 'text', 'textarea'].includes(f.type), `${k}.${f.key}`)
     }
     // installs from before Helm can be taken over
     for (const k of ['ingress', 'monitoring', 'dashboard', 'cert-manager', 'longhorn', 'argocd', 'seaweedfs', 'velero']) assert.ok(HELM_ADDONS[k].takeover?.detect, `${k} takeover`)

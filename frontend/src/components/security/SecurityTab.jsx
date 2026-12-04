@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom'
 import { ShieldAlert, RefreshCw, Loader2, AlertTriangle, ChevronDown, ChevronRight, Search, ExternalLink, Wrench, Download, FileText, CheckCircle2, XCircle, Activity, Box, KeyRound, Users, Sparkles } from 'lucide-react'
 import { apiFetch } from '../../context/AuthContext'
 import ExternalSecretsCard from './ExternalSecretsCard'
+import NetworkTest from './NetworkTest'
 import { useFeatures, featureUsable, featureIncluded, featuresKnown } from '../../config/features'
 import ProLock from '../ui/ProLock'
 import { markSeen } from '../../utils/badgeSeen'
@@ -166,6 +167,7 @@ function ScannerHealth({ data, canInstall, onOpenAddons }) {
     const vt = tools.vulnerabilities || {}, op = tools.operator, sc = tools.scans
     const st = data.scanner?.settings
     const bad = ['missing', 'stopped', 'stuck', 'empty', 'failing', 'forbidden', 'error'].includes(vt.state)
+    const srv = tools.dbServer
     const warn = ['stale', 'stalled'].includes(vt.state) || sc?.failed > 0
     const tone = bad ? 'border-red-400/30 bg-red-500/[0.06]' : warn ? 'border-amber-400/30 bg-amber-500/[0.06]' : 'border-emerald-400/25 bg-emerald-500/[0.05]'
     const Icon = bad ? XCircle : warn ? AlertTriangle : CheckCircle2
@@ -180,7 +182,7 @@ function ScannerHealth({ data, canInstall, onOpenAddons }) {
                         {vt.state === 'missing' ? 'Scanner not installed' : bad ? 'Scanner is not working' : warn ? 'Scanner needs attention' : 'Scanner is working'}
                     </p>
                     <p className="text-[11px] text-slate-300 mt-0.5">
-                        {vt.message || (vt.state === 'missing' ? 'The Trivy Operator is not installed on this cluster, so nothing is scanned.' : `Trivy Operator${op?.version ? ` ${op.version}` : ''}${op ? ` · ${op.ready}/${op.wanted} ready` : ''} — new images are scanned within minutes, every image again every ${data.scanner?.rescanHours || 24} hours.`)}
+                        {vt.message || (vt.state === 'missing' ? 'The Trivy Operator is not installed on this cluster, so nothing is scanned.' : `Trivy Operator${op?.version ? ` ${op.version}` : ''}${op ? ` · ${op.ready}/${op.wanted} ready` : ''}${srv ? ` · KubeEZ database server ${srv.ready ? 'ready' : 'not ready'}` : ''} — new images are scanned within minutes, every image again every ${data.scanner?.rescanHours || 24} hours.`)}
                     </p>
                 </div>
                 {(bad || warn) && canInstall && <button onClick={onOpenAddons} className="kz-btn-ghost !py-1.5 !text-xs">Open Add-ons <ExternalLink className="w-3 h-3" /></button>}
@@ -332,6 +334,7 @@ export default function SecurityTab({ clusterId, canInstall, onOpenAddons }) {
                 {data?.limited && <p className="text-[11px] text-slate-500">Showing your namespaces only.</p>}
 
                 {data && <ScannerHealth data={data} canInstall={canInstall} onOpenAddons={onOpenAddons} />}
+                {data && canInstall && <NetworkTest clusterId={clusterId} />}
 
                 {missing && (
                     <div className="rounded-xl border border-white/[0.07] bg-white/[0.02] p-4 text-sm text-slate-300">

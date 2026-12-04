@@ -136,7 +136,7 @@ describe('Trivy reports', () => {
         assert.equal(sec.parseSecurity(SEC_OUT.replace('==KZSEC:END==', op(t('security', 'kz-trivy-operator', '1', '1')))).tools.vulnerabilities.state, 'ok')
         assert.equal(sec.parseSecurity(`==KZSEC:VULN==\n\n==KZSEC:AUDIT==\n\n${op('')}`).tools.vulnerabilities.state, 'missing', 'CRDs left, nothing else: install it')
         assert.equal(sec.parseSecurity(SEC_OUT).tools.vulnerabilities.state, 'ok', 'Deployments not readable: no section, not "stopped"')
-        assert.match(sec.SECURITY_SCRIPT, /get deploy -A .*grep -F 'trivy-operator'/)
+        assert.match(sec.SECURITY_SCRIPT, /get deploy -A .*grep -E 'trivy-operator|kubeez-trivy-db'/)
     })
 
     test('how an image gets its fix; RBAC: Kubernetes\' own roles apart, names that are not in the labels (prod)', async () => {
@@ -186,7 +186,8 @@ describe('Trivy reports', () => {
         const { HELM_ADDONS } = await import('../src/config/helmAddons.js')
         const trivy = HELM_ADDONS['trivy-operator']
         const vals = (s) => trivy.releases(trivy.validate(s), {}, trivy.versions[0])[0].values.trivy
-        assert.equal(vals({}).dbRegistry, undefined, 'default: the chart default (mirror.gcr.io)')
+        assert.deepEqual([vals({}).mode, vals({}).serverURL, vals({}).dbRegistry], ['ClientServer', 'http://kubeez-trivy-db.trivy-system:4954', 'mirror.gcr.io'], 'default: the KubeEZ database server, from mirror.gcr.io')
+        assert.equal(vals({ dbSource: 'mirror' }).dbRegistry, undefined, 'each scan from mirror.gcr.io: the chart default')
         assert.deepEqual([vals({ dbSource: 'ghcr' }).dbRegistry, vals({ dbSource: 'ghcr' }).dbRepository, vals({ dbSource: 'ghcr' }).javaDbRepository], ['ghcr.io', 'aquasecurity/trivy-db', 'aquasecurity/trivy-java-db'])
         assert.equal(vals({ dbSource: 'custom', dbRegistry: 'registry.acme.io:5000' }).javaDbRegistry, 'registry.acme.io:5000')
         assert.throws(() => trivy.validate({ dbSource: 'custom', dbRegistry: 'http://x/y' }), /Your registry/)
