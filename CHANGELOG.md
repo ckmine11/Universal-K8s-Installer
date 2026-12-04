@@ -15,6 +15,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Change timeline** (Pro, feature `changeTimeline`, `GET …/timeline?hours=24|72|168`): audit-trail changes with who made them (only for roles with audit:view), incidents and their end, Warning events, daily changes of critical vulnerabilities — grouped by day, filter by kind. Free shows a Pro card.
 - **Ctrl + K**: every tab of every cluster ("prod sec" → k8s-prod › Security; all typed words must match), **Recent** (last 5 opened, per browser), Today's focus and the theme switch as actions.
 - Namespace-limited members see only their namespaces in all of it. A "How to use" box on each.
+- **Appearance menu** (palette button in the top bar): Zen / Midnight and an **accent colour** — Default, Ocean, Teal, Fuchsia, Sunset (theme-accent.css recolours the accent scale of both themes, Zen flipped with light fills; buttons, focus rings and checkboxes follow). Saved per browser, applied before the first paint.
+- **Phones**: a bottom bar — Clusters, the last cluster, Search, Incidents (count), Menu; toasts, the install indicator and the upgrade notice sit above it and fit the screen width. Checked at 375 px and 1440 px with no sideways scrolling of the page.
 
 ### Fixed — Overview health card said "No warnings" with 73 warnings
 - Radar 1.16 names check severities critical / high / medium / low (was danger / warning): the top checks list came back empty and the card said "No warnings — nicely done." next to 73 warnings. Both namings are read now; with findings but no list the card points to All checks.

@@ -13,6 +13,8 @@ import { can } from '../../config/permissions'
 import { useInstallationTracker } from '../../context/InstallationTrackerContext'
 import { LogoMark, LogoWord } from './Logo'
 import CommandPalette from './CommandPalette'
+import AppearanceMenu from './AppearanceMenu'
+import MobileNav from './MobileNav'
 import UpdatesMenu from './UpdatesMenu'
 import AuroraBackground from './AuroraBackground'
 import ChangePasswordDialog from './ChangePasswordDialog'
@@ -310,12 +312,14 @@ export default function AppShell({ children }) {
 
                     <div className="flex items-center gap-2 sm:ml-auto shrink-0">
                         <PlanChip plan={plan} />
-                        <button type="button" onClick={toggleTheme} className="p-2.5 rounded-xl text-slate-300 hover:text-white hover:bg-white/5 transition"
+                        <button type="button" onClick={toggleTheme} className="hidden sm:block p-2.5 rounded-xl text-slate-300 hover:text-white hover:bg-white/5 transition"
                             aria-label={theme === 'zen' ? 'Switch to dark theme' : 'Switch to Zen theme'} title={theme === 'zen' ? 'Dark theme' : 'Zen theme'}>
                             {theme === 'zen' ? <Moon className="w-5 h-5" /> : <Sun className="w-5 h-5" />}
                         </button>
+                        <AppearanceMenu />
                         <UpdatesMenu />
-                        <Link to="/incidents" className="relative p-2.5 rounded-xl text-slate-300 hover:text-white hover:bg-white/5 transition" aria-label={`Incidents${openIncidents ? ` (${openIncidents} open)` : ''}`}>
+                        {/* on phones the incidents are in the bottom bar */}
+                        <Link to="/incidents" className="hidden lg:block relative p-2.5 rounded-xl text-slate-300 hover:text-white hover:bg-white/5 transition" aria-label={`Incidents${openIncidents ? ` (${openIncidents} open)` : ''}`}>
                             <Bell className="w-5 h-5" />
                             {openIncidents > 0 && (
                                 <span className="absolute top-1.5 right-1.5 min-w-[16px] h-4 px-1 rounded-full bg-red-500 text-[9px] font-black text-white flex items-center justify-center ring-2 ring-[var(--kz-bg)]">{openIncidents > 9 ? '9+' : openIncidents}</span>
@@ -327,13 +331,14 @@ export default function AppShell({ children }) {
                     </div>
                 </header>
 
-                <main className="flex-1 w-full max-w-[1500px] mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8">
+                <main className="flex-1 w-full max-w-[1500px] mx-auto px-4 sm:px-6 lg:px-8 pt-6 sm:pt-8 pb-28 lg:pb-8">
                     <WeakPasswordNotice user={user} />
                     <TrialNotice plan={plan} userId={user?.id} />
                     <div key={location.pathname} className="kz-rise">{children}</div>
                 </main>
             </div>
 
+            <MobileNav cluster={lastCluster} openIncidents={openIncidents} onSearch={() => setPaletteOpen(true)} onMenu={() => setMobileOpen(true)} />
             <ApprovalGate />
             <UpgradeNotice />
             <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} sections={sections} onLogout={logout} />

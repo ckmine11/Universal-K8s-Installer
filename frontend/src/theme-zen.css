@@ -64,8 +64,8 @@
 
 /* solid accent fills (badges, active tabs, buttons coloured "blue"): lime with ink text */
 :root[data-skin="zen"] :is([class~="bg-blue-500"], [class~="bg-blue-600"], [class~="bg-blue-700"], [class~="bg-[#8069fb]"]):not(.kz-dark *) { background-color: var(--kz-lime); }
-:root[data-skin="zen"] :is([class~="from-blue-500"], [class~="from-blue-600"], [class~="from-blue-400"]):not(.kz-dark *) { --tw-gradient-from: #d4f53c var(--tw-gradient-from-position); --tw-gradient-stops: var(--tw-gradient-from), var(--tw-gradient-to); }
-:root[data-skin="zen"] :is([class~="to-blue-500"], [class~="to-blue-600"], [class~="to-blue-700"], [class~="to-sky-400"], [class~="to-violet-400"]):not(.kz-dark *) { --tw-gradient-to: #b8d42a var(--tw-gradient-to-position); }
+:root[data-skin="zen"] :is([class~="from-blue-500"], [class~="from-blue-600"], [class~="from-blue-400"]):not(.kz-dark *) { --tw-gradient-from: var(--kz-lime) var(--tw-gradient-from-position); --tw-gradient-stops: var(--tw-gradient-from), var(--tw-gradient-to); }
+:root[data-skin="zen"] :is([class~="to-blue-500"], [class~="to-blue-600"], [class~="to-blue-700"], [class~="to-sky-400"], [class~="to-violet-400"]):not(.kz-dark *) { --tw-gradient-to: var(--kz-lime-2, #b8d42a) var(--tw-gradient-to-position); }
 :root[data-skin="zen"] :is([class~="bg-blue-500"], [class~="bg-blue-600"], [class~="bg-blue-700"], [class~="bg-[#8069fb]"], [class~="from-blue-500"], [class~="from-blue-600"], [class~="from-blue-400"], .kz-btn-primary):is(.text-white, :has(> .text-white)):not(.kz-dark *),
 :root[data-skin="zen"] :is([class~="bg-blue-500"], [class~="bg-blue-600"], [class~="bg-blue-700"], [class~="bg-[#8069fb]"], [class~="from-blue-500"], [class~="from-blue-600"], [class~="from-blue-400"], .kz-btn-primary) .text-white:not(.kz-dark *) { color: var(--kz-ink); }
 

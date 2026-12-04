@@ -82,7 +82,7 @@ export default function ActiveInstallationIndicator() {
 
     if (isMinimized) {
         return (
-            <div className="fixed bottom-6 right-6 z-[9999]">
+            <div className="fixed bottom-24 right-4 lg:bottom-6 lg:right-6 z-[9999]">
                 <button
                     onClick={() => setIsMinimized(false)}
                     className="relative group flex items-center gap-2 px-4 py-3 bg-[#0c0c10]/95 backdrop-blur-xl border border-blue-500/30 rounded-2xl shadow-2xl shadow-blue-500/10 hover:border-blue-500/50 transition-all duration-300 active:scale-95"
@@ -102,7 +102,7 @@ export default function ActiveInstallationIndicator() {
     }
 
     return (
-        <div className="fixed bottom-6 right-6 z-[9999] w-[380px] animate-in slide-in-from-bottom-4 duration-300">
+        <div className="fixed bottom-24 right-4 lg:bottom-6 lg:right-6 z-[9999] w-[min(380px,calc(100vw-2rem))] animate-in slide-in-from-bottom-4 duration-300">
             <div className="bg-[#0c0c10]/95 backdrop-blur-xl border border-white/10 rounded-3xl shadow-2xl shadow-black/40 overflow-hidden">
                 {/* Header Bar */}
                 <div

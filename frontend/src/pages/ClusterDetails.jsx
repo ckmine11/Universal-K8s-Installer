@@ -267,10 +267,10 @@ export default function ClusterDetails({ onScaleCluster }) {
                 >
                     <ArrowLeft className="w-5 h-5 text-slate-300" />
                 </button>
-                <div className="flex-1">
+                <div className="flex-1 min-w-0">
                     <div className="text-[11px] font-bold uppercase tracking-[0.22em] text-blue-300/80">Cluster</div>
                     <h1 className="font-display text-3xl font-bold text-white tracking-tight">{cluster.clusterName}</h1>
-                    <div className="flex items-center space-x-3 text-slate-400 text-sm mt-1">
+                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-slate-400 text-sm mt-1">
                         {(() => {
                             // Live health badge — derived from real node status, not the static field
                             const liveNodes = health?.nodes || []
@@ -289,8 +289,8 @@ export default function ClusterDetails({ onScaleCluster }) {
                             }
                             return <span className="flex items-center"><Activity className="w-4 h-4 mr-1 text-green-400" /> Active</span>
                         })()}
-                        <span>•</span>
-                        <span>ID: {cluster.id}</span>
+                        <span className="hidden sm:inline">•</span>
+                        <span className="hidden sm:inline break-all" title={cluster.id}>ID: {cluster.id}</span>
                         <span>•</span>
                         <span>Created: {new Date(cluster.createdAt).toLocaleDateString()}</span>
                     </div>

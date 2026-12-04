@@ -48,7 +48,9 @@ Every page is in the sidebar once, grouped by what you want to do:
 
 The arrow next to a group heading folds it (remembered in this browser); a folded group still shows the page you are on. On a phone the cluster's sections are also tabs at the top of the cluster page.
 
-Press **Ctrl + K** (**⌘K** on a Mac) anywhere to jump to a cluster, a page or **a tab of any cluster** — type several words to narrow it ("prod security" → *k8s-prod › Security*). What you opened last is listed first (**Recent**); actions include **Today's focus** and switching the theme. The bell in the top bar shows open incidents. The sun / moon button switches between the light **Zen** theme and the **Dark** theme.
+Press **Ctrl + K** (**⌘K** on a Mac) anywhere to jump to a cluster, a page or **a tab of any cluster** — type several words to narrow it ("prod security" → *k8s-prod › Security*). What you opened last is listed first (**Recent**); actions include **Today's focus** and switching the theme. The bell in the top bar shows open incidents. The sun / moon button switches between the light **Zen** theme and the **Dark** theme; the **palette** button next to it opens **Appearance** — the theme and an **accent colour** (Default, Ocean, Teal, Fuchsia, Sunset) for buttons, links and highlights. Status colours (green, amber, red) never change. Both are saved in this browser.
+
+**On a phone** a bar at the bottom holds what you use most: **Clusters**, the cluster you opened last, **Search** (the same as Ctrl + K), **Incidents** (with the open count) and **Menu** (the full sidebar). Every page fits the screen width; wide tables scroll sideways inside their card.
 
 ---
 

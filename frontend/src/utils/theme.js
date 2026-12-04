@@ -23,3 +23,29 @@ export function setTheme(theme) {
     applyTheme(theme)
     window.dispatchEvent(new CustomEvent('kz-theme', { detail: theme }))
 }
+
+// The accent colour, on top of either theme (theme-accent.css). '' = the theme's own
+// (iris on Midnight, lime on Zen). Stored per browser, set before the first paint too.
+export const ACCENTS = [
+    { key: '', label: 'Default', swatch: { dark: '#8069fb', zen: '#d4f53c' } },
+    { key: 'ocean', label: 'Ocean', swatch: { dark: '#3b82f6', zen: '#93c5fd' } },
+    { key: 'teal', label: 'Teal', swatch: { dark: '#14b8a6', zen: '#5eead4' } },
+    { key: 'fuchsia', label: 'Fuchsia', swatch: { dark: '#d946ef', zen: '#f0abfc' } },
+    { key: 'sunset', label: 'Sunset', swatch: { dark: '#f97316', zen: '#fdba74' } }
+]
+const ACCENT_KEY = 'kz-accent'
+
+export function getAccent() {
+    try { const a = localStorage.getItem(ACCENT_KEY) || ''; return ACCENTS.some(x => x.key === a) ? a : '' } catch { return '' }
+}
+
+export function applyAccent(accent = getAccent()) {
+    const el = document.documentElement
+    if (accent) el.dataset.accent = accent; else delete el.dataset.accent
+}
+
+export function setAccent(accent) {
+    try { localStorage.setItem(ACCENT_KEY, accent) } catch { }
+    applyAccent(accent)
+    window.dispatchEvent(new CustomEvent('kz-accent', { detail: accent }))
+}

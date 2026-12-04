@@ -23,7 +23,7 @@ export const ToastProvider = ({ children }) => {
         <ToastContext.Provider value={{ toast }}>
             {children}
             {/* Toast Container */}
-            <div className="fixed bottom-8 right-8 z-[9999] flex flex-col gap-4 pointer-events-none">
+            <div className="fixed bottom-24 right-4 left-4 sm:left-auto lg:bottom-8 lg:right-8 z-[9999] flex flex-col gap-4 pointer-events-none">
                 {toasts.map((t) => (
                     <ToastItem key={t.id} {...t} onClose={() => removeToast(t.id)} />
                 ))}

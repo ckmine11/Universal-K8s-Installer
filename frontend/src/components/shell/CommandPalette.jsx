@@ -97,7 +97,7 @@ export default function CommandPalette({ open, onClose, sections, onLogout }) {
                                     className={`w-full flex items-center gap-3 rounded-xl px-3 py-2.5 text-left transition ${idx === sel ? 'bg-gradient-to-r from-blue-500/15 to-violet-500/10 text-white' : 'text-slate-300'}`}>
                                     <Icon className={`w-4 h-4 shrink-0 ${idx === sel ? 'text-blue-300' : 'text-slate-500'}`} />
                                     <span className="flex-1 truncate text-sm font-semibold">{i.label}</span>
-                                    {i.hint && <span className="text-[11px] text-slate-500 truncate max-w-[40%]">{i.hint}</span>}
+                                    {i.hint && <span className="hidden sm:inline text-[11px] text-slate-500 truncate max-w-[40%]">{i.hint}</span>}
                                     {idx === sel && <CornerDownLeft className="w-3.5 h-3.5 text-slate-400" />}
                                 </button>
                             </div>
@@ -107,7 +107,7 @@ export default function CommandPalette({ open, onClose, sections, onLogout }) {
                 <div className="flex items-center gap-4 px-4 py-2.5 border-t border-white/[0.07] text-[11px] text-slate-500">
                     <span className="flex items-center gap-1"><span className="kz-kbd">↑</span><span className="kz-kbd">↓</span> move</span>
                     <span className="flex items-center gap-1"><span className="kz-kbd">Enter</span> open</span>
-                    <span className="ml-auto">Several words narrow the list: “prod cert”</span>
+                    <span className="hidden sm:inline ml-auto">Several words narrow the list: “prod cert”</span>
                 </div>
             </div>
         </div>,

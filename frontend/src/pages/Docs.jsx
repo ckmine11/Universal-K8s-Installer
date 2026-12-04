@@ -101,7 +101,7 @@ function Faq({ items }) {
 
 const H4 = ({ children }) => <h3 className="text-base font-black text-white pt-2">{children}</h3>
 const P = ({ children }) => <p className="text-sm text-slate-400 leading-relaxed max-w-3xl">{children}</p>
-const C = ({ children }) => <code className="text-blue-300 bg-blue-500/10 px-1.5 py-0.5 rounded text-[12px]">{children}</code>
+const C = ({ children }) => <code className="text-blue-300 bg-blue-500/10 px-1.5 py-0.5 rounded text-[12px] [overflow-wrap:anywhere]">{children}</code>
 const B = ({ children }) => <b className="text-white">{children}</b>
 
 // ── Navigation (keywords make the search find a topic by what people type) ──
@@ -315,7 +315,7 @@ export default function Docs() {
                             ['Platform', 'Super Admin only: Admin Console (workspaces, users, trials) and Server features (what this server offers).']
                         ]} />
                         <P>Each page is in the sidebar once. The arrow next to a group heading folds it (remembered in this browser). On a phone the cluster's sections are also tabs at the top of the cluster page.</P>
-                        <P>Press <C>Ctrl</C> + <C>K</C> (<C>⌘K</C> on a Mac) anywhere to jump to a cluster, a page or a tab of any cluster — several words narrow it (<C>prod security</C>). What you opened last is listed first; <B>Today's focus</B> and the theme switch are there too. The <B>✦</B> button in the top bar lists new add-on versions, and the bell shows open incidents.</P>
+                        <P>Press <C>Ctrl</C> + <C>K</C> (<C>⌘K</C> on a Mac) anywhere to jump to a cluster, a page or a tab of any cluster — several words narrow it (<C>prod security</C>). What you opened last is listed first; <B>Today's focus</B> and the theme switch are there too. The <B>palette</B> button in the top bar chooses the theme and an accent colour (Ocean, Teal, Fuchsia, Sunset); on a phone a bar at the bottom holds Clusters, your last cluster, Search, Incidents and the full Menu. The <B>✦</B> button in the top bar lists new add-on versions, and the bell shows open incidents.</P>
                     </Section>
 
                     <Section id="overview-pulse" Icon={LayoutGrid} color="text-emerald-400" title="Cluster Overview: Pulse, Focus, Timeline"

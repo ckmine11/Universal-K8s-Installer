@@ -13,7 +13,7 @@ export default function UpgradeNotice() {
     }, [])
     if (!notice) return null
     return (
-        <div role="alert" className="fixed bottom-4 right-4 z-50 max-w-sm rounded-2xl border border-amber-400/30 bg-[#16161b] p-4 shadow-2xl space-y-2">
+        <div role="alert" className="fixed bottom-24 lg:bottom-4 right-4 left-4 sm:left-auto z-50 max-w-sm rounded-2xl border border-amber-400/30 bg-[#16161b] p-4 shadow-2xl space-y-2">
             <div className="flex items-start gap-2">
                 <Sparkles className="w-4 h-4 text-amber-200 mt-0.5 shrink-0" />
                 <p className="flex-1 text-sm text-slate-100">{notice.error}</p>
