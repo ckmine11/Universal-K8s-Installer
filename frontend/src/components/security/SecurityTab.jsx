@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback, useRef } from 'react'
 import { Link } from 'react-router-dom'
-import { ShieldAlert, RefreshCw, Loader2, AlertTriangle, ChevronDown, ChevronRight, Search, ExternalLink, Wrench, Download, FileText, CheckCircle2, XCircle, Activity, Box, KeyRound, Users, Sparkles } from 'lucide-react'
+import { ShieldAlert, RefreshCw, Loader2, AlertTriangle, ChevronDown, ChevronRight, Search, ExternalLink, Wrench, Download, FileText, CheckCircle2, XCircle, Activity, Box, KeyRound, Users, Sparkles, Table2 } from 'lucide-react'
 import { apiFetch } from '../../context/AuthContext'
 import ExternalSecretsCard from './ExternalSecretsCard'
 import NetworkTest from './NetworkTest'
@@ -261,7 +261,7 @@ function HowItWorks() {
         ['2. Scans run automatically', 'Every new or changed workload is scanned within minutes, and every image again every 24 hours. "Scans running / Waiting / Failed" above show what it is doing right now. Scan now starts a new round yourself.'],
         ['3. Read the results', 'Fix first = what to do first (critical / high with a fix). Workloads, Images and CVEs = known vulnerabilities in the software inside the images. Misconfigurations = risky settings (root, privileged, no limits). RBAC = roles that give too much. Secrets = passwords / keys left inside images.'],
         ['4. Fix', 'Each finding says how: a newer image tag (change it in your deployment or Helm values, or update the add-on), or a setting to change. After deploying the fix, Scan now (or wait for the next round) to see it gone.'],
-        ['5. Share', 'Download → CSV per list (Excel, tickets) for everyone; the PDF report (scanner state, what to fix, every critical / high finding) on Pro.'],
+        ['5. Share', 'Download → Excel workbook (every list in one file: Summary, Fix first, Vulnerabilities, Images, Misconfigurations, RBAC, Secrets — worst first, coloured, with filters) or a CSV per list, for everyone; the PDF report (cover with totals, severity bar and the change in 7 days, contents, what to fix first, every critical / high finding) on Pro.'],
         ['Watch it live', 'Scan progress shows every scan as it runs: which workload, on which node, for how long, what is queued, what failed and why, and what finished with its critical / high count — live every 5 seconds while scans run.'],
         ['Track and enforce (below)', 'Trend: critical / high per day, and the change in 7 / 30 days. Kubernetes compliance: NSA, Pod Security Standards, CIS scores per control (Pro). Vulnerable image policy: Kyverno reports or refuses newly deployed vulnerable images (Pro). Weekly report to Slack / email (Pro).'],
         ['Company network / no internet?', 'If the scanner says it cannot download its database: Test the network (below the scanner status) checks proxy, company CA and firewall and gives settings to apply in one click — KubeEZ can deliver the database itself, and scan the images already on the nodes.']
@@ -314,6 +314,10 @@ function ExportMenu({ clusterId, disabled }) {
             <button onClick={() => setOpen(o => !o)} disabled={disabled} className="kz-btn-ghost !py-1.5 !text-xs" aria-expanded={open}><Download className="w-3.5 h-3.5" /> Download</button>
             {open && (
                 <div className="absolute right-0 z-20 mt-1 w-72 rounded-xl border border-white/10 bg-slate-900 p-1.5 shadow-xl">
+                    <button onClick={() => get('xlsx', `/api/clusters/${clusterId}/security/report.xlsx`, 'security.xlsx')} className="w-full flex items-start gap-2 rounded-lg px-2.5 py-2 text-left hover:bg-white/5">
+                        {busy === 'xlsx' ? <Loader2 className="w-4 h-4 animate-spin text-emerald-300 mt-0.5" /> : <Table2 className="w-4 h-4 text-emerald-300 mt-0.5" />}
+                        <span><span className="block text-xs font-semibold text-white">Excel workbook (.xlsx)</span><span className="block text-[11px] text-slate-400">Every list in one file — Summary, Fix first, Vulnerabilities, Images, Misconfigurations, RBAC, Secrets — worst first, coloured by severity, with filters</span></span>
+                    </button>
                     {pdfOk ? (
                         <button onClick={() => get('pdf', `/api/clusters/${clusterId}/security/report.pdf`, 'security-report.pdf')} className="w-full flex items-start gap-2 rounded-lg px-2.5 py-2 text-left hover:bg-white/5">
                             {busy === 'pdf' ? <Loader2 className="w-4 h-4 animate-spin text-blue-300 mt-0.5" /> : <FileText className="w-4 h-4 text-blue-300 mt-0.5" />}
@@ -325,7 +329,7 @@ function ExportMenu({ clusterId, disabled }) {
                             <span><span className="block text-xs font-semibold text-white">Security report (PDF) <span className="ml-1 rounded bg-amber-500/15 px-1 py-0.5 text-[9px] font-bold uppercase text-amber-200">Pro</span></span><span className="block text-[11px] text-slate-400">A report to share with your team or auditor — upgrade to Pro</span></span>
                         </Link>
                     )}
-                    <p className="px-2.5 pt-2 pb-1 text-[10px] font-semibold uppercase tracking-wider text-slate-500">CSV (Excel, tickets)</p>
+                    <p className="px-2.5 pt-2 pb-1 text-[10px] font-semibold uppercase tracking-wider text-slate-500">CSV — one list per file (tickets, other tools)</p>
                     {CSV_KINDS.map(([k, label]) => (
                         <button key={k} onClick={() => get(k, `/api/clusters/${clusterId}/security/export.csv?kind=${k}`, `security-${k}.csv`)} className="w-full flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs text-slate-200 hover:bg-white/5">
                             {busy === k ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Download className="w-3.5 h-3.5 text-slate-400" />}{label}
@@ -419,7 +423,7 @@ export default function SecurityTab({ clusterId, canInstall, onOpenAddons }) {
                 <HowItWorks />
                 {data && <ScannerHealth data={data} canInstall={canInstall} onOpenAddons={onOpenAddons} />}
                 {data && canInstall && !missing && <ScanNow clusterId={clusterId} data={data} onStarted={() => { setWatchUntil(Date.now() + 15 * 60e3); load(true) }} />}
-                {data && !missing && <ScanProgress clusterId={clusterId} watch={watchUntil > Date.now()} />}
+                {data && !missing && <ScanProgress clusterId={clusterId} watch={watchUntil > Date.now()} canInstall={canInstall} onRescan={() => { setWatchUntil(Date.now() + 15 * 60e3); load(true) }} />}
                 {data && canInstall && <NetworkTest clusterId={clusterId} />}
 
                 {missing && (

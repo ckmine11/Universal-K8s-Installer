@@ -36,7 +36,13 @@ export function HowTo({ id, steps }) {
 }
 
 // ── Live scan progress ────────────────────────────────────────────────────────
-export function ScanProgress({ clusterId, watch }) {
+export function ScanProgress({ clusterId, watch, canInstall, onRescan }) {
+    const [rs, setRs] = useState({})
+    const rescanNs = async (ns) => {
+        setRs(m => ({ ...m, [ns]: { busy: true } }))
+        try { await getJson(`/api/clusters/${clusterId}/security/rescan`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ namespace: ns }) }); setRs(m => ({ ...m, [ns]: { ok: true } })); onRescan?.(); load() }
+        catch (e) { setRs(m => ({ ...m, [ns]: { error: e.message } })) }
+    }
     const [p, setP] = useState(null)
     const [err, setErr] = useState(null)
     const [open, setOpen] = useState(true)
@@ -112,7 +118,7 @@ export function ScanProgress({ clusterId, watch }) {
                         {p.waitingCount > 0 && (
                             <div>
                                 <button onClick={() => setShowWaiting(s => !s)} className="flex items-center gap-1 text-amber-200 hover:underline">{showWaiting ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronRight className="w-3.5 h-3.5" />}{p.waitingCount} not scanned yet</button>
-                                {showWaiting && <div className="mt-1.5 flex flex-wrap gap-1.5">{p.waiting.map(w => <span key={`${w.namespace}/${w.kind}/${w.name}`} className="rounded border border-white/10 px-1.5 py-0.5 font-mono text-[11px] text-slate-300">{w.namespace}/{w.name} <span className="text-slate-500">{w.kind}</span></span>)}{p.waitingCount > p.waiting.length && <span className="text-slate-500">…and {p.waitingCount - p.waiting.length} more</span>}</div>}
+                                {showWaiting && <div className="mt-1.5 space-y-1">{p.waiting.map(w => <div key={`${w.namespace}/${w.kind}/${w.name}`} className="flex flex-wrap items-center gap-2 rounded-lg bg-black/20 px-2.5 py-1.5"><span className="font-mono text-[11px] text-slate-300">{w.namespace}/{w.name} <span className="text-slate-500">{w.kind}</span></span>{canInstall && !p.active && (rs[w.namespace]?.ok ? <span className="ml-auto text-[11px] text-emerald-300">scan started — watch it above</span> : <button onClick={() => rescanNs(w.namespace)} disabled={rs[w.namespace]?.busy} className="ml-auto kz-btn-ghost !py-0.5 !text-[11px]">{rs[w.namespace]?.busy ? <Loader2 className="w-3 h-3 animate-spin" /> : null} Scan this namespace</button>)}{rs[w.namespace]?.error && <span className="w-full text-[11px] text-red-300">{rs[w.namespace].error}</span>}</div>)}<p className="text-[11px] text-slate-500">The Trivy Operator does not retry a scan that failed or was skipped. Scan this namespace makes it try again; if the workload then shows Failed, the Why column says the reason.</p>{p.waitingCount > p.waiting.length && <span className="text-slate-500">…and {p.waitingCount - p.waiting.length} more</span>}</div>}
                             </div>
                         )}
 

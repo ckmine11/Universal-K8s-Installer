@@ -277,6 +277,12 @@ How to fix: **a vulnerable image** → a newer tag (or rebuild on an updated bas
 
 **On-premises networks.** By default KubeEZ runs its own **database server** in the cluster (`kubeez-trivy-db`): it alone downloads Trivy's CVE database and the scans ask it. Under Trivy Operator → Settings → **Database & network**: **HTTPS proxy** (+ No proxy for), **Company CA certificate** (TLS inspection, "x509 … unknown authority"), **Classic TLS handshake** (firewalls that break the newer handshake — "tls: internal error" while curl on a node works), **Download from the node's network** (pods cannot get out), **your registry** (a copy made with `oras copy`), **delivered by KubeEZ** (the cluster cannot reach the registries — e.g. a firewall breaking TLS 1.3 — but reaches KubeEZ: KubeEZ downloads the database and the cluster loads it from KubeEZ every 12 hours), or **a database file** on your network for air-gapped clusters (`db.tar.gz` from `oras pull ghcr.io/aquasecurity/trivy-db:2`).
 
+**Downloads** (Security → Download): **Excel workbook** — one .xlsx with the sheets Summary (totals, scanner state, change in 7 days), Fix first, Vulnerabilities, Images, Misconfigurations, RBAC and Secrets; worst first, severity in colour, the header row frozen with filters. **CSV** — one list per file with readable headers, worst first (for tickets / other tools). **PDF report** (Pro) — cover with the totals, a severity bar, the change in 7 days and the contents with page numbers, then numbered sections (fix first, vulnerabilities, images, misconfigurations, RBAC, secrets); tables continue with their header on the next page.
+
+**Not scanned yet**: a workload the Trivy Operator skipped or whose scan failed is never retried by the operator — Scan progress lists it with **Scan this namespace** to retry; if it then shows Failed, the Why column has the reason.
+
+**Node CIS checks** (Trivy settings): Automatic = off when the images are scanned on the nodes (networks that cannot reach the registries — they need the checks bundle from mirror.gcr.io and the node-collector image from ghcr.io and only fail there). The Compliance page checks CIS with kube-bench either way.
+
 **Scan progress** (live): every scan job with its workload, node, run time and why it waits or failed; workloads not scanned yet; results of the last 3 hours with their critical / high count. Every 5 s while scans run.
 
 **Trend**: critical / high per day (30 / 90 / 365 days) and the change in 7 / 30 days, recorded by KubeEZ once a day.

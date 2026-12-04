@@ -9,7 +9,7 @@ import { readSecurity, summarizeSecurity, runOnCluster, rescanScript, parseResca
 import { testScript, parseTest, recommend, validateDb } from '../config/addons/trivyDb.js'
 import { randomBytes } from 'crypto'
 import { relayUrl } from '../services/trivyDbRelay.js'
-import { securityCsv, securityPdf, CSV_KINDS } from '../services/securityReport.js'
+import { securityCsv, securityPdf, securityXlsx, CSV_KINDS } from '../services/securityReport.js'
 import { PROGRESS_SCRIPT, parseProgress, recordTrend, trendOf, COMPLIANCE_SCRIPT, parseCompliance, securitySettings, validatePolicy, validateWeekly, syncPolicy, sendWeekly } from '../services/securityExtras.js'
 import { notifier } from '../services/notifier.js'
 import { addonSettingsStore } from '../services/addonSettings.js'
@@ -26,6 +26,7 @@ import { badgeSeen } from '../services/badgeSeen.js'
 //   GET /:id/security          Trivy: vulnerabilities, misconfigurations, RBAC risks, secrets in images, the scanner's state
 //   GET /:id/security/export.csv?kind=   the same as CSV (vulnerabilities | images | misconfigurations | rbac | secrets)
 //   GET /:id/security/report.pdf         the security report as PDF (Pro)
+//   GET /:id/security/report.xlsx        every list in one Excel workbook
 //   POST /:id/security/network-test      can the cluster get Trivy's CVE database, and how? → job; GET …/:testId
 //   POST /:id/security/rescan { namespace? }   scan now: the reports are deleted, the operator scans again
 //   GET /:id/security/progress           live: scans running / queued / failed, workloads waiting, done recently
@@ -257,10 +258,22 @@ router.post('/:id/security/weekly/send', requireFeature('securityWeekly'), requi
 })
 
 // The PDF report (Pro)
+// Every list in one Excel workbook (summary, fix first, vulnerabilities, images, misconfigurations, RBAC, secrets)
+router.get('/:id/security/report.xlsx', requirePermission('security:view'), async (req, res) => {
+    try {
+        const x = await fullSummary(req, res); if (!x) return
+        const book = securityXlsx(x.s, { clusterName: x.cluster.clusterName || x.cluster.id, by: req.user.username, limited: !!x.match, trend: x.match ? null : trendOf(x.cluster.id, 30) })
+        auditLog.record({ orgId: req.user.orgId, actor: req.user, ip: req.ip, action: 'security.exported', target: { clusterId: x.cluster.id, clusterName: x.cluster.clusterName }, detail: 'workbook (Excel)' })
+        res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+        res.setHeader('Content-Disposition', `attachment; filename="${fileName(x.cluster, 'security', 'xlsx')}"`)
+        res.send(book)
+    } catch (e) { fail(res, e) }
+})
+
 router.get('/:id/security/report.pdf', requireFeature('securityReports'), requirePermission('security:view'), async (req, res) => {
     try {
         const x = await fullSummary(req, res); if (!x) return
-        const pdf = await securityPdf({ ...x.s, cves: x.s.cves.slice(0, 300) }, { clusterName: x.cluster.clusterName || x.cluster.id, by: req.user.username, at: new Date().toISOString(), limited: !!x.match, settings: scannerSettings(x.cluster) })
+        const pdf = await securityPdf({ ...x.s, cves: x.s.cves.slice(0, 300) }, { clusterName: x.cluster.clusterName || x.cluster.id, by: req.user.username, at: new Date().toISOString(), limited: !!x.match, settings: scannerSettings(x.cluster), trend: x.match ? null : trendOf(x.cluster.id, 30) })
         auditLog.record({ orgId: req.user.orgId, actor: req.user, ip: req.ip, action: 'security.exported', target: { clusterId: x.cluster.id, clusterName: x.cluster.clusterName }, detail: 'report (PDF)' })
         res.setHeader('Content-Type', 'application/pdf')
         res.setHeader('Content-Disposition', `attachment; filename="${fileName(x.cluster, 'security-report', 'pdf')}"`)

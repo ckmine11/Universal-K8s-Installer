@@ -1169,6 +1169,7 @@ export const PLATFORM_ADDONS = {
             { key: 'secrets', type: 'bool', label: 'Secrets left in images', default: true, group: 'Scans' },
             { key: 'severity', type: 'select', label: 'Report vulnerabilities from', default: 'HIGH', options: [['CRITICAL', 'Critical only'], ['HIGH', 'High and critical'], ['MEDIUM', 'Medium and up'], ['ALL', 'All']] },
             { key: 'ignoreUnfixed', type: 'bool', label: 'Only vulnerabilities that have a fix', default: false },
+            { key: 'nodeChecks', type: 'select', label: 'Node CIS checks', default: 'auto', options: [['auto', 'Automatic — off when the images are scanned on the nodes (no registry access)'], ['on', 'On'], ['off', 'Off']], help: 'Checks the kubelet / control-plane files of every node for the CIS report (a node-collector job per node). It needs the Trivy checks bundle from mirror.gcr.io and the node-collector image from ghcr.io — on a network that cannot reach them it only fails ("no compliance commands found"). The Compliance page checks CIS with kube-bench either way.' },
             { key: 'concurrent', type: 'number', label: 'Scans at the same time', default: 3, min: 1, max: 10, help: 'Each scan is a short-lived pod; fewer = less load on small clusters.' },
             // where the CVE database comes from, and the network around it (on-premises): config/addons/trivyDb.js
             ...DB_FIELDS
@@ -1180,6 +1181,7 @@ export const PLATFORM_ADDONS = {
             secrets: boolOr(s.secrets, true),
             severity: oneOf(s.severity || 'HIGH', ['CRITICAL', 'HIGH', 'MEDIUM', 'ALL'], 'Severity'),
             ignoreUnfixed: boolOr(s.ignoreUnfixed, false),
+            nodeChecks: oneOf(s.nodeChecks || 'auto', ['auto', 'on', 'off'], 'Node CIS checks'),
             concurrent: int(s.concurrent ?? 3, { min: 1, max: 10, label: 'Scans at the same time' }),
             ...validateDb(s, ctx)
         }),
@@ -1192,6 +1194,8 @@ export const PLATFORM_ADDONS = {
                     exposedSecretScannerEnabled: s.secrets,
                     configAuditScannerEnabled: s.configAudit,
                     rbacAssessmentScannerEnabled: s.rbac,
+                    // node CIS checks download Trivy's checks bundle and the node-collector image from the registries
+                    infraAssessmentScannerEnabled: s.nodeChecks === 'on' || (s.nodeChecks !== 'off' && s.imageSource !== 'node'),
                     sbomGenerationEnabled: false
                 },
                 trivy: {

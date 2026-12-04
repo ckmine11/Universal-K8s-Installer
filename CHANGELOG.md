@@ -9,6 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added — downloads with structure; retry a skipped workload; node CIS checks on closed networks
+- **Excel workbook** (`GET …/security/report.xlsx`, free; dependency-free writer `utils/xlsx.js`): Summary, Fix first, Vulnerabilities, Images, Misconfigurations, RBAC, Secrets — worst first, severity colours, frozen header with filters, column widths.
+- **CSV**: readable headers (Namespace, Severity, CVE, Fixed in …), worst first.
+- **PDF**: numbered sections with a contents list (page numbers) on the cover, a severity bar, the change in 7 days, a header on every page, table headers repeated across pages, zebra rows.
+- **Scan this namespace** next to each workload under "Not scanned yet" (prod: kubeez-explorer never got a vulnerability report and no scan job — the operator does not retry).
+- **Node CIS checks** setting (Trivy Operator): Automatic = off when the images are scanned on the nodes. prod: every node reconcile failed with "no compliance commands found" because the checks bundle could not be downloaded from mirror.gcr.io (TLS broken off).
+
 ### Added — security: live scan progress, trend, compliance, vulnerable image policy, weekly report
 - **Scan progress** (live): every Trivy scan job — scanning / queued / failed, workload, node, run time, the reason it waits or failed — workloads without a report, and the results of the last 3 hours; X of Y workloads scanned. Every 5 s while scans run. `GET /api/clusters/:id/security/progress` (cached 4 s).
 - **Trend**: one point a day per cluster (hourly watch + every whole-cluster read, 400 days) — chart with hover and table, change in 7 / 30 days. `GET …/security/trend?days=`.

@@ -1,4 +1,5 @@
 import PDFDocument from 'pdfkit'
+import { xlsx } from '../utils/xlsx.js'
 
 // A cluster's security findings to take away: CSV files (one per kind, for a
 // spreadsheet or tickets) and a PDF report (scanner status, what to fix first,
@@ -20,27 +21,96 @@ const fixTitle = (i) => i.fixVia?.kind === 'kubernetes' ? `Upgrade Kubernetes ($
 
 export const CSV_KINDS = ['vulnerabilities', 'images', 'misconfigurations', 'rbac', 'secrets']
 
-export function securityCsv(s, kind) {
-    if (kind === 'vulnerabilities') return csv(
-        ['namespace', 'kind', 'workload', 'container', 'image', 'severity', 'cve', 'score', 'package', 'installed', 'fixed_in', 'title', 'scanned_at', 'advisory'],
-        s.workloads.flatMap(w => w.vulns.map(v => {
+const SEV_ORDER = ['CRITICAL', 'HIGH', 'MEDIUM', 'LOW', 'UNKNOWN']
+const bySeverity = (a, b) => SEV_ORDER.indexOf(a) - SEV_ORDER.indexOf(b)
+const dt = (iso) => iso ? String(iso).slice(0, 16).replace('T', ' ') + ' UTC' : ''
+
+/** One list as a table: { head, rows, widths, sev } — sev: the column holding the severity (for colours). Worst first. */
+export function securityTable(s, kind) {
+    if (kind === 'vulnerabilities') return {
+        head: ['Namespace', 'Kind', 'Workload', 'Container', 'Image', 'Severity', 'CVE', 'Score', 'Package', 'Installed version', 'Fixed in', 'Title', 'Scanned at', 'Advisory'],
+        widths: [16, 12, 26, 16, 40, 10, 18, 7, 22, 18, 18, 50, 18, 45], sev: 5,
+        rows: s.workloads.flatMap(w => w.vulns.map(v => {
             const c = w.containers.find(x => x.container === v.container)
-            return [w.namespace, w.kind, w.name, v.container, c?.image, v.severity, v.id, v.score, v.pkg, v.installed, v.fixed || 'no fix yet', v.title, c?.updatedAt, advisoryUrl(v.id)]
-        })))
-    if (kind === 'images') return csv(
-        ['image', 'critical', 'high', 'medium', 'low', 'fixable_critical', 'fixable_high', 'without_fix', 'workloads', 'package_upgrades', 'how_to_fix', 'scanned_at'],
-        s.images.map(i => [i.image, i.counts.critical, i.counts.high, i.counts.medium, i.counts.low, i.fixableCritical, i.fixableHigh, i.unfixed, i.workloads.join(' '), i.fixes.map(f => `${f.pkg} ${f.installed} -> ${f.fixed}`).join('; '), fixAdvice(i), i.updatedAt]))
-    if (kind === 'misconfigurations') return csv(
-        ['namespace', 'kind', 'name', 'severity', 'check', 'title', 'fix', 'critical', 'high', 'medium', 'low'],
-        s.workloads.filter(w => w.misconfig).flatMap(w => (w.misconfig.checks.length ? w.misconfig.checks : [null]).map(k =>
-            [w.namespace, w.kind, w.name, k?.severity, k?.id, k?.title, k?.fix, w.misconfig.counts.critical, w.misconfig.counts.high, w.misconfig.counts.medium, w.misconfig.counts.low])))
-    if (kind === 'rbac') return csv(
-        ['scope', 'kind', 'name', 'built_in', 'severity', 'check', 'title', 'fix'],
-        s.rbac.flatMap(r => (r.checks.length ? r.checks : [null]).map(k => [r.namespace || 'cluster-wide', r.kind, r.nameFromReport ? `${r.name} (a system: role; name not in the report)` : r.name, r.builtin ? 'yes' : 'no', k?.severity, k?.id, k?.title, k?.fix])))
-    if (kind === 'secrets') return csv(
-        ['namespace', 'kind', 'workload', 'container', 'image', 'critical', 'high', 'medium', 'low'],
-        s.secrets.map(x => [x.namespace, x.kind, x.name, x.container, x.image, x.counts.critical, x.counts.high, x.counts.medium, x.counts.low]))
+            return [w.namespace, w.kind, w.name, v.container, c?.image, v.severity, v.id, v.score, v.pkg, v.installed, v.fixed || 'no fix yet', v.title, dt(c?.updatedAt), advisoryUrl(v.id)]
+        })).sort((a, b) => bySeverity(a[5], b[5]) || (b[7] || 0) - (a[7] || 0) || (a[10] === 'no fix yet') - (b[10] === 'no fix yet'))
+    }
+    if (kind === 'images') return {
+        head: ['Image', 'Critical', 'High', 'Medium', 'Low', 'Critical with a fix', 'High with a fix', 'Without a fix', 'Workloads', 'Package upgrades', 'How to fix', 'Scanned at'],
+        widths: [45, 9, 8, 9, 8, 12, 12, 11, 40, 60, 60, 18],
+        rows: s.images.map(i => [i.image, i.counts.critical, i.counts.high, i.counts.medium, i.counts.low, i.fixableCritical, i.fixableHigh, i.unfixed, i.workloads.join(' '), i.fixes.map(f => `${f.pkg} ${f.installed} -> ${f.fixed}`).join('; '), fixAdvice(i), dt(i.updatedAt)])
+    }
+    if (kind === 'misconfigurations') return {
+        head: ['Namespace', 'Kind', 'Name', 'Severity', 'Check', 'Title', 'How to fix', 'Critical', 'High', 'Medium', 'Low'],
+        widths: [16, 12, 28, 10, 10, 45, 60, 8, 8, 8, 8], sev: 3,
+        rows: s.workloads.filter(w => w.misconfig).flatMap(w => (w.misconfig.checks.length ? w.misconfig.checks : [null]).map(k =>
+            [w.namespace, w.kind, w.name, k?.severity, k?.id, k?.title, k?.fix, w.misconfig.counts.critical, w.misconfig.counts.high, w.misconfig.counts.medium, w.misconfig.counts.low]))
+            .sort((a, b) => bySeverity(a[3], b[3]))
+    }
+    if (kind === 'rbac') return {
+        head: ['Scope', 'Kind', 'Name', 'Built-in', 'Severity', 'Check', 'Title', 'How to fix'],
+        widths: [18, 14, 36, 9, 10, 10, 45, 60], sev: 4,
+        rows: s.rbac.flatMap(r => (r.checks.length ? r.checks : [null]).map(k => [r.namespace || 'cluster-wide', r.kind, r.nameFromReport ? `${r.name} (a system: role; name not in the report)` : r.name, r.builtin ? 'yes' : 'no', k?.severity, k?.id, k?.title, k?.fix]))
+            .sort((a, b) => (a[3] === 'yes') - (b[3] === 'yes') || bySeverity(a[4], b[4]))
+    }
+    if (kind === 'secrets') return {
+        head: ['Namespace', 'Kind', 'Workload', 'Container', 'Image', 'Critical', 'High', 'Medium', 'Low'],
+        widths: [16, 12, 28, 16, 45, 8, 8, 8, 8],
+        rows: s.secrets.map(x => [x.namespace, x.kind, x.name, x.container, x.image, x.counts.critical, x.counts.high, x.counts.medium, x.counts.low])
+    }
     throw Object.assign(new Error(`kind: ${CSV_KINDS.join(', ')}`), { status: 400 })
+}
+
+export function securityCsv(s, kind) {
+    const tb = securityTable(s, kind)
+    return csv(tb.head, tb.rows)
+}
+
+// ── Excel: every list in one workbook, worst first, coloured ───────────────────
+const SEV_STYLE = { CRITICAL: 'critical', HIGH: 'high', MEDIUM: 'medium', LOW: 'low' }
+export function securityXlsx(s, { clusterName, by, at = new Date().toISOString(), limited = false, trend = null } = {}) {
+    const tt = s.totals, st = scannerStatus(s)
+    const sign = (n) => n > 0 ? `+${n}` : String(n)
+    const summary = [
+        [{ v: `Security report — ${clusterName}`, style: 'title' }],
+        [{ v: `Generated ${dt(at)} by ${by || 'KubeEZ'}${limited ? ' · limited to the namespaces of this member' : ''} · findings of the Trivy Operator`, style: 'muted' }],
+        [],
+        [{ v: 'Scanner', style: 'bold' }, { v: st.text, style: st.tone === 'ok' ? 'ok' : st.tone === 'warn' ? 'medium' : 'critical' }],
+        [{ v: 'Newest image scan', style: 'bold' }, dt(s.newestReport)],
+        [],
+        [{ v: 'Totals', style: 'bold' }, { v: 'Count', style: 'bold' }],
+        ['Critical CVEs', { v: tt.critical, style: tt.critical ? 'critical' : 'normal' }],
+        ['High CVEs', { v: tt.high, style: tt.high ? 'high' : 'normal' }],
+        ['Medium CVEs', tt.medium], ['Low CVEs', tt.low],
+        ['Different CVEs', tt.cves], ['CVEs with a fix', { v: tt.fixableCves, style: 'ok' }],
+        ['Images scanned', tt.images], ...(s.tools?.runningImages != null ? [['Images running', s.tools.runningImages]] : []),
+        ['Misconfigured workloads (critical / high)', s.misconfig.workloads],
+        ['Risky roles (yours)', s.rbacTotals?.roles || 0],
+        ['Images with secrets', { v: s.secrets.length, style: s.secrets.length ? 'critical' : 'normal' }],
+        ...(trend?.week ? [[], [{ v: `Change since ${trend.week.from}`, style: 'bold' }], ['Critical', sign(trend.week.critical)], ['High', sign(trend.week.high)], ['With a fix', sign(trend.week.fixable)]] : []),
+        [],
+        [{ v: 'Sheets', style: 'bold' }],
+        ['Fix first', 'The images to update first — each removes the most critical / high vulnerabilities that have a fix'],
+        ['Vulnerabilities', 'Every vulnerability per workload and container, worst first, with the fixed version and the advisory'],
+        ['Images', 'Per image: counts, what has a fix, the package upgrades and how to fix'],
+        ['Misconfigurations', 'Failed configuration checks per workload, with the fix'],
+        ['RBAC', 'Risky roles — yours first, then the built-in ones'],
+        ['Secrets', 'Images with passwords / keys inside (the secrets themselves are never read)'],
+        [],
+        [{ v: 'Tip: every sheet has filters in its header row — filter Severity to CRITICAL, or "Fixed in" to everything except "no fix yet".', style: 'muted' }]
+    ]
+    const fix = [['#', 'What to do', 'Critical fixed', 'High fixed', 'Without a fix', 'Workloads', 'Package upgrades', 'How']]
+    s.fixFirst.forEach((i, n) => fix.push([n + 1, { v: fixTitle(i), style: 'bold' }, { v: i.fixableCritical, style: i.fixableCritical ? 'critical' : 'normal' }, { v: i.fixableHigh, style: i.fixableHigh ? 'high' : 'normal' }, i.unfixed, i.workloads.join(' '), i.fixes.map(f => `${f.pkg} ${f.installed} -> ${f.fixed}`).join('; '), fixAdvice(i)]))
+    const sheet = (name, kind) => {
+        const tb = securityTable(s, kind)
+        const rows = tb.rows.map(r => r.map((v, i) => i === tb.sev && SEV_STYLE[v] ? { v, style: SEV_STYLE[v] } : v === 'no fix yet' ? { v, style: 'muted' } : v))
+        return { name, rows: [tb.head, ...rows], widths: tb.widths }
+    }
+    return xlsx([
+        { name: 'Summary', rows: summary, widths: [42, 90], header: false },
+        { name: 'Fix first', rows: fix, widths: [5, 55, 13, 11, 12, 40, 70, 70] },
+        sheet('Vulnerabilities', 'vulnerabilities'), sheet('Images', 'images'), sheet('Misconfigurations', 'misconfigurations'), sheet('RBAC', 'rbac'), sheet('Secrets', 'secrets')
+    ], { title: `Security report — ${clusterName}` })
 }
 
 // ── PDF ──────────────────────────────────────────────────────────────────────
@@ -58,7 +128,7 @@ export function scannerStatus(s) {
     return { tone: sc?.failed ? 'warn' : 'ok', text: parts.join(' · ') }
 }
 
-export function securityPdf(s, { clusterName, by, at = new Date().toISOString(), limited = false, settings = null } = {}) {
+export function securityPdf(s, { clusterName, by, at = new Date().toISOString(), limited = false, settings = null, trend = null } = {}) {
     return new Promise((resolve, reject) => {
         const doc = new PDFDocument({ size: 'A4', margins: { top: 56, bottom: 60, left: 50, right: 50 }, bufferPages: true, info: { Title: t(`Security report — ${clusterName}`), Author: 'KubeEZ', Subject: 'Vulnerabilities, misconfigurations, RBAC risks', CreationDate: new Date(at) } })
         const chunks = []
@@ -66,7 +136,8 @@ export function securityPdf(s, { clusterName, by, at = new Date().toISOString(),
         const W = doc.page.width - 100, L = 50
         const when = `${at.slice(0, 10)} ${at.slice(11, 16)} UTC`
         const ensure = (h) => { if (doc.y + h > doc.page.height - 70) doc.addPage() }
-        const h1 = (x) => { doc.addPage(); doc.fillColor(C.ink).font('Helvetica-Bold').fontSize(17).text(t(x), L, 56); doc.moveTo(L, doc.y + 4).lineTo(L + W, doc.y + 4).strokeColor(C.accent).lineWidth(2).stroke(); doc.moveDown(1) }
+        const sections = []
+        const h1 = (x) => { doc.addPage(); x = `${sections.length + 1}.  ${x}`; sections.push({ title: x, page: doc.bufferedPageRange().count }); doc.fillColor(C.ink).font('Helvetica-Bold').fontSize(17).text(t(x), L, 56); doc.moveTo(L, doc.y + 4).lineTo(L + W, doc.y + 4).strokeColor(C.accent).lineWidth(2).stroke(); doc.moveDown(1) }
         const h2 = (x) => { ensure(90); doc.moveDown(0.5).fillColor(C.ink).font('Helvetica-Bold').fontSize(11.5).text(t(x), L); doc.moveDown(0.25) }
         const p = (x, o = {}) => doc.fillColor(o.color || C.ink).font(o.bold ? 'Helvetica-Bold' : 'Helvetica').fontSize(o.size || 9).text(t(x), o.x ?? L, o.y, { width: o.width || W, lineGap: 1.4 })
         const sevColor = (sv) => ({ CRITICAL: C.crit, HIGH: C.high, MEDIUM: C.med, LOW: C.low })[sv] || C.low
@@ -79,11 +150,14 @@ export function securityPdf(s, { clusterName, by, at = new Date().toISOString(),
         }
         // a table: cols = [[title, width]], rows of cells; a cell may be { text, color, bold }
         const table = (cols, rows) => {
+            let zebra = 0
             const line = (cells, head) => {
                 const hs = cells.map((c, i) => { doc.font(head || c?.bold ? 'Helvetica-Bold' : 'Helvetica').fontSize(7.8); return doc.heightOfString(t(c?.text ?? c), { width: cols[i][1] - 6 }) })
                 const h = Math.max(...hs) + 5
-                ensure(h + 4)
+                if (doc.y + h + 4 > doc.page.height - 70) { doc.addPage(); if (!head) line(cols.map(c => c[0]), true) }
                 const y = doc.y
+                if (head) doc.rect(L, y - 2, W, h).fill('#f1f5f9')
+                else if (zebra++ % 2) doc.rect(L, y - 2, W, h).fill('#f8fafc')
                 let x = L
                 cells.forEach((c, i) => { doc.font(head || c?.bold ? 'Helvetica-Bold' : 'Helvetica').fontSize(7.8).fillColor(head ? C.muted : c?.color || C.ink).text(t(c?.text ?? c), x, y, { width: cols[i][1] - 6 }); x += cols[i][1] })
                 doc.y = y + h
@@ -115,7 +189,18 @@ export function securityPdf(s, { clusterName, by, at = new Date().toISOString(),
             doc.fillColor(color).font('Helvetica-Bold').fontSize(20).text(String(n), x + 10, y + 12, { width: cw - 20 })
             doc.fillColor(C.muted).font('Helvetica').fontSize(7.8).text(t(label), x + 10, y + 42, { width: cw - 20 })
         })
-        doc.y = 480
+        // severity distribution of the CVE findings
+        const parts = [['Critical', tt.critical, C.crit], ['High', tt.high, C.high], ['Medium', tt.medium, C.med], ['Low', tt.low, C.low]]
+        const sum = parts.reduce((a, x) => a + (x[1] || 0), 0)
+        if (sum) {
+            let bx = L
+            for (const [, n, color] of parts) { const w = W * (n || 0) / sum; if (w > 0) { doc.rect(bx, 470, Math.max(w - 1, 0.5), 9).fill(color); bx += w } }
+            let lx = L
+            doc.font('Helvetica').fontSize(7.5)
+            for (const [label, n, color] of parts) { doc.rect(lx, 485, 7, 7).fill(color); doc.fillColor(C.muted).text(`${label} ${n}`, lx + 10, 485, { lineBreak: false }); lx += 80 }
+        }
+        doc.y = 505
+        if (trend?.week) { const sg = (n) => n > 0 ? `+${n}` : String(n); p(`Change since ${trend.week.from}: critical ${sg(trend.week.critical)}, high ${sg(trend.week.high)}, CVEs with a fix ${sg(trend.week.fixable)}`, { bold: true, size: 9, color: trend.week.critical < 0 ? C.ok : trend.week.critical > 0 ? C.crit : C.ink }); doc.moveDown(0.3) }
         if (settings) p(`Scanner settings: image vulnerabilities ${settings.vulnerabilities === false ? 'off' : 'on'} · misconfigurations ${settings.configAudit === false ? 'off' : 'on'} · RBAC ${settings.rbac === false ? 'off' : 'on'} · secrets ${settings.secrets === false ? 'off' : 'on'} · reports ${settings.severity || 'HIGH'} and up${settings.ignoreUnfixed ? ', only with a fix' : ''}. Images are scanned again every 24 hours.`, { color: C.muted, size: 8 })
         doc.moveDown(0.5)
         p('Critical and high findings are listed one by one with their fix; medium and low are counted. Image vulnerabilities are fixed by updating the image (a newer tag, or rebuilding it on a newer base image) — one updated image fixes every workload that runs it.', { color: C.muted, size: 8 })
@@ -193,12 +278,25 @@ export function securityPdf(s, { clusterName, by, at = new Date().toISOString(),
                 s.secrets.map(x => [`${x.namespace} / ${x.kind} ${x.name}`, x.image, { text: String(x.counts.critical), color: x.counts.critical ? C.crit : C.muted }, String(x.counts.high), `${x.counts.medium}/${x.counts.low}`]))
         } else p(s.tools?.secrets?.state === 'ok' ? 'None found.' : 'Secret scanning is off or not available.')
 
+        // contents on the cover
+        doc.switchToPage(0)
+        let cy = 622
+        doc.fillColor(C.ink).font('Helvetica-Bold').fontSize(10).text('Contents', L, cy); cy += 16
+        for (const x of sections) {
+            doc.font('Helvetica').fontSize(9).fillColor(C.ink).text(t(x.title), L + 8, cy, { lineBreak: false })
+            doc.fillColor(C.muted).text(`page ${x.page}`, L, cy, { width: W, align: 'right', lineBreak: false })
+            doc.moveTo(L + 8, cy + 12).lineTo(L + W, cy + 12).strokeColor(C.line).lineWidth(0.4).stroke()
+            cy += 17
+        }
+        doc.fillColor(C.muted).font('Helvetica').fontSize(7.8).text('The same findings as a spreadsheet: Security → Download → Excel workbook (every list, with filters) or CSV per list.', L, cy + 6, { width: W })
+
         // footer on every page
         const range = doc.bufferedPageRange()
         for (let i = range.start; i < range.start + range.count; i++) {
             doc.switchToPage(i)
             const y = doc.page.height - 40
             doc.page.margins.bottom = 0
+            if (i > range.start) { doc.fillColor(C.muted).font('Helvetica').fontSize(7.2).text(t(`KUBEEZ SECURITY REPORT  ·  ${clusterName}`), L, 30, { width: W, align: 'right', lineBreak: false, characterSpacing: 0.6 }) }
             doc.fillColor(C.muted).font('Helvetica').fontSize(7.2)
                 .text(t(`KubeEZ security report · ${clusterName} · ${when}`), L, y, { width: W - 60, lineBreak: false })
                 .text(`${i + 1} / ${range.count}`, L + W - 60, y, { width: 60, align: 'right', lineBreak: false })
