@@ -27,7 +27,7 @@ const CA = '-----BEGIN CERTIFICATE-----\nMIIBszCCAVmgAwIBAgIUQ29tcGFueQ==\n-----
 describe('settings', () => {
     test('validation: sources, registry, file URL, proxy, no-proxy, CA', () => {
         assert.equal(db.validateDb({}).dbSource, 'kubeez-mirror', 'the KubeEZ server is the default')
-        assert.deepEqual(db.validateDb({ dbSource: 'ghcr', httpsProxy: 'http://p:3128' }), { dbSource: 'ghcr', dbRegistry: '', dbUrl: '', relayVia: 'pod', httpsProxy: '', noProxy: '', caBundle: '', classicTls: false, hostNetwork: false }, 'network settings only with the server')
+        assert.deepEqual(db.validateDb({ dbSource: 'ghcr', httpsProxy: 'http://p:3128' }), { imageSource: 'registry', dbSource: 'ghcr', dbRegistry: '', dbUrl: '', relayVia: 'pod', httpsProxy: '', noProxy: '', caBundle: '', classicTls: false, hostNetwork: false }, 'network settings only with the server')
         const s = db.validateDb({ dbSource: 'kubeez-ghcr', httpsProxy: 'http://user:pw@proxy.corp.lan:3128', noProxy: '.corp.lan, 10.0.0.0/8', caBundle: CA, classicTls: 'true', hostNetwork: true })
         assert.equal(s.noProxy, '.corp.lan,10.0.0.0/8'); assert.equal(s.caBundle, `${CA}\n`); assert.equal(s.classicTls, true); assert.equal(s.hostNetwork, true)
         for (const bad of [{ dbSource: 'x' }, { dbSource: 'kubeez-custom', dbRegistry: 'http://x/y' }, { dbSource: 'kubeez-file', dbUrl: 'ftp://x/db.tgz' }, { dbSource: 'kubeez-file', dbUrl: 'http://x/a$(id)' }, { dbSource: 'kubeez-mirror', httpsProxy: 'proxy:3128; rm' }, { dbSource: 'kubeez-mirror', noProxy: 'a;b' }, { dbSource: 'kubeez-mirror', caBundle: 'not a cert' }])
@@ -88,7 +88,7 @@ describe('the network test', () => {
         const R = (rows) => rows.map(([net, target, mode, ok, kind = ok ? 'ok' : 'tls']) => ({ net, target, mode, ok, kind }))
         // prod: both registries break the newer handshake, the classic one works
         const prod = db.recommend(R([['pod', 'mirror', 'default', false], ['pod', 'mirror', 'classic', true], ['pod', 'ghcr', 'default', false], ['pod', 'ghcr', 'classic', true], ['node', 'mirror', 'default', false], ['node', 'mirror', 'classic', true]]), { severity: 'ALL' })
-        assert.deepEqual(prod.settings, { severity: 'ALL', dbSource: 'kubeez-mirror', classicTls: true, hostNetwork: false })
+        assert.deepEqual(prod.settings, { severity: 'ALL', dbSource: 'kubeez-mirror', classicTls: true, hostNetwork: false, imageSource: 'node' }, 'the images too: Trivy downloads them the same broken way')
         assert.match(prod.text, /mirror\.gcr\.io, with the classic TLS handshake/); assert.match(prod.why, /post-quantum/)
         const node = db.recommend(R([['pod', 'mirror', 'default', false, 'timeout'], ['pod', 'mirror', 'classic', false, 'timeout'], ['node', 'mirror', 'default', true]]))
         assert.deepEqual([node.settings.hostNetwork, node.settings.classicTls], [true, false]); assert.match(node.why, /Pods cannot reach/)
@@ -128,7 +128,7 @@ esac
             assert.match(applied, /--db-repository \\"\$REPO:0-kubeez-probe\\"/, 'a tag that does not exist: nothing is downloaded')
             const log = fs.readFileSync(path.join(dir, 'log'), 'utf8')
             assert.match(log, /K:-n trivy-system delete pod kubeez-nettest-pod kubeez-nettest-node --ignore-not-found --wait=false/, 'cleaned up')
-            assert.deepEqual(db.recommend(p.results).settings, { dbSource: 'kubeez-mirror', classicTls: true, hostNetwork: false })
+            assert.deepEqual(db.recommend(p.results).settings, { dbSource: 'kubeez-mirror', classicTls: true, hostNetwork: false, imageSource: 'node' })
             // the probe itself (what runs in the pod) is valid shell
             const probe = JSON.parse(applied.split('\n---\n').find(d => /"kind":"Pod"/.test(d))).spec.containers[0].command[2]
             assert.equal(spawnSync(bash, ['-n'], { input: probe }).status, 0)

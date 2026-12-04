@@ -3,7 +3,7 @@ import {
     storageField, resolveStorage, storageClassOf, storageCheck, ensureSecret, RANDOM, applyObject,
     nodeSetupDaemonSet, NFS_STORAGE_CLASS
 } from './common.js'
-import { DB_FIELDS, validateDb, trivyValues, usesServer, serverManifests, postScript } from './trivyDb.js'
+import { DB_FIELDS, validateDb, trivyValues, imageSourceValues, usesServer, serverManifests, postScript } from './trivyDb.js'
 
 // Storage (NFS, volume snapshots), logs (Elasticsearch, Fluentd, Fluent Bit),
 // delivery (Harbor, Flux CD, Jenkins) and security (Vault, OPA Gatekeeper,
@@ -1198,8 +1198,10 @@ export const PLATFORM_ADDONS = {
                     severity: { CRITICAL: 'CRITICAL', HIGH: 'HIGH,CRITICAL', MEDIUM: 'MEDIUM,HIGH,CRITICAL', ALL: 'UNKNOWN,LOW,MEDIUM,HIGH,CRITICAL' }[s.severity],
                     ignoreUnfixed: s.ignoreUnfixed,
                     // where the scans get the CVE database: the KubeEZ server (ClientServer) or a registry
-                    ...trivyValues(s)
-                }
+                    ...trivyValues(s),
+                    ...imageSourceValues(s).trivy
+                },
+                ...(imageSourceValues(s).trivyOperator ? { trivyOperator: imageSourceValues(s).trivyOperator } : {})
             }
         }],
         post: (s) => ({

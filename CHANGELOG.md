@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added — scan the images already on the nodes
+- prod, with the database finally loaded (fetched by the node): every scan still failed — Trivy downloads each image from its registry to scan it ("unable to find the specified image … remote"), over the same TLS 1.3 the firewall breaks. Trivy Operator setting **Scan the images: already on the nodes — no registry access** (Trivy's filesystem scan: each scan runs on the workload's node, as root, reading the image there). The network test recommends it whenever the registries are not reachable the plain way.
+
 ### Added — the CVE database fetched by the node itself
 - prod again: KubeEZ's copy was broken off too from pods and nodes (OpenSSL: "tlsv1 alert internal error … SSL alert number 80") — the firewall breaks every TLS 1.3 connection; only the node's own curl (TLS 1.2) gets through. Delivered by KubeEZ → **Fetched by: the node**: a cron job on the first control-plane fetches KubeEZ's copy now and every 6 hours with the node's curl into /var/lib/kubeez/trivy-db, and the database server runs on that node (nodeName) and loads it from disk. The network test tries the node's curl too (column "Node curl (TLS 1.2)") and recommends this when only it works; OpenSSL's alert 80 now reads "TLS broken off".
 
