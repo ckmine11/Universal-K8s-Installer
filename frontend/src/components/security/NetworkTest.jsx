@@ -6,7 +6,7 @@ import { apiFetch } from '../../context/AuthContext'
 // Two short-lived pods (pod network, node network) try each registry with the normal and
 // the classic TLS handshake — the same Trivy the scans use — and KubeEZ recommends the
 // settings that work; one click applies them to the Trivy Operator.
-const TARGETS = { mirror: 'mirror.gcr.io', ghcr: 'ghcr.io', custom: 'your registry', file: 'database file' }
+const TARGETS = { mirror: 'mirror.gcr.io', ghcr: 'ghcr.io', custom: 'your registry', kubeez: 'KubeEZ (delivered)', file: 'database file' }
 const COLS = [['pod', 'default', 'Pod network'], ['pod', 'classic', 'Pod · classic TLS'], ['node', 'default', 'Node network'], ['node', 'classic', 'Node · classic TLS']]
 const json = async (res) => { const d = await res.json().catch(() => ({})); if (!res.ok) throw new Error(d.error || `Request failed (${res.status})`); return d }
 

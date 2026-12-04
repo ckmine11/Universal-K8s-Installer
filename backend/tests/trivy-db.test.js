@@ -17,6 +17,9 @@ fs.writeFileSync(path.join(DATA, 'clusters.json'), JSON.stringify([{ id: 'n1', c
 const db = await import('../src/config/addons/trivyDb.js')
 const sec = await import('../src/services/security.js')
 const { HELM_ADDONS } = await import('../src/config/helmAddons.js')
+const relay = await import('../src/services/trivyDbRelay.js')
+const blob = Buffer.from('fake db.tar.gz bytes')
+const digest = `sha256:${(await import('crypto')).createHash('sha256').update(blob).digest('hex')}`
 after(() => { sec._test.useConnect(null); fs.rmSync(DATA, { recursive: true, force: true }) })
 const bash = ['/bin/bash', '/usr/bin/bash'].find(p => fs.existsSync(p)) || (spawnSync('bash', ['-c', 'true']).status === 0 ? 'bash' : null)
 const CA = '-----BEGIN CERTIFICATE-----\nMIIBszCCAVmgAwIBAgIUQ29tcGFueQ==\n-----END CERTIFICATE-----'
@@ -50,8 +53,10 @@ describe('settings', () => {
         assert.equal(dep.spec.template.spec.hostNetwork, true); assert.equal(dep.spec.template.spec.dnsPolicy, 'ClusterFirstWithHostNet')
         assert.equal(c.readinessProbe.httpGet.path, '/healthz'); assert.equal(svc.spec.ports[0].port, 4954)
         const [fdep] = db.serverManifests(db.validateDb({ dbSource: 'kubeez-file', dbUrl: 'http://f/db.tar.gz' }), 'r/trivy:1')
-        assert.ok(fdep.spec.template.spec.containers[0].args.includes('--skip-db-update'))
-        assert.match(fdep.spec.template.spec.initContainers[0].command[2], /wget -q -O \/tmp\/db\.tar\.gz "\$DB_URL".*not a Trivy database/)
+        const fc = fdep.spec.template.spec.containers[0]
+        assert.equal(fc.command[2], db.LOAD_LOOP); assert.equal(fc.env.find(e => e.name === 'DB_URL').value, 'http://f/db.tar.gz')
+        assert.match(db.LOAD_LOOP, /wget -q -O \/tmp\/db\.tar\.gz "\$DB_URL".*timeout 43200 trivy server .*--skip-db-update/s, 'loaded, served 12 hours, loaded again')
+        assert.match(db.LOAD_LOOP, /cp \/tmp\/n\/\* \/cache\/db\//, 'a failed load keeps the last good database')
         assert.equal(db.serverManifests(db.validateDb({}), 'x').some(m => m.kind === 'ConfigMap'), false, 'no CA, no ConfigMap')
     })
 
@@ -60,7 +65,8 @@ describe('settings', () => {
         const s = t.validate({ dbSource: 'kubeez-file', dbUrl: 'http://f/db.tar.gz' })
         const p = t.post(s)
         assert.deepEqual(p.manifests.map(m => m.kind), ['Deployment', 'Service'])
-        assert.match(p.script, /set image deploy\/kubeez-trivy-db server="\$IMG" load="\$IMG"/)
+        assert.match(p.script, /set image deploy\/kubeez-trivy-db server="\$IMG" >/)
+        assert.equal(spawnSync(bash, ['-n'], { input: db.LOAD_LOOP }).status, 0, 'the load loop is valid shell')
         assert.match(p.script, /rollout status deploy\/kubeez-trivy-db --timeout=420s/)
         assert.match(t.post(t.validate({ dbSource: 'ghcr' })).script, /delete deploy\/kubeez-trivy-db svc\/kubeez-trivy-db cm\/kubeez-trivy-db-ca --ignore-not-found/)
         for (const sc of [p.script, t.post(t.validate({ dbSource: 'mirror' })).script, db.testScript(db.validateDb({ dbSource: 'kubeez-mirror', caBundle: CA }))]) {
@@ -127,6 +133,72 @@ esac
             const probe = JSON.parse(applied.split('\n---\n').find(d => /"kind":"Pod"/.test(d))).spec.containers[0].command[2]
             assert.equal(spawnSync(bash, ['-n'], { input: probe }).status, 0)
         } finally { fs.rmSync(dir, { recursive: true, force: true }) }
+    })
+})
+
+describe('delivered by KubeEZ (prod: TLS 1.3 broken off to every registry)', () => {
+    const fake = (opts = {}) => async (url, init = {}) => {
+        if (url.startsWith('https://ghcr.io/token')) return opts.ghcrDown ? { ok: false, status: 503 } : { ok: true, json: async () => ({ token: 'T' }) }
+        if (url.endsWith('/manifests/2')) {
+            if (url.includes('ghcr.io') && opts.ghcrDown) return { ok: false, status: 503 }
+            assert.match(init.headers.Accept, /oci\.image\.manifest/)
+            return { ok: true, json: async () => ({ layers: [{ mediaType: 'application/vnd.aquasec.trivy.db.layer.v1.tar+gzip', digest: opts.badDigest ? `sha256:${'0'.repeat(64)}` : digest, size: blob.length }] }) }
+        }
+        if (url.includes('/blobs/sha256:')) return { ok: true, body: new Blob([blob]).stream() }
+        return { ok: false, status: 404 }
+    }
+    before(() => { process.env.KUBEEZ_PUBLIC_URL = 'https://kubeez.example.com/'; relay._test.reset() })
+    after(() => { relay._test.useFetch(null); relay._test.reset(); delete process.env.KUBEEZ_PUBLIC_URL })
+
+    test('a signed URL per cluster; the key is checked', () => {
+        const u = relay.relayUrl('n1')
+        assert.match(u, /^https:\/\/kubeez\.example\.com\/api\/trivy-db\/n1\.[a-f0-9]{32}\/db\.tar\.gz$/)
+        const key = u.split('/')[5]
+        assert.equal(relay.checkKey(key), 'n1'); assert.equal(relay.checkKey(key.replace(/.$/, c => c === 'a' ? 'b' : 'a')), null); assert.equal(relay.checkKey('n2.' + key.split('.')[1]), null)
+        assert.equal(relay.relayUrl('bad id/..'), null)
+        // the setting takes the URL from the cluster; without a public address it says so
+        assert.equal(db.validateDb({ dbSource: 'kubeez-relay' }, { trivyDbUrl: u }).dbUrl, u)
+        assert.throws(() => db.validateDb({ dbSource: 'kubeez-relay' }, {}), /KUBEEZ_PUBLIC_URL/)
+        assert.deepEqual(db.trivyValues(db.validateDb({ dbSource: 'kubeez-relay' }, { trivyDbUrl: u })), { mode: 'ClientServer', serverURL: db.SERVER_URL, clientServerSkipUpdate: true, skipJavaDBUpdate: true })
+    })
+
+    test('KubeEZ downloads the OCI artifact, checks the digest, falls back to mirror.gcr.io, keeps it 6 hours', async () => {
+        relay._test.reset(); relay._test.useFetch(fake({ badDigest: true }))
+        await assert.rejects(relay.ensureFresh(), /digest does not match/)
+        relay._test.reset(); relay._test.useFetch(fake({ ghcrDown: true }))
+        const s = await relay.ensureFresh()
+        assert.equal(s.source, 'mirror.gcr.io/aquasec/trivy-db:2'); assert.equal(s.digest, digest); assert.equal(s.size, blob.length)
+        assert.deepEqual(fs.readFileSync(relay.dbFile()), blob)
+        relay._test.useFetch(async () => { throw new Error('must not download again') })
+        assert.equal((await relay.ensureFresh()).digest, digest, 'fresh: served from the copy')
+    })
+
+    test('the route: the file for a known cluster with the right key; HEAD answers at once; 404 otherwise', async () => {
+        relay._test.reset(); relay._test.useFetch(fake())
+        const express = (await import('express')).default
+        const { default: router } = await import('../src/routes/trivyDb.js')
+        const app = express(); app.use('/api/trivy-db', router)
+        const srv = await new Promise(r => { const s = app.listen(0, '127.0.0.1', () => r(s)) })
+        try {
+            const b = `http://127.0.0.1:${srv.address().port}/api/trivy-db/`
+            const key = relay.relayUrl('n1').split('/')[5]
+            assert.equal((await fetch(`${b}${key}/db.tar.gz`, { method: 'HEAD' })).status, 200)
+            const r = await fetch(`${b}${key}/db.tar.gz`)
+            assert.equal(r.status, 200); assert.equal(r.headers.get('content-type'), 'application/gzip')
+            assert.deepEqual(Buffer.from(await r.arrayBuffer()), blob)
+            assert.equal((await fetch(`${b}${key.replace('n1.', 'zz.')}/db.tar.gz`)).status, 404)
+            assert.equal((await fetch(`${b}nope/db.tar.gz`)).status, 404)
+        } finally { srv.close() }
+    })
+
+    test('the network test tries KubeEZ too, and recommends it when no registry works', () => {
+        const sc = db.testScript(db.validateDb({ dbSource: 'kubeez-mirror' }) && { ...db.validateDb({ dbSource: 'kubeez-mirror' }), relayUrl: 'https://k/api/trivy-db/n1.x/db.tar.gz' })
+        assert.match(Buffer.from(/echo '([A-Za-z0-9+/=]+)'/.exec(sc)[1], 'base64').toString(), /KZNET\|\$NET\|kubeez\|default\|OK.*"name":"RELAY_URL"/s)
+        const R = (rows) => rows.map(([net, target, mode, ok]) => ({ net, target, mode, ok, kind: ok ? 'ok' : 'tls' }))
+        const rec = db.recommend(R([['pod', 'mirror', 'default', false], ['pod', 'mirror', 'classic', false], ['node', 'mirror', 'default', false], ['node', 'mirror', 'classic', false], ['pod', 'ghcr', 'default', false], ['pod', 'kubeez', 'default', true], ['node', 'kubeez', 'default', true]]))
+        assert.deepEqual([rec.settings.dbSource, rec.settings.hostNetwork, rec.settings.classicTls], ['kubeez-relay', false, false])
+        assert.match(rec.text, /delivered by KubeEZ/); assert.match(rec.why, /TLS 1\.3 is broken off/)
+        assert.equal(db.recommend(R([['pod', 'mirror', 'default', false], ['pod', 'kubeez', 'default', false], ['node', 'kubeez', 'default', true]])).settings.hostNetwork, true)
     })
 })
 

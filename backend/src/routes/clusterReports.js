@@ -8,6 +8,7 @@ import { incidentDetector } from '../services/incidentDetector.js'
 import { readSecurity, summarizeSecurity, runOnCluster } from '../services/security.js'
 import { testScript, parseTest, recommend, validateDb } from '../config/addons/trivyDb.js'
 import { randomBytes } from 'crypto'
+import { relayUrl } from '../services/trivyDbRelay.js'
 import { securityCsv, securityPdf, CSV_KINDS } from '../services/securityReport.js'
 import { addonSettingsStore } from '../services/addonSettings.js'
 import { auditLog } from '../services/auditLog.js'
@@ -105,7 +106,7 @@ router.post('/:id/security/network-test', requirePermission('addon:install'), as
         const reg = String(pick('dbRegistry') || '').trim()
         if (reg) validateDb({ dbSource: 'custom', dbRegistry: reg })
         const url = String(pick('dbUrl') || '').trim()
-        s = { ...net, dbRegistry: reg, dbUrl: url ? validateDb({ dbSource: 'kubeez-file', dbUrl: url }).dbUrl : '' }
+        s = { ...net, dbRegistry: reg, dbUrl: url ? validateDb({ dbSource: 'kubeez-file', dbUrl: url }).dbUrl : '', relayUrl: relayUrl(cluster.id) }
     } catch (e) { return fail(res, e) }
     const id = randomBytes(6).toString('hex')
     const t = { id, clusterId: cluster.id, status: 'running', startedAt: new Date().toISOString(), by: req.user.username, tried: { proxy: !!s.httpsProxy, ca: !!s.caBundle, registry: s.dbRegistry || null, file: !!s.dbUrl } }

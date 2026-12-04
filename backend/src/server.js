@@ -96,6 +96,7 @@ import certificateRoutes from './routes/certificates.js'
 import helmAppRoutes from './routes/helmApps.js'
 import deliveryRoutes from './routes/delivery.js'
 import operateRoutes from './routes/operate.js'
+import trivyDbRoutes from './routes/trivyDb.js'
 import hookRoutes from './routes/hooks.js'
 import scalingRoutes from './routes/scaling.js'
 import featureRoutes from './routes/features.js'
@@ -405,6 +406,7 @@ app.use('/api/clusters', requireAuth, helmAppRoutes)         // Helm App Manager
 app.use('/api/delivery', requireAuth, deliveryRoutes)        // environments, chart repositories, change freezes, compare, tokens, promotions
 app.use('/api/clusters', requireAuth, operateRoutes)         // hibernate / wake, debug containers, External Secrets status
 app.use('/api/clusters', requireAuth, scalingRoutes)         // Argo Rollouts, KEDA, app metrics, registry pull secrets
+app.use('/api/trivy-db', trivyDbRoutes)                       // Trivy's CVE database for clusters (a key per cluster, no session)
 app.use('/api/hooks', hookRoutes)                            // CI deploy webhook (a deploy token, no session)
 app.use('/api/features', requireAuth, featureRoutes)         // feature flags: workspace and platform
 app.use('/api/k8s', requireAuth, k8sVersionRoutes)           // Kubernetes versions offered (new releases found upstream)

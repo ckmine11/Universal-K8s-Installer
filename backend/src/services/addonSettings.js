@@ -1,3 +1,4 @@
+import { relayUrl } from './trivyDbRelay.js'
 import fs from 'fs'
 import path from 'path'
 import YAML from 'yaml'
@@ -113,6 +114,8 @@ export function clusterContext(cluster) {
     } catch { /* not configured */ }
     return {
         clusterId, orgId: cluster.orgId || null,
+        // where KubeEZ serves its copy of Trivy's CVE database (Trivy: delivered by KubeEZ)
+        trivyDbUrl: clusterId ? relayUrl(clusterId) : null,
         k8sMinor: Number(String(cluster.k8sVersion || '').split('.')[1]) || null,
         nodeIps: nodes.map(n => n.ip).filter(Boolean),
         nodeCount: nodes.length,

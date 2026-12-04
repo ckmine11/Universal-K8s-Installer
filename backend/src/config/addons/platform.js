@@ -1173,7 +1173,7 @@ export const PLATFORM_ADDONS = {
             // where the CVE database comes from, and the network around it (on-premises): config/addons/trivyDb.js
             ...DB_FIELDS
         ],
-        validate: (s) => ({
+        validate: (s, ctx) => ({
             vulnerabilities: boolOr(s.vulnerabilities, true),
             configAudit: boolOr(s.configAudit, true),
             rbac: boolOr(s.rbac, true),
@@ -1181,7 +1181,7 @@ export const PLATFORM_ADDONS = {
             severity: oneOf(s.severity || 'HIGH', ['CRITICAL', 'HIGH', 'MEDIUM', 'ALL'], 'Severity'),
             ignoreUnfixed: boolOr(s.ignoreUnfixed, false),
             concurrent: int(s.concurrent ?? 3, { min: 1, max: 10, label: 'Scans at the same time' }),
-            ...validateDb(s)
+            ...validateDb(s, ctx)
         }),
         releases: (s, ctx, v) => [{
             name: 'trivy-operator', repo: REPOS.aqua, chart: 'trivy-operator', version: v.charts['trivy-operator'],
