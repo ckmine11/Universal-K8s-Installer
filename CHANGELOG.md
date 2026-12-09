@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed — license key on self-hosted servers, a fixed secret without APP_SECRET, vulnerable dependencies
+- Settings showed **Activate License Key** only for `KUBEEZ_MODE=self-hosted`; the documented value is `selfhosted`, so the only place to enter a license key was hidden. It now shows on every server that is not SaaS.
+- Without `APP_SECRET`, compliance report seals and the Trivy CVE database relay keys were signed with the fixed value "kubeez" — anyone could forge a "sealed" report. They now use a key derived from `master.key` (utils/cryptoUtils.js `serverSecret`); with `APP_SECRET` set nothing changes. Servers that ran without APP_SECRET: older reports show as changed, and the Trivy settings need applying again.
+- Bay slots: ids of items whose names differ only in punctuation ("my.app" / "my_app") were the same, so a slot could jump to the wrong row.
+- Dependencies: `ws` 8.23.1 (memory exhaustion DoS, GHSA-37g9-w4hg-h9qr), `react-router-dom` 7.18.7 and `cross-spawn` (npm audit: 0 vulnerabilities in backend and frontend).
+
 ### Changed — every cluster tab in the bay look
 - Shared parts (components/ui/Bay.jsx): **BayHeader** (hex icon, status lights with a word), **BayStats** (numbers as capacity bars), **SlotBoard** (dashed slots with state and chips, All / Needs a look / tab filters / Find) and **scrollToItem** (jump to the item's row and light it up).
 - **Apps**: releases deployed / failed / in progress / changed by hand / add-ons; a slot per release (revision, drift, add-on, environment). **GitOps**: apps in sync, out of sync, failed, progressing; a slot per app (sync, health, drift; Argo CD / Flux filters). **Security**: a slot per image, worst first (critical / high, fixable, workloads) — opens the Images list for that image. **Certificates**: valid / expired / expiring / issuing / stuck; a slot per certificate with the days left. **Delivery**: a slot per workload rolled out (rollouts, failed, last). **Add-ons**: healthy / failing / updates / not installed; a slot per add-on (pods ready, update) — opens its pods.
