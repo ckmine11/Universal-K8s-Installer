@@ -3,6 +3,7 @@ import path from 'path'
 import crypto from 'crypto'
 import { randomUUID } from 'crypto'
 import { DATA_DIR } from '../utils/paths.js'
+import { serverSecret } from '../utils/cryptoUtils.js'
 import { writeFileAtomicSync } from '../utils/atomicWrite.js'
 import { evaluateControls, ATTESTATIONS, CONTROLS, FRAMEWORKS, gradeOf } from '../config/compliance.js'
 import { scanControlPlane, scanNodes, fixNtp } from './complianceScanner.js'
@@ -14,7 +15,7 @@ import { auditLog, AUDIT_RETENTION_DAYS } from './auditLog.js'
 
 const FILE = path.join(DATA_DIR, 'compliance.json')
 const KEEP_REPORTS = 24
-const SEAL_KEY = () => process.env.APP_SECRET || 'kubeez'
+const SEAL_KEY = () => serverSecret('compliance-seal')
 
 const canonical = (v) => JSON.stringify(v, (k, x) => x && typeof x === 'object' && !Array.isArray(x) ? Object.fromEntries(Object.keys(x).sort().map(key => [key, x[key]])) : x)
 export const sealOf = (report) => {

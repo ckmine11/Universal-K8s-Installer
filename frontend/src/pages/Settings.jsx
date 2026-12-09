@@ -885,7 +885,7 @@ export default function Settings() {
                                             </div>
                                         </div>
 
-                                        {configMode === 'self-hosted' && (
+                                        {configMode !== 'saas' && (
                                             <div className="mt-10 pt-6 border-t border-white/[0.05] relative z-10">
                                                 <h4 className="text-[10px] font-black uppercase text-slate-200 tracking-[0.15em] mb-3">Activate License Key</h4>
                                                 <p className="text-[11px] text-slate-400 mb-5 leading-relaxed font-medium">

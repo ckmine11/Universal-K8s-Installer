@@ -212,6 +212,21 @@ test('attestations: confirmed → pass, older than a year → partial', () => {
     assert.equal(gradeOf(91), 'A'); assert.equal(gradeOf(40), 'D'); assert.equal(gradeOf(null), '—')
 })
 
+test('seal without APP_SECRET: a server key, never the public fallback "kubeez"', async () => {
+    const { createHmac } = await import('node:crypto')
+    const report = { id: 'r0', score: 50 }
+    const saved = process.env.APP_SECRET
+    delete process.env.APP_SECRET
+    try {
+        const s = sealOf(report)
+        assert.notEqual(s.hmac, createHmac('sha256', 'kubeez').update(s.sha256).digest('hex'))
+        assert.deepEqual(sealOf(report), s, 'stable')
+    } finally { process.env.APP_SECRET = saved }
+    // with APP_SECRET the seal stays what it was (reports sealed before still verify)
+    const s = sealOf(report)
+    assert.equal(s.hmac, createHmac('sha256', 'test-secret').update(s.sha256).digest('hex'))
+})
+
 test('reports: sealed (a change breaks the seal); regressions between two scans; PDFs build', async () => {
     const e = evaluateControls(evidence())
     const report = { id: 'r1', clusterId: 'c1', clusterName: 'prod', orgId: 'o1', at: new Date(now).toISOString(), by: 'admin', k8sVersion: '1.36.2', ...e, evidence: evidence() }

@@ -148,4 +148,5 @@ export function scrollToItem(domId) {
     setTimeout(() => el.classList.remove('kz-flash'), 1800)
     return true
 }
-export const domId = (...parts) => `kz-item-${parts.join('-').replace(/[^a-zA-Z0-9_-]/g, '_')}`
+// every other character escaped by its code, so "my.app" and "my_app" get different ids
+export const domId = (...parts) => `kz-item-${parts.join('-').replace(/[^a-zA-Z0-9-]/g, c => `_${c.codePointAt(0).toString(16)}_`)}`

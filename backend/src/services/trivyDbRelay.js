@@ -11,6 +11,7 @@ import { createHash, createHmac, timingSafeEqual } from 'crypto'
 import { pipeline } from 'stream/promises'
 import { Readable } from 'stream'
 import { DATA_DIR } from '../utils/paths.js'
+import { serverSecret } from '../utils/cryptoUtils.js'
 
 const DIR = path.join(DATA_DIR, 'trivy-db')
 const FILE = path.join(DIR, 'db.tar.gz')
@@ -28,7 +29,7 @@ let fetchImpl = (...a) => fetch(...a)
 let inflight = null
 
 const publicUrl = () => (process.env.KUBEEZ_PUBLIC_URL || process.env.FRONTEND_URL || '').replace(/\/+$/, '')
-const secret = () => process.env.APP_SECRET || 'kubeez'
+const secret = () => serverSecret('trivy-db')
 const keyOf = (clusterId) => createHmac('sha256', secret()).update(`trivy-db:${clusterId}`).digest('hex').slice(0, 32)
 
 /** The URL a cluster's database server downloads from (null: KubeEZ has no public address). */

@@ -55,6 +55,15 @@ function getMasterKey() {
 // key must not decrypt stored credentials (and the other way round).
 const subKey = (purpose) => crypto.createHmac('sha256', getMasterKey()).update(purpose).digest()
 
+/**
+ * A server secret for HMACs (compliance seals, Trivy relay keys). With APP_SECRET
+ * set it is APP_SECRET itself (seals and relay URLs made before stay valid);
+ * without it, a key derived from master.key — never a fixed, public value.
+ */
+export function serverSecret(purpose) {
+    return process.env.APP_SECRET || subKey(`kubeez/${purpose}/v1`).toString('hex')
+}
+
 export function getJwtSecret() {
     return subKey('kubeez/jwt/v1').toString('hex')
 }
