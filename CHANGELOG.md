@@ -9,6 +9,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security — SSH host keys are checked; the sudo password never goes into a command line
+- **Host keys** (services/knownHosts.js): KubeEZ never checked which machine answered on a node's address — anyone in between could pose as the node and collect its SSH password. The first connection now records the node's host key (per workspace, address and port); a later connection that shows another key is refused **before any login is sent** (HOST_KEY_CHANGED, with both fingerprints). Direct SSH, node checks, node shells and Gateway Agents (new agent capability `hostkey`: KubeEZ sends the trusted key, the agent refuses another and reports the key it saw) all check it.
+- A reinstalled node: **Trust the new key** in the node check (admins; `POST /api/nodes/host-keys/forget`, in the audit trail). Deleting a cluster forgets its nodes' keys (not those another cluster of the workspace still uses). Agents installed before this update connect as before until they are reinstalled (one command, same token).
+- **Sudo**: for a non-root login KubeEZ writes `/etc/sudoers.d/kubeez-<user>`. The password used to be in the command line (`echo '<password>' | sudo -S …`), readable by other users of the node in `ps`; it now goes to sudo on its **input** (agent capability `stdin`; an older agent is told to update instead of being handed the password). A node with `requiretty` gets a terminal.
+- The wizard **says it** when a node uses a non-root login — what is changed, the file, and that it is removed with the cluster — and it can be turned off ("I set it up myself": KubeEZ writes nothing and shows the one command). **Deleting a cluster removes the rule** from its nodes (in the background; a node that cannot be reached is logged).
+- `options: { pty }` was never passed by node-ssh (its option is `execOptions`): no command had a terminal — unchanged for other commands; the sudo setup asks for one only when the node requires it.
+- A failed sudo setup left its SSH connection open; it is closed now.
+
+### Fixed — auto-healing stopped watching every cluster when the clusters file could not be read
+- `getClusters()` answers [] on a read error; the minute resync took that as "every cluster was deleted" and stopped all watchers until the next minute. It now reads strictly and skips that resync (`getClusters({ strict: true })`; a missing file is still "no clusters").
+
 ### Fixed — a deleted cluster left its incidents, environments, freezes and reports behind
 - prod: with no cluster left, Incidents still listed 133 incidents of the deleted k8s-prod — 13 of them still open — and counted them in the stats. A delete removed the cluster record and stopped its watchers, but nothing KubeEZ kept about it; `deliveryStore.dropCluster` and `complianceStore.dropCluster` existed and were never called.
 - **On delete** (services/clusterCleanup.js `forgetCluster`): its incidents (open ones too), Delivery environments with their chat-deploy rules, preview environments, hibernate schedules, its place in change freezes, compliance reports, security trend and Trivy settings, CVE alert state, volume backup settings, maintenance window, deploy lead times, offsite sync result, RBAC sync status, "seen" badges and add-on settings.

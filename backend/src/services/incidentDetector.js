@@ -377,8 +377,15 @@ class IncidentDetector {
     }
 
     async resync() {
+        let clusters
+        try { clusters = await clusterStore.getClusters({ strict: true }) }
+        catch (e) {
+            // a moment the clusters file cannot be read is not "every cluster was deleted":
+            // keep watching what is watched, try again at the next resync
+            console.error('[AutoHealing] resync skipped — clusters could not be read:', e.message)
+            return
+        }
         try {
-            const clusters = await clusterStore.getClusters()
             const ids = new Set(clusters.map(c => c.id))
             const skipped = []
             let jobs = null

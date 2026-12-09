@@ -79,7 +79,11 @@ const sessionKey = (ip, username, password, privateKey, port = 22) => String(por
 let attempt = 0;
 // Capabilities this agent build offers (KubeEZ checks before using them)
 // tcp: streams through an SSH session; tcp-direct: streams from this machine (imported clusters)
-const CAPS = ['tcp', 'tcp-direct'];
+// hostkey: checks each node's SSH host key against the one KubeEZ trusts, reports the key it saw
+// stdin: a command's stdin from KubeEZ (the sudo password), never written into the command line
+const CAPS = ['tcp', 'tcp-direct', 'hostkey', 'stdin'];
+// OpenSSH-style fingerprint of a host key (the same as KubeEZ's knownHosts.js)
+const fingerprintOf = (key) => 'SHA256:' + crypto.createHash('sha256').update(key).digest('base64').replace(/=+$/, '');
 // Inside an imported cluster (the KubeEZ agent Deployment): only the Kubernetes
 // API and the cluster's own Services may be reached — nothing else on the network
 const IN_CLUSTER = argMap.cluster === 'yes' || fileCfg.cluster === true || process.env.KUBEEZ_AGENT_IN_CLUSTER === '1';
@@ -107,17 +111,33 @@ async function inClusterAllowed(host) {
 const tcpStreams = new Map();   // streamId → ssh forwarding channel
 
 // One SSH login per account+host, shared by commands and TCP streams
-async function getSession(ip, username, password, privateKey, port = 22) {
+// expectedKey: the host key fingerprint KubeEZ trusts for this node (none yet: the first
+// one seen is reported back and trusted). Another key → refused before any login is sent.
+async function getSession(ip, username, password, privateKey, port = 22, expectedKey = null) {
     const key = sessionKey(ip, username, password, privateKey, port);
+    const mismatch = (seen) => Object.assign(new Error(`HOST_KEY_CHANGED: the SSH host key of ${ip} is ${seen}, not the one KubeEZ trusts (${expectedKey}) — no login was sent`), { hostKey: seen });
     let ssh = sshSessions.get(key);
-    if (ssh && ssh.isConnected()) return { ssh, key };
+    if (ssh && ssh.isConnected()) {
+        if (expectedKey && ssh.kubeezHostKey && ssh.kubeezHostKey !== expectedKey) throw mismatch(ssh.kubeezHostKey);
+        return { ssh, key };
+    }
     // Several requests arrive at once (live metrics sends 5): share ONE login
     // instead of opening 5 connections and leaking 4 of them
     let pending = connecting.get(key);
     if (!pending) {
         pending = (async () => {
             const s = new NodeSSH();
-            await s.connect({ host: ip, port: Number(port) || 22, username, password, privateKey, tryKeyboard: true, readyTimeout: 60000 });
+            let seen = null;
+            try {
+                await s.connect({
+                    host: ip, port: Number(port) || 22, username, password, privateKey, tryKeyboard: true, readyTimeout: 60000,
+                    hostVerifier: (hostKey) => { seen = fingerprintOf(hostKey); return !expectedKey || expectedKey === seen; }
+                });
+            } catch (e) {
+                if (expectedKey && seen && seen !== expectedKey) throw mismatch(seen);
+                throw e;
+            }
+            s.kubeezHostKey = seen;
             sshSessions.set(key, s);
             log(`SSH connected to ${ip}`);
             return s;
@@ -180,7 +200,8 @@ function connect() {
         try { msg = JSON.parse(data); } catch (e) { return log('Ignoring malformed message:', e.message); }
         // ── TCP streams: KubeEZ ⇄ (this agent) ⇄ SSH session ⇄ host:port ──
         if (msg.type === 'tcp-open') {
-            const { streamId, ip, username, password, privateKey, host, port, sshPort } = msg;
+            const { streamId, ip, username, password, privateKey, host, port, sshPort, hostKey } = msg;
+            let seenKey = null;
             try {
                 let ch;
                 if (!ip) {
@@ -193,16 +214,17 @@ function connect() {
                     });
                     ch.setTimeout(0);
                 } else {
-                    const { ssh } = await getSession(ip, username, password, privateKey, sshPort || 22);
+                    const { ssh } = await getSession(ip, username, password, privateKey, sshPort || 22, hostKey || null);
+                    seenKey = ssh.kubeezHostKey || null;
                     ch = await ssh.forwardOut('127.0.0.1', 0, String(host), Number(port));
                 }
                 tcpStreams.set(streamId, ch);
                 ch.on('data', (d) => send({ type: 'tcp-data', streamId, data: d.toString('base64') }));
                 ch.on('close', () => { if (tcpStreams.delete(streamId)) send({ type: 'tcp-close', streamId }); });
                 ch.on('error', () => {});
-                send({ type: 'tcp-opened', streamId });
+                send({ type: 'tcp-opened', streamId, ...(seenKey ? { hostKey: seenKey } : {}) });
             } catch (error) {
-                send({ type: 'tcp-close', streamId, error: error.message });
+                send({ type: 'tcp-close', streamId, error: error.message, ...(error.hostKey ? { hostKey: error.hostKey, hostKeyChanged: true } : {}) });
             }
             return;
         }
@@ -218,19 +240,24 @@ function connect() {
         }
         if (msg.type !== 'execute-ssh') return;
 
-        const { commandId, ip, username, password, command, privateKey, port } = msg;
-        const key = sessionKey(ip, username, password, privateKey);
+        const { commandId, ip, username, password, command, privateKey, port, hostKey, stdin, pty } = msg;
+        const key = sessionKey(ip, username, password, privateKey, port || 22);
         try {
-            const { ssh } = await getSession(ip, username, password, privateKey, port || 22);
+            const { ssh } = await getSession(ip, username, password, privateKey, port || 22, hostKey || null);
             log(`Running on ${ip}: ${String(command).substring(0, 50)}...`);
-            const result = await ssh.execCommand(command, { options: { pty: true } });
+            // stdin from KubeEZ: handed to the command as its input (a terminal only when asked for)
+            const result = stdin != null
+                ? await ssh.execCommand(command, { stdin: String(stdin), execOptions: { pty: !!pty } })
+                : await ssh.execCommand(command, { options: { pty: true } });
             // code is null when the process was killed by a signal — that's a failure, not success
             const exitCode = typeof result.code === 'number' ? result.code : (result.signal ? 1 : 0);
-            send({ type: 'command-result', commandId, stdout: result.stdout, stderr: result.stderr, exitCode });
+            send({ type: 'command-result', commandId, stdout: result.stdout, stderr: result.stderr, exitCode, ...(ssh.kubeezHostKey ? { hostKey: ssh.kubeezHostKey } : {}) });
         } catch (error) {
             log(`SSH error on ${ip}:`, error.message);
-            send({ type: 'command-result', commandId, stdout: '', stderr: error.message, exitCode: 1 });
+            send({ type: 'command-result', commandId, stdout: '', stderr: error.message, exitCode: 1, ...(error.hostKey ? { hostKey: error.hostKey, hostKeyChanged: true } : {}) });
+            const s = sshSessions.get(key);
             sshSessions.delete(key); // reconnect next time
+            if (error.hostKey && s) { try { s.dispose(); } catch (_) {} }
         }
     });
 

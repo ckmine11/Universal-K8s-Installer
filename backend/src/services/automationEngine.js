@@ -10,6 +10,7 @@ import { fileURLToPath } from 'url'
 import { agentService } from './agentService.js'
 import { stdinCommands } from '../utils/stdinRelay.js'
 import { usesApi, connectCluster } from './clusterAccess.js'
+import { knownHosts } from './knownHosts.js'
 
 const __filename = fileURLToPath(import.meta.url)
 const __dirname = dirname(__filename)
@@ -27,6 +28,15 @@ class AgentSSHProxy {
             // Default 10-min relay timeout — cluster/addon operations (kubectl
             // rollout status, image pulls) can run for several minutes via the
             // tunnel. Long scripts (upgrades) pass a bigger config.timeoutMs.
+            // a secret on stdin (the sudo password): to an agent that takes stdin, never in the
+            // command line; an older agent cannot — it is told to update, the secret is not sent
+            if (config.secretStdin) {
+                if (!agentService.agentSupports(this.agentId, 'stdin')) {
+                    return { code: 1, stdout: '', stderr: 'This Gateway Agent is too old to hand the sudo password to the node safely — reinstall it from the Gateway Agents page (one command, same token), or set up sudo on the node yourself.' }
+                }
+                const r = await agentService.relaySSH(this.agentId, this.nodeConfig, command, config.timeoutMs || 120000, { stdin: String(config.stdin), pty: !!config.execOptions?.pty })
+                return { code: r.exitCode, stdout: r.stdout, stderr: r.stderr }
+            }
             // the relay carries only a command line: stdin (kubectl apply -f -, helm -f -) goes inside it
             if (config.stdin != null) {
                 const { steps, run } = stdinCommands(command, config.stdin)
@@ -410,7 +420,7 @@ class AutomationEngine {
                 const proxy = new AgentSSHProxy(gatewayAgent.agentId, node)
                 await proxy.connect()
 
-                if (node.username !== 'root') {
+                if (node.username !== 'root' && !opts.skipSudoSetup) {
                     await this.ensurePasswordlessSudo(proxy, node)
                 }
                 return proxy
@@ -421,20 +431,27 @@ class AutomationEngine {
         // SaaS: never let the KubeEZ server itself connect into internal networks
         await assertDirectConnectAllowed(node.ip)
         const ssh = new NodeSSH()
-        await ssh.connect({
-            host: node.ip,
-            port: Number(node.port) || 22,
-            username: node.username,
-            password: node.password,
-            privateKey: node.sshKey || undefined,
-            readyTimeout: opts.readyTimeout || 30000
-        })
+        // the node must show the host key KubeEZ trusts — checked before any login is sent
+        const hk = knownHosts.verifier(node)
+        try {
+            await ssh.connect({
+                host: node.ip,
+                port: Number(node.port) || 22,
+                username: node.username,
+                password: node.password,
+                privateKey: node.sshKey || undefined,
+                readyTimeout: opts.readyTimeout || 30000,
+                hostVerifier: hk.hostVerifier
+            })
+        } catch (err) { throw hk.fail(err) }
 
         // Auto-configure passwordless sudo for non-root users
-        if (node.username !== 'root') {
+        if (node.username !== 'root' && !opts.skipSudoSetup) {
             try {
                 await this.ensurePasswordlessSudo(ssh, node)
             } catch (err) {
+                // the caller never gets this connection: close it (it stayed open before)
+                try { ssh.dispose() } catch { }
                 // If it fails here, it might be due to SSH connectivity issues
                 // being delayed until the first execCommand
                 if (err.message.includes('ECONNREFUSED')) {
@@ -470,22 +487,27 @@ class AutomationEngine {
                 throw new Error(`Invalid SSH username for sudo configuration: ${username}`)
             }
 
+            const manual = `Run once on the node: echo '${username} ALL=(ALL) NOPASSWD:ALL' | sudo tee /etc/sudoers.d/kubeez-${username} — or connect as root.`
+            // the wizard asks before KubeEZ changes sudo on a node ("Let KubeEZ set up sudo")
+            if (node.sudoSetup === false) {
+                throw new Error(`User '${username}' on ${node.ip} needs sudo without a password, and you chose to set that up yourself. ${manual}`)
+            }
             if (!node.password) {
-                throw new Error(`User '${username}' on ${node.ip} needs sudo without a password, and KubeEZ has no password to set that up (SSH key login). ` +
-                    `Run once on the node: echo '${username} ALL=(ALL) NOPASSWD:ALL' | sudo tee /etc/sudoers.d/kubeez-${username} — or connect as root.`)
+                throw new Error(`User '${username}' on ${node.ip} needs sudo without a password, and KubeEZ has no password to set that up (SSH key login). ${manual}`)
             }
             const sudoersFile = `/etc/sudoers.d/kubeez-${username}`
 
-            // Escape single quotes in password for safe single-quote shell embedding
-            const escapedPassword = node.password.replace(/'/g, "'\\''")
-            const setupCommand = `echo '${escapedPassword}' | sudo -S bash -c "echo '${username} ALL=(ALL) NOPASSWD:ALL' > ${sudoersFile} && chmod 0440 ${sudoersFile}"`
-
-            const result = await ssh.execCommand(setupCommand, {
-                options: { pty: true }
-            })
+            // The password goes to sudo on stdin — never in the command line, where
+            // other users of the node could read it in the process list (ps).
+            // A node with "Defaults requiretty" (older RHEL / CentOS) needs a terminal: then again with one.
+            const setupCommand = `sudo -S -p '' bash -c "echo '${username} ALL=(ALL) NOPASSWD:ALL' > ${sudoersFile} && chmod 0440 ${sudoersFile}"`
+            const run = (pty) => ssh.execCommand(setupCommand, { stdin: `${node.password}\n`, secretStdin: true, execOptions: { pty } })
+            let result = await run(false)
+            if (result.code !== 0 && /must have a tty|no tty present/i.test(`${result.stderr} ${result.stdout}`)) result = await run(true)
+            const scrub = (s) => String(s || '').split(node.password).join('••••')
 
             if (result.code !== 0) {
-                throw new Error(`Failed to configure passwordless sudo: ${result.stderr}`)
+                throw new Error(`Failed to configure passwordless sudo: ${scrub(result.stderr || result.stdout)}`)
             }
 
             // Verify it worked
@@ -1667,3 +1689,5 @@ class AutomationEngine {
 }
 
 export const automationEngine = new AutomationEngine()
+// the Gateway Agent proxy, for tests
+export { AgentSSHProxy as AgentSSHProxyForTests }

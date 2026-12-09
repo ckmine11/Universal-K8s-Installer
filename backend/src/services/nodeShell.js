@@ -3,6 +3,7 @@ import { StringDecoder } from 'string_decoder'
 import { agentService } from './agentService.js'
 import { assertDirectConnectAllowed } from '../utils/netGuard.js'
 import { terminalAccess, terminalRecorder } from './terminalAccess.js'
+import { knownHosts } from './knownHosts.js'
 
 // An interactive shell on ONE node, in the browser (xterm ⇄ WebSocket ⇄ SSH).
 // The SSH connection runs over a TCP stream into the cluster's network —
@@ -50,9 +51,12 @@ export async function openNodeShell({ ws, user, cluster, nodeIp, cols = 120, row
         const agent = await agentService.getGatewayAgentForOwner(cluster.ownerId, 'admin', cluster.orgId)
         if (agent) opts.sock = await agentService.openTcp(agent.agentId, { ...node, ownerId: cluster.ownerId, orgId: cluster.orgId }, '127.0.0.1', port)
         else { await assertDirectConnectAllowed(node.ip); opts.host = node.ip; opts.port = port }
+        // the node's own sshd answers either way (through the agent too): its host key must be the trusted one
+        const hk = knownHosts.verifier({ ...node, ownerId: cluster.ownerId, orgId: cluster.orgId })
+        opts.hostVerifier = hk.hostVerifier
         conn = new Client()
         await new Promise((resolve, reject) => {
-            conn.on('ready', resolve).on('error', reject)
+            conn.on('ready', resolve).on('error', (err) => reject(hk.fail(err)))
             conn.connect(opts)
         })
         stream = await new Promise((resolve, reject) => conn.shell({ term: 'xterm-256color', cols, rows }, (e, s) => e ? reject(e) : resolve(s)))

@@ -55,7 +55,10 @@ class ClusterStore {
         this._cache = null
     }
 
-    async getClusters() {
+    // strict: a file that cannot be read or decoded throws instead of answering [] — for
+    // callers that act on clusters being absent (auto-healing stops watching them).
+    // No file at all is still [] (a fresh server: no clusters yet).
+    async getClusters({ strict = false } = {}) {
         try {
             const st = await fs.promises.stat(CLUSTERS_FILE)
             const c = this._cache
@@ -64,7 +67,9 @@ class ClusterStore {
             this._cache = { mtimeMs: st.mtimeMs, size: st.size, data }
             return structuredClone(data)
         } catch (error) {
+            if (error.code === 'ENOENT') return []
             console.error('Error reading clusters:', error)
+            if (strict) throw error
             return []
         }
     }

@@ -577,13 +577,49 @@ class InstallationManager {
             console.warn(`[Cleanup] Warning during session cleanup for ${id}:`, err.message)
         }
 
+        const before = await clusterStore.getClusters().catch(() => [])
         const deleted = await clusterStore.deleteCluster(id)
         // everything KubeEZ kept about it: incidents, environments, freezes, reports … (services/clusterCleanup.js)
         if (deleted) {
             try { await (await import('./clusterCleanup.js')).forgetCluster(id) }
             catch (err) { console.warn(`[Cleanup] Could not remove what belonged to ${id}:`, err.message) }
+            // its nodes (in the background — the delete does not wait for them)
+            const gone = before.find(c => c.id === id)
+            if (gone) this._releaseNodes(gone, before.filter(c => c.id !== id)).catch(err => console.warn(`[Cleanup] Releasing the nodes of ${id}:`, err.message))
         }
         return deleted
+    }
+
+    /**
+     * A deleted cluster's nodes, unless another cluster of the workspace uses the same node:
+     * the sudo rule KubeEZ added for a non-root login (/etc/sudoers.d/kubeez-<user>) is removed,
+     * then the node's SSH host key is forgotten. A node that cannot be reached keeps its rule (logged).
+     */
+    async _releaseNodes(cluster, others) {
+        const { knownHosts } = await import('./knownHosts.js')
+        const { automationEngine } = await import('./automationEngine.js')
+        const scope = (c) => c.orgId || c.ownerId
+        const nodesOf = (c) => [...(c.masterNodes || []), ...(c.workerNodes || []), ...(c.sshNodes || [])]
+        const where = (c, n) => `${scope(c)}|${n.ip}:${Number(n.port) || 22}`
+        const inUse = new Set(others.flatMap(c => nodesOf(c).map(n => where(c, n))))
+        const seen = new Set()
+        for (const n of nodesOf(cluster)) {
+            const at = where(cluster, n)
+            if (!n?.ip || inUse.has(at) || seen.has(at)) continue
+            seen.add(at)
+            const node = { ...n, orgId: cluster.orgId, ownerId: cluster.ownerId }
+            if (node.username && node.username !== 'root' && /^[a-zA-Z0-9_.-]+$/.test(node.username)) {
+                let ssh
+                try {
+                    ssh = await automationEngine.connectSSH(node, { skipSudoSetup: true, readyTimeout: 15000 })
+                    const r = await ssh.execCommand(`sudo -n rm -f /etc/sudoers.d/kubeez-${node.username}`)
+                    console.log(`[Cleanup] ${node.ip}: sudo rule for ${node.username} ${r.code === 0 ? 'removed' : `not removed (${String(r.stderr || '').slice(0, 120)})`}`)
+                } catch (err) {
+                    console.warn(`[Cleanup] ${node.ip}: could not remove the sudo rule for ${node.username} (${err.message}) — remove /etc/sudoers.d/kubeez-${node.username} by hand`)
+                } finally { try { ssh?.dispose?.() } catch { } }
+            }
+            knownHosts.forget(node)
+        }
     }
 
     async getKubeconfig(id) {

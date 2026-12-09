@@ -2,6 +2,7 @@ import { NodeSSH } from 'node-ssh'
 import { automationEngine } from './automationEngine.js'
 import { sshRefusedMessage } from '../utils/sshFixHint.js'
 import { assertDirectConnectAllowed } from '../utils/netGuard.js'
+import { knownHosts } from './knownHosts.js'
 
 // Total verification timeout — must stay under NGINX proxy_read_timeout (300s)
 const VERIFY_TIMEOUT_MS = 60_000  // 60s total
@@ -43,18 +44,25 @@ class NodeVerifier {
                 } else {
                     await assertDirectConnectAllowed(ip)
                     ssh = new NodeSSH()
-                    await ssh.connect({
-                        host: ip,
-                        username,
-                        password: password || undefined,
-                        privateKey: sshKey || undefined,
-                        timeout: 10000
-                    })
+                    const hk = knownHosts.verifier(nodeConfig)
+                    try {
+                        await ssh.connect({
+                            host: ip,
+                            port: Number(nodeConfig.port) || 22,
+                            username,
+                            password: password || undefined,
+                            privateKey: sshKey || undefined,
+                            timeout: 10000,
+                            hostVerifier: hk.hostVerifier
+                        })
+                    } catch (err) { throw hk.fail(err) }
                 }
                 result.reachable = true
                 result.status = 'connected'
             } catch (sshError) {
                 result.status = 'unreachable'
+                // the node showed another host key: the console offers "Trust the new key" (admins)
+                if (sshError.code === 'HOST_KEY_CHANGED') result.hostKeyChanged = { ip: sshError.ip, port: sshError.port, known: sshError.known, seen: sshError.seen }
                 let errMessage = sshError.message
                 if (errMessage.includes('ECONNREFUSED')) {
                     errMessage = sshRefusedMessage('port 22')

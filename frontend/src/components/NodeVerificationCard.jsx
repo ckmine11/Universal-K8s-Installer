@@ -277,6 +277,9 @@ export default function NodeVerificationCard({ node, nodeType, index, onVerify, 
                                     <span className="font-medium">{err}</span>
                                 </div>
                             ))}
+                            {verificationResult.hostKeyChanged && (
+                                <HostKeyChanged info={verificationResult.hostKeyChanged} onTrusted={() => handleVerify(true)} />
+                            )}
                             {verificationResult.warnings?.map((warn, i) => (
                                 <div key={i} className="flex items-start space-x-3 text-[12px] text-yellow-500 bg-yellow-500/5 p-4 rounded-xl border border-yellow-500/20 shadow-lg shadow-yellow-500/5">
                                     <AlertTriangle size={16} className="mt-0.5 shrink-0" />
@@ -287,6 +290,33 @@ export default function NodeVerificationCard({ node, nodeType, index, onVerify, 
                     )}
                 </div>
             )}
+        </div>
+    )
+}
+
+// The node showed another SSH host key than the one KubeEZ trusts. Reinstalled → an admin
+// trusts the new key (KubeEZ forgets the old one, the check runs again); otherwise stop.
+function HostKeyChanged({ info, onTrusted }) {
+    const [busy, setBusy] = useState(false)
+    const [error, setError] = useState('')
+    const trust = async () => {
+        setBusy(true); setError('')
+        try {
+            const r = await apiFetch('/api/nodes/host-keys/forget', { method: 'POST', body: JSON.stringify({ ip: info.ip, port: info.port }) })
+            const d = await r.json().catch(() => ({}))
+            if (!r.ok) throw new Error(d.error || `HTTP ${r.status}`)
+            onTrusted?.()
+        } catch (e) { setError(e.message) } finally { setBusy(false) }
+    }
+    return (
+        <div className="text-[12px] text-amber-200 bg-amber-500/10 p-4 rounded-xl border border-amber-400/30 space-y-2">
+            <p className="font-bold flex items-center gap-2"><Shield size={14} /> The server's identity changed</p>
+            <p className="text-amber-100/80">Trusted key: <code className="font-mono break-all">{info.known || '—'}</code><br />Key shown now: <code className="font-mono break-all">{info.seen || '—'}</code></p>
+            <p className="text-amber-100/80">If you reinstalled this server, trust its new key. If not, someone may be intercepting the connection — check the network first.</p>
+            <button onClick={trust} disabled={busy} className="kz-btn-ghost !py-1.5 !px-3 !text-xs">
+                {busy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Shield className="w-3.5 h-3.5" />} Trust the new key
+            </button>
+            {error && <p className="text-red-300">{error}</p>}
         </div>
     )
 }

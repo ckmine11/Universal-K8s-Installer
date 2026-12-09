@@ -7,6 +7,7 @@ import { DATA_DIR } from '../utils/paths.js'
 import { writeFileAtomic } from '../utils/atomicWrite.js'
 import { encrypt, decrypt } from '../utils/cryptoUtils.js'
 import { notifier } from './notifier.js'
+import { knownHosts, hostKeyChanged } from './knownHosts.js'
 // KUBEEZ_AGENT_OFFLINE_ALERT_MS overrides the workspace rule (tests)
 const AGENT_OFFLINE_ALERT_MS = Number(process.env.KUBEEZ_AGENT_OFFLINE_ALERT_MS) || 0
 
@@ -306,7 +307,8 @@ class AgentService {
     }
 
     // Proxy an SSH command through a Gateway Agent
-    async relaySSH(agentId, nodeConfig, command, timeoutMs = 600000) {
+    // opts.stdin: data for the command's stdin (a secret: never put in the command line), opts.pty
+    async relaySSH(agentId, nodeConfig, command, timeoutMs = 600000, opts = {}) {
         const ws = this.agentSockets.get(agentId)
         if (!ws) throw new Error(`Agent ${agentId} is not online`)
 
@@ -321,6 +323,10 @@ class AgentService {
             privateKey: nodeConfig.sshKey,
             command 
         }
+        // the node's trusted host key: the agent refuses another one before it logs in
+        const expected = this._expectedHostKey(agentId, nodeConfig)
+        if (expected) payload.hostKey = expected
+        if (opts.stdin != null) { payload.stdin = String(opts.stdin); payload.pty = !!opts.pty }
 
         return new Promise((resolve, reject) => {
             const timeout = setTimeout(() => {
@@ -330,7 +336,26 @@ class AgentService {
 
             this.pendingCommands.set(commandId, { agentId, resolve, reject, timeout })
             ws.send(JSON.stringify(payload))
-        })
+        }).then(
+            (r) => { this._agentSawHostKey(nodeConfig, r, expected); return r },
+            (e) => { throw this._agentSawHostKey(nodeConfig, e, expected) || e }
+        )
+    }
+
+    /** The host key KubeEZ trusts for a node, for an agent that checks it (older agents cannot). */
+    _expectedHostKey(agentId, nodeConfig) {
+        return nodeConfig?.ip && this.agentSupports(agentId, 'hostkey') ? knownHosts.get(nodeConfig) : null
+    }
+    /** An agent's answer carries the key it saw: trusted when new; a refused one → the HOST_KEY_CHANGED error */
+    _agentSawHostKey(nodeConfig, answer, expected) {
+        if (!answer?.hostKey) return null
+        if (answer.hostKeyChanged) {
+            const err = hostKeyChanged(nodeConfig, { known: expected, seen: answer.hostKey })
+            err.stderr = err.message; err.exitCode = 1
+            return err
+        }
+        knownHosts.fromAgent(nodeConfig, answer.hostKey)
+        return null
     }
 
     // ─── Offline alerts: only after 5 minutes away (restarts and blips stay quiet) ──
@@ -433,7 +458,8 @@ class AgentService {
         // An agent drop destroys the stream with an error — never let that be an
         // unhandled 'error' event (it would take the whole server down)
         duplex.on('error', () => { })
-        const entry = { agentId, duplex, opened: false }
+        const expected = nodeConfig ? this._expectedHostKey(agentId, nodeConfig) : null
+        const entry = { agentId, duplex, opened: false, nodeConfig, expected }
         streams.set(streamId, entry)
         return new Promise((resolve, reject) => {
             entry.timer = setTimeout(() => {
@@ -445,7 +471,7 @@ class AgentService {
             entry.reject = reject
             send({
                 type: 'tcp-open', streamId, host, port,
-                ...(nodeConfig ? { ip: nodeConfig.ip, ...(nodeConfig.port && Number(nodeConfig.port) !== 22 ? { sshPort: Number(nodeConfig.port) } : {}), username: nodeConfig.username, password: nodeConfig.password, privateKey: nodeConfig.sshKey } : {})
+                ...(nodeConfig ? { ip: nodeConfig.ip, ...(nodeConfig.port && Number(nodeConfig.port) !== 22 ? { sshPort: Number(nodeConfig.port) } : {}), username: nodeConfig.username, password: nodeConfig.password, privateKey: nodeConfig.sshKey, ...(expected ? { hostKey: expected } : {}) } : {})
             })
         })
     }
@@ -457,13 +483,14 @@ class AgentService {
         if (msg.type === 'tcp-opened') {
             entry.opened = true
             clearTimeout(entry.timer)
+            if (entry.nodeConfig) this._agentSawHostKey(entry.nodeConfig, msg, entry.expected)
             entry.resolve(entry.duplex)
         } else if (msg.type === 'tcp-data') {
             entry.duplex.push(Buffer.from(msg.data || '', 'base64'))
         } else if (msg.type === 'tcp-close') {
             this.tcpStreams.delete(msg.streamId)
             clearTimeout(entry.timer)
-            if (!entry.opened) entry.reject(new Error(msg.error || 'The connection was refused'))
+            if (!entry.opened) entry.reject((entry.nodeConfig && this._agentSawHostKey(entry.nodeConfig, msg, entry.expected)) || new Error(msg.error || 'The connection was refused'))
             else entry.duplex.push(null)
         }
     }
@@ -498,6 +525,7 @@ class AgentService {
                 err.stderr = result.stderr
                 err.stdout = result.stdout   // keeps a script's own failure reason
                 err.exitCode = result.exitCode
+                if (result.hostKey) { err.hostKey = result.hostKey; err.hostKeyChanged = !!result.hostKeyChanged }
                 pending.reject(err)
             } else {
                 pending.resolve(result)

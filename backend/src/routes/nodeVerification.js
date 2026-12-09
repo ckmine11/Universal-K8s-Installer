@@ -5,6 +5,8 @@ import { fillStoredCredentials } from '../services/clusterCredentials.js'
 import { canOn } from '../services/accessControl.js'
 import { clusterStore } from '../services/clusterStore.js'
 import { canAccessResource } from '../utils/access.js'
+import { knownHosts } from '../services/knownHosts.js'
+import { auditLog } from '../services/auditLog.js'
 
 const router = express.Router()
 
@@ -55,6 +57,20 @@ router.post('/verify', requireAuth, mayVerifyNodes, async (req, res) => {
             message: error.message
         })
     }
+})
+
+// A node showed another SSH host key (it was reinstalled): an admin trusts the new one —
+// KubeEZ forgets the old key and the next connection records the key it sees. Audited.
+router.post('/host-keys/forget', requireAuth, async (req, res) => {
+    if (!['admin', 'superadmin'].includes(req.user.role)) return res.status(403).json({ error: 'Only a workspace admin can trust a new SSH host key.' })
+    const ip = String(req.body?.ip || '').trim()
+    const port = Number(req.body?.port) || 22
+    if (!/^[A-Za-z0-9.:-]{1,253}$/.test(ip) || port < 1 || port > 65535) return res.status(400).json({ error: 'Give the node address (ip) and SSH port' })
+    const node = { ip, port, orgId: req.user.orgId, ownerId: req.user.id }
+    const known = knownHosts.get(node)
+    const forgot = knownHosts.forget(node)
+    auditLog.record({ orgId: req.user.orgId || null, actor: req.user, ip: req.ip, action: 'node.host_key_reset', target: { node: `${ip}:${port}` }, detail: forgot ? `forgot ${known} — the next connection trusts the key it sees` : 'no key was recorded' })
+    res.json({ ok: true, forgot })
 })
 
 // Verify multiple nodes
