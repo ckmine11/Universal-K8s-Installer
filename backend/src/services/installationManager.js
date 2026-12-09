@@ -577,7 +577,13 @@ class InstallationManager {
             console.warn(`[Cleanup] Warning during session cleanup for ${id}:`, err.message)
         }
 
-        return await clusterStore.deleteCluster(id)
+        const deleted = await clusterStore.deleteCluster(id)
+        // everything KubeEZ kept about it: incidents, environments, freezes, reports … (services/clusterCleanup.js)
+        if (deleted) {
+            try { await (await import('./clusterCleanup.js')).forgetCluster(id) }
+            catch (err) { console.warn(`[Cleanup] Could not remove what belonged to ${id}:`, err.message) }
+        }
+        return deleted
     }
 
     async getKubeconfig(id) {

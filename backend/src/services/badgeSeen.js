@@ -30,5 +30,13 @@ export const badgeSeen = {
         d[userId][clusterId][kind] = [...new Set(keys)].slice(0, MAX_KEYS)
         writeFileAtomicSync(FILE, JSON.stringify(d))
     },
+    /** Clusters that are gone: every user's seen keys for them. → how many entries */
+    purgeClusters(isGone) {
+        const d = read()
+        let removed = 0
+        for (const u of Object.values(d)) for (const id of Object.keys(u || {})) if (isGone(id)) { delete u[id]; removed++ }
+        if (removed) writeFileAtomicSync(FILE, JSON.stringify(d))
+        return removed
+    },
     _reset() { data = {} },
 }

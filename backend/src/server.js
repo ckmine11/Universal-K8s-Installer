@@ -646,6 +646,9 @@ server.listen(PORT, () => {
         .catch(err => console.error('[ClusterStore] orgId backfill failed:', err.message))
     clusterStore.repairJobLeftovers()
         .catch(err => console.error('[ClusterStore] job-leftover repair failed:', err.message))
+    // what clusters deleted earlier left behind (open incidents, environments, reports …)
+    import('./services/clusterCleanup.js').then(m => m.sweepDeletedClusters())
+        .catch(err => console.error('[ClusterCleanup] sweep failed:', err.message))
     BackupService.initialize()
     BackupService.startDailyScheduler(24)  // Daily config backups for all users
     incidentDetector.init().catch(err => console.error('[IncidentDetector] Failed to init:', err))

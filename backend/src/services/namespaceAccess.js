@@ -167,6 +167,13 @@ export async function ensureFresh(clusterId) {
 }
 
 export const syncStatus = (clusterId) => status[clusterId] || null
+/** Clusters that are gone: their RBAC sync status. → how many */
+export function purgeSyncStatus(isGone) {
+    const gone = Object.keys(status).filter(isGone)
+    for (const id of gone) delete status[id]
+    if (gone.length) saveStatus()
+    return gone.length
+}
 
 /**
  * A kubeconfig limited to what the member may do: their service account's

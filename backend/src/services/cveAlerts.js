@@ -51,6 +51,15 @@ export async function checkCluster(cluster, deps) {
 }
 /** The last totals of a cluster for the risk score, or null. */
 export const lastCveTotals = (clusterId) => totals.get(clusterId) || null
+/** Clusters that are gone: the CVEs seen there and their last totals. → how many */
+export function purgeCveAlerts(isGone) {
+    for (const id of [...totals.keys()]) if (isGone(id)) totals.delete(id)
+    const all = read()
+    const gone = Object.keys(all).filter(isGone)
+    for (const id of gone) delete all[id]
+    if (gone.length) write(all)
+    return gone.length
+}
 export const _test = { reset: () => { totals.clear(); try { fs.rmSync(FILE, { force: true }) } catch { } } }
 
 export async function startCveAlerts() {

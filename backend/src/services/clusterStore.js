@@ -69,6 +69,18 @@ class ClusterStore {
         }
     }
 
+    /**
+     * The ids of the saved clusters — strictly: null when clusters.json is missing or
+     * unreadable (getClusters() answers [] then, which would look like "every cluster
+     * was deleted"). For sweeps that remove what belonged to deleted clusters.
+     */
+    async liveIds() {
+        try {
+            const list = JSON.parse(await fs.promises.readFile(CLUSTERS_FILE, 'utf8'))
+            return Array.isArray(list) ? new Set(list.map(c => c?.id).filter(Boolean)) : null
+        } catch { return null }
+    }
+
     _decryptAll(text) {
         const clusters = JSON.parse(text)
 

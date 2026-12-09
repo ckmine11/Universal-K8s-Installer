@@ -249,15 +249,29 @@ class DeliveryStore {
     }
     removeChatDeployRule(orgId, rid) { return this._edit(orgId, (o) => { const n = o.chatDeploy.length; o.chatDeploy = o.chatDeploy.filter(r => r.id !== rid); return n !== o.chatDeploy.length }) }
 
-    /** Remove everything about a cluster that is gone. */
-    dropCluster(orgId, clusterId) {
-        this._edit(orgId, (o) => {
-            const gone = new Set(o.environments.filter(e => e.clusterId === clusterId).map(e => e.id))
-            o.environments = o.environments.filter(e => e.clusterId !== clusterId)
-            o.previews = o.previews.filter(p => p.clusterId !== clusterId)
-            o.chatDeploy = o.chatDeploy.filter(r => !gone.has(r.envId))
-            for (const f of o.freezes) f.clusterIds = (f.clusterIds || []).filter(c => c !== clusterId)
-        })
+    /**
+     * Remove everything about clusters that are gone (isGone(clusterId) → true), in every
+     * workspace: environments (and their chat-deploy rules), previews, hibernate schedules,
+     * the clusters of change freezes (a freeze left with no cluster goes too). → how many
+     */
+    purgeClusters(isGone) {
+        const all = this._read()
+        let removed = 0
+        const keep = (list, ok) => { const kept = list.filter(ok); removed += list.length - kept.length; return kept }
+        for (const orgId of Object.keys(all)) {
+            const o = this._org(all, orgId)
+            const goneEnvs = new Set(o.environments.filter(e => isGone(e.clusterId)).map(e => e.id))
+            o.environments = keep(o.environments, e => !goneEnvs.has(e.id))
+            o.previews = keep(o.previews, p => !isGone(p.clusterId))
+            o.chatDeploy = keep(o.chatDeploy, r => !goneEnvs.has(r.envId))
+            o.hibernateSchedules = keep(o.hibernateSchedules, s => !isGone(s.clusterId))
+            // an empty list means "every cluster": a freeze whose clusters are all gone is
+            // removed — emptied, it would freeze the whole workspace
+            o.freezes = keep(o.freezes, f => !f.clusterIds?.length || f.clusterIds.some(c => !isGone(c)))
+            for (const f of o.freezes) if (f.clusterIds?.some(isGone)) { f.clusterIds = f.clusterIds.filter(c => !isGone(c)); removed++ }
+        }
+        if (removed) this._write(all)
+        return removed
     }
 }
 

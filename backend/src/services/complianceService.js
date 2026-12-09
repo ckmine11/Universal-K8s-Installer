@@ -67,7 +67,14 @@ class ComplianceStore {
         for (const list of Object.values(this._read().reports)) { const r = list.find(x => x.id === id); if (r) return r }
         return null
     }
-    dropCluster(clusterId) { const d = this._read(); delete d.reports[clusterId]; this._write(d) }
+    /** Reports of clusters that are gone. → how many clusters' reports */
+    purgeClusters(isGone) {
+        const d = this._read()
+        const gone = Object.keys(d.reports || {}).filter(isGone)
+        for (const id of gone) delete d.reports[id]
+        if (gone.length) this._write(d)
+        return gone.length
+    }
 }
 export const complianceStore = new ComplianceStore()
 

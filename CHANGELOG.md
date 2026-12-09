@@ -9,6 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed — a deleted cluster left its incidents, environments, freezes and reports behind
+- prod: with no cluster left, Incidents still listed 133 incidents of the deleted k8s-prod — 13 of them still open — and counted them in the stats. A delete removed the cluster record and stopped its watchers, but nothing KubeEZ kept about it; `deliveryStore.dropCluster` and `complianceStore.dropCluster` existed and were never called.
+- **On delete** (services/clusterCleanup.js `forgetCluster`): its incidents (open ones too), Delivery environments with their chat-deploy rules, preview environments, hibernate schedules, its place in change freezes, compliance reports, security trend and Trivy settings, CVE alert state, volume backup settings, maintenance window, deploy lead times, offsite sync result, RBAC sync status, "seen" badges and add-on settings.
+- **At start** (`sweepDeletedClusters`): the same for clusters deleted before this version — once the update is deployed, the old k8s-prod incidents are gone. Skipped when clusters.json cannot be read (never taken as "every cluster was deleted"); add-on settings are not swept (a running install writes them before its cluster is saved).
+- A change freeze whose only clusters are deleted is removed — emptied, it would have frozen every cluster of the workspace.
+- Kept on purpose: the audit trail, the alert history, terminal recordings and access grants / approvals (they expire), etcd snapshots and offsite copies (disaster recovery).
+
 ### Added — motion across the console
 - **Pages** rise out of a blur when you move to another section, their first blocks one after another; **cluster tabs** slide in. **Dialogs** (Ctrl + K too) spring up over a fading backdrop, side drawers slide in.
 - **Bay slots** (every cluster tab and the node bay) drop into place one after another, lift under the pointer and the picked one glows; **numbers count up** and **capacity bars fill** from empty.

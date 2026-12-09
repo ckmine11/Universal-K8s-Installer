@@ -831,7 +831,20 @@ class IncidentDetector {
         this.predict.delete(clusterId)
         this.reconnect.delete(clusterId)
         this.watched.delete(clusterId)
+        this.lastCheck.delete(clusterId)
+        this.unreachableSince.delete(clusterId)
+        this.resources.delete(clusterId)
+        this.gitopsSkip.delete(clusterId)
         console.log(`[AutoHealing] Stopped watching cluster ${clusterId}`)
+    }
+
+    /** A deleted cluster: its incidents (open ones too) leave the list, the stats and the badge. → how many */
+    purgeClusters(isGone) {
+        const before = this.incidents.length
+        this.incidents = this.incidents.filter(i => !isGone(i.clusterId))
+        const removed = before - this.incidents.length
+        if (removed) this._save()
+        return removed
     }
 }
 
