@@ -6,8 +6,10 @@ const ToastContext = createContext(null);
 export const ToastProvider = ({ children }) => {
     const [toasts, setToasts] = useState([]);
 
+    // a closing toast slides away first (.kz-toast-out), then leaves the list
     const removeToast = useCallback((id) => {
-        setToasts((prev) => prev.filter((toast) => toast.id !== id));
+        setToasts((prev) => prev.map((t) => (t.id === id ? { ...t, leaving: true } : t)));
+        setTimeout(() => setToasts((prev) => prev.filter((toast) => toast.id !== id)), 280);
     }, []);
 
     const toast = useCallback(({ title, message, type = 'info', duration = 5000 }) => {
@@ -34,7 +36,7 @@ export const ToastProvider = ({ children }) => {
 
 export const useToast = () => useContext(ToastContext);
 
-const ToastItem = ({ title, message, type, onClose }) => {
+const ToastItem = ({ title, message, type, duration, leaving, onClose }) => {
     const icons = {
         success: <CheckCircle className="w-5 h-5 text-emerald-400" />,
         error: <AlertCircle className="w-5 h-5 text-red-400" />,
@@ -50,7 +52,7 @@ const ToastItem = ({ title, message, type, onClose }) => {
     };
 
     return (
-        <div className={`pointer-events-auto min-w-[320px] max-w-md p-4 rounded-2xl border backdrop-blur-xl shadow-2xl animate-toast-in ${colors[type]}`}>
+        <div className={`relative overflow-hidden pointer-events-auto min-w-[320px] max-w-md p-4 rounded-2xl border backdrop-blur-xl shadow-2xl ${leaving ? 'kz-toast-out' : 'kz-toast-in'} ${colors[type]}`}>
             <div className="flex items-start gap-4">
                 <div className="mt-0.5">{icons[type]}</div>
                 <div className="flex-1">
@@ -61,13 +63,15 @@ const ToastItem = ({ title, message, type, onClose }) => {
                     <X className="w-4 h-4 text-slate-500" />
                 </button>
             </div>
-            {/* Progress Bar Animation */}
-            <div className="absolute bottom-0 left-0 h-1 bg-white/10 rounded-full overflow-hidden w-full">
-                <div
-                    className={`h-full animate-progress ${type === 'success' ? 'bg-emerald-500' : type === 'error' ? 'bg-red-500' : 'bg-blue-500'}`}
-                    style={{ animationDuration: '5s' }}
-                ></div>
-            </div>
+            {/* time left before it closes by itself (none for a toast that stays) */}
+            {duration !== Infinity && (
+                <div className="absolute bottom-0 left-0 h-1 bg-white/10 overflow-hidden w-full">
+                    <div
+                        className={`h-full animate-progress ${type === 'success' ? 'bg-emerald-500' : type === 'error' ? 'bg-red-500' : 'bg-blue-500'}`}
+                        style={{ animationDuration: `${duration || 5000}ms` }}
+                    ></div>
+                </div>
+            )}
         </div>
     );
 };

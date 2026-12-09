@@ -381,7 +381,8 @@ function SideLink({ item, compact, location }) {
                 {({ isActive }) => {
                     const active = custom ?? isActive
                     return <>
-                                                <Icon className={`w-4 h-4 shrink-0 transition-colors ${active ? 'text-blue-300' : 'text-slate-500 group-hover:text-slate-300'}`} />
+                        {active && <span aria-hidden="true" className="kz-nav-bar absolute left-0 top-1.5 bottom-1.5 w-[3px] rounded-full bg-blue-400" />}
+                        <Icon className={`w-4 h-4 shrink-0 transition-[color,transform] duration-300 group-hover:scale-110 ${active ? 'text-blue-300' : 'text-slate-500 group-hover:text-slate-300'}`} />
                         {!compact && <span className="truncate">{item.label}</span>}
                         {!!item.badge && <span title={item.badgeTitle} className={`${compact ? 'absolute top-1 right-1' : 'ml-auto'} min-w-[18px] h-[18px] px-1 rounded-full ${BADGE_TONE[item.badgeTone] || BADGE_TONE.blue} text-[10px] font-bold text-white flex items-center justify-center`}>{item.badge > 9 ? '9+' : item.badge}</span>}
                     </>

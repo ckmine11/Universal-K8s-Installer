@@ -4,6 +4,7 @@
 // shows it in its detailed list below (scrollToItem). Filters: All / Needs a look / search.
 import { useState } from 'react'
 import { Search, CheckCircle2, AlertTriangle, AlertOctagon, Loader2, CircleDashed, MinusCircle } from 'lucide-react'
+import CountUp from './CountUp'
 
 // state → look (status colours keep their meaning on every tab)
 export const STATE_LOOK = {
@@ -61,11 +62,11 @@ export function BayStats({ items }) {
                 return (
                     <Tag key={s.label} onClick={s.onClick} className={`min-w-0 text-left ${s.onClick ? 'rounded-lg -m-1 p-1 hover:bg-white/[0.04]' : ''} ${s.active ? 'ring-1 ring-blue-400/50 bg-blue-500/[0.06]' : ''}`}>
                         <div className="flex items-baseline gap-1.5 mb-1.5 min-w-0">
-                            {s.pct != null && <span className={`text-[10px] font-black px-1.5 py-0.5 rounded-md ${badge[s.tone] || 'bg-white/[0.06] text-slate-200'}`}>{Math.round(s.pct)}%</span>}
-                            <span className={`text-lg font-black truncate ${s.tone === 'bad' ? 'text-red-300' : s.tone === 'warn' ? 'text-amber-200' : 'text-white'}`}>{s.value}</span>
+                            {s.pct != null && <span className={`text-[10px] font-black px-1.5 py-0.5 rounded-md ${badge[s.tone] || 'bg-white/[0.06] text-slate-200'}`}><CountUp value={Math.round(s.pct)} />%</span>}
+                            <span className={`text-lg font-black truncate ${s.tone === 'bad' ? 'text-red-300' : s.tone === 'warn' ? 'text-amber-200' : 'text-white'}`}><CountUp value={s.value} /></span>
                             {s.total != null && <span className="text-[11px] text-slate-500 truncate">/ {s.total}</span>}
                         </div>
-                        {s.pct != null && <div className="h-1.5 rounded-full bg-white/[0.07] overflow-hidden mb-1"><span className={`block h-full rounded-full ${bar[s.tone] || 'bg-slate-400'}`} style={{ width: `${Math.min(100, Math.max(0, s.pct))}%`, transition: 'width .8s' }} /></div>}
+                        {s.pct != null && <div className="h-1.5 rounded-full bg-white/[0.07] overflow-hidden mb-1"><span className={`kz-bar block h-full rounded-full ${bar[s.tone] || 'bg-slate-400'}`} style={{ width: `${Math.min(100, Math.max(0, s.pct))}%`, transition: 'width .8s' }} /></div>}
                         <p className="text-[10px] text-slate-500 uppercase tracking-wider truncate" title={s.hint}>{s.label}</p>
                     </Tag>
                 )
@@ -75,11 +76,11 @@ export function BayStats({ items }) {
 }
 
 /** One slot: { id, title, sub, state, stateLabel, chips: [{ label, tone, icon }], wide } */
-export function BaySlot({ item, picked, onPick }) {
+export function BaySlot({ item, picked, onPick, index = 0 }) {
     const look = STATE_LOOK[item.state] || STATE_LOOK.unknown
     const Icon = item.icon || look.icon
     return (
-        <button onClick={() => onPick?.(item)} aria-pressed={picked} aria-label={`${item.title}${item.stateLabel ? `: ${item.stateLabel}` : ''}`}
+        <button onClick={() => onPick?.(item)} aria-pressed={picked} style={{ '--i': index }} aria-label={`${item.title}${item.stateLabel ? `: ${item.stateLabel}` : ''}`}
             className={`kz-slot text-left rounded-xl p-2.5 min-h-[5.25rem] flex flex-col justify-between gap-2 transition ${item.wide ? 'col-span-2' : ''} ${picked ? 'kz-slot-on' : ''} ${item.state === 'off' ? 'opacity-60 hover:opacity-100' : ''}`}>
             <div className="flex items-start gap-2 min-w-0">
                 <span className={`shrink-0 w-6 h-6 rounded-lg flex items-center justify-center ${look.box}`}><Icon className={`w-3.5 h-3.5 ${look.spin && !item.icon ? 'animate-spin [animation-duration:2.5s]' : ''}`} /></span>
@@ -129,7 +130,7 @@ export function SlotBoard({ items, picked, onPick, extraFilters = [], placeholde
             <div className="kz-bay-floor rounded-xl p-2 overflow-y-auto" style={{ maxHeight }}>
                 {shown.length ? (
                     <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 2xl:grid-cols-5 gap-2">
-                        {shown.map(i => <BaySlot key={i.id} item={i} picked={picked === i.id} onPick={onPick} />)}
+                        {shown.map((i, n) => <BaySlot key={i.id} item={i} picked={picked === i.id} onPick={onPick} index={n} />)}
                     </div>
                 ) : <p className="py-8 text-center text-xs text-slate-500">{items.length ? 'Nothing matches the filter.' : empty}</p>}
             </div>

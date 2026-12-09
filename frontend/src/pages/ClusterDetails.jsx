@@ -376,6 +376,8 @@ export default function ClusterDetails({ onScaleCluster }) {
                 </h2>
             ) })()}
 
+            {/* the open tab: slides in when another one is picked (index.css .kz-tab) */}
+            <div key={tab} className="kz-tab">
             {/* ── Overview ─────────────────────────────────────────────── */}
             {tab === 'overview' && (
                 <>
@@ -654,6 +656,7 @@ export default function ClusterDetails({ onScaleCluster }) {
 
             {/* ── Certificates (cert-manager) ─────────────────────────── */}
             {tab === 'certificates' && <CertificatesTab clusterId={id} canInstall={canManageAddons} onOpenAddons={() => setParams({ tab: 'addons', section: 'manage' })} />}
+            </div>
 
 
             {/* UPGRADE MODAL */}

@@ -56,7 +56,7 @@ function Capacity({ label, used, usedText, requested, total }) {
                 <span className="text-[11px] text-slate-500 truncate">/ {total}</span>
             </div>
             <div className="relative h-1.5 rounded-full bg-white/[0.07] overflow-hidden" title={req != null ? `Requested by pods: ${req}%` : undefined}>
-                <span className={`absolute inset-y-0 left-0 rounded-full ${tone}`} style={{ width: `${pct ?? 0}%`, transition: 'width .8s' }} />
+                <span className={`kz-bar absolute inset-y-0 left-0 rounded-full ${tone}`} style={{ width: `${pct ?? 0}%`, transition: 'width .8s' }} />
                 {req != null && <span className="absolute inset-y-0 w-0.5 bg-white/70" style={{ left: `calc(${req}% - 1px)` }} />}
             </div>
             <p className="mt-1 text-[10px] text-slate-500 uppercase tracking-wider">{label}{req != null ? <> · requested {req}%</> : null}</p>
@@ -64,11 +64,11 @@ function Capacity({ label, used, usedText, requested, total }) {
     )
 }
 
-function Slot({ p, big, picked, onPick }) {
+function Slot({ p, big, picked, onPick, index = 0 }) {
     const s = STATE[p.state]
     const Icon = s.icon
     return (
-        <button onClick={() => onPick(p)} aria-pressed={picked} aria-label={`${key(p)}: ${s.label}${p.cves ? `, ${p.cves} critical vulnerabilities` : ''}`}
+        <button onClick={() => onPick(p)} aria-pressed={picked} style={{ '--i': index }} aria-label={`${key(p)}: ${s.label}${p.cves ? `, ${p.cves} critical vulnerabilities` : ''}`}
             className={`kz-slot group text-left rounded-xl p-2.5 min-h-[5.25rem] flex flex-col justify-between gap-2 transition ${big ? 'col-span-2' : ''} ${picked ? 'kz-slot-on' : ''}`}>
             <div className="flex items-start gap-2 min-w-0">
                 <span className={`shrink-0 w-6 h-6 rounded-lg flex items-center justify-center ${s.box}`}><Icon className={`w-3.5 h-3.5 ${p.state === 'starting' ? 'animate-spin [animation-duration:2.5s]' : ''}`} /></span>
@@ -214,7 +214,7 @@ export default function NodeBay({ pulse, onOpenTab }) {
                     <div className="kz-bay-floor rounded-xl p-2 max-h-[30rem] overflow-y-auto">
                         {pods.length ? (
                             <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 2xl:grid-cols-5 gap-2">
-                                {pods.map(p => <Slot key={key(p)} p={p} picked={open === key(p)} onPick={pick}
+                                {pods.map((p, n) => <Slot key={key(p)} p={p} index={n} picked={open === key(p)} onPick={pick}
                                     big={!!bigCut && ((p.requests?.cpu || 0) >= bigCut.cpu || (p.requests?.memoryMi || 0) >= bigCut.mem)} />)}
                             </div>
                         ) : <p className="py-8 text-center text-xs text-slate-500">{bay.pods.length ? 'No pod matches the filter.' : 'No pods on this node.'}</p>}

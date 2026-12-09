@@ -461,3 +461,77 @@ input[type="search"]::-webkit-search-cancel-button, input[type="search"]::-webki
 /* a row the bay pointed to: a short accent glow */
 @keyframes kz-flash { 0% { box-shadow: 0 0 0 2px rgb(var(--c-blue-400) / 0.9); } 100% { box-shadow: 0 0 0 2px rgb(var(--c-blue-400) / 0); } }
 .kz-flash { animation: kz-flash 1.8s ease-out; border-radius: 0.75rem; }
+
+/* ═══ Motion: the whole console (bold) ═══════════════════════════════════
+   Every entrance is a keyframe with fill "backwards": when it ends nothing
+   stays applied — a lingering transform or filter would trap position:fixed
+   dialogs inside the page. Hover lifts sit on elements that hold no dialog.
+   Everything stops under prefers-reduced-motion (rule at the end). */
+:root { --kz-spring: cubic-bezier(.34, 1.56, .64, 1); --kz-out: cubic-bezier(.16, 1, .3, 1); }
+
+/* a page arrives: rises out of a blur, its first blocks one after another */
+@keyframes kz-page-in { from { opacity: 0; transform: translateY(26px) scale(.985); filter: blur(10px); } to { opacity: 1; transform: none; filter: none; } }
+@keyframes kz-block-in { from { opacity: 0; transform: translateY(18px); } to { opacity: 1; transform: none; } }
+.kz-page { animation: kz-page-in .6s var(--kz-out) backwards; }
+:is(.kz-page > :only-child, .kz-tab) > :not(.fixed):not(.sticky) { animation: kz-block-in .55s var(--kz-out) backwards; }
+:is(.kz-page > :only-child, .kz-tab) > :nth-child(2) { animation-delay: 60ms; }
+:is(.kz-page > :only-child, .kz-tab) > :nth-child(3) { animation-delay: 120ms; }
+:is(.kz-page > :only-child, .kz-tab) > :nth-child(4) { animation-delay: 180ms; }
+:is(.kz-page > :only-child, .kz-tab) > :nth-child(5) { animation-delay: 240ms; }
+:is(.kz-page > :only-child, .kz-tab) > :nth-child(6) { animation-delay: 300ms; }
+:is(.kz-page > :only-child, .kz-tab) > :nth-child(n+7) { animation-delay: 360ms; }
+/* a cluster tab opens: slides in from the side */
+@keyframes kz-tab-in { from { opacity: 0; transform: translateX(22px); } to { opacity: 1; transform: none; } }
+.kz-tab { animation: kz-tab-in .45s var(--kz-out) backwards; }
+
+/* dialogs: the backdrop fades, the panel springs up; side drawers slide in */
+@keyframes kz-fade-in { from { opacity: 0; } to { opacity: 1; } }
+@keyframes kz-pop-in { 0% { opacity: 0; transform: translateY(24px) scale(.92); } 60% { opacity: 1; } 100% { opacity: 1; transform: none; } }
+@keyframes kz-drawer-in { from { opacity: 0; transform: translateX(48px); } to { opacity: 1; transform: none; } }
+.fixed.inset-0:is(.justify-center, .place-items-center, .justify-end) { animation: kz-fade-in .22s ease-out backwards; }
+.fixed.inset-0:is(.justify-center, .place-items-center) > :not(.absolute):not(.fixed) { animation: kz-pop-in .5s var(--kz-spring) backwards; }
+.fixed.inset-0.justify-end > :not(.absolute):not(.fixed) { animation: kz-drawer-in .45s var(--kz-out) backwards; }
+
+/* cards and slots: lift and glow under the pointer */
+.kz-card-hover { transition: transform .35s var(--kz-spring), box-shadow .35s, border-color .2s, background-color .2s; }
+.kz-card-hover:hover { transform: translateY(-4px); box-shadow: 0 18px 40px -18px rgb(var(--c-blue-500) / .55), inset 0 1px 0 0 var(--kz-highlight); border-color: rgb(var(--c-blue-400) / .35); }
+.glass-card { transition: transform .35s var(--kz-spring), box-shadow .35s, border-color .2s, background-color .2s; }
+.glass-card:hover { box-shadow: 0 16px 36px -20px rgb(var(--c-blue-500) / .5), inset 0 1px 0 0 var(--kz-highlight); }
+
+/* bay slots: drop into place one after another (--i = position), lift on hover */
+@keyframes kz-slot-in { 0% { opacity: 0; transform: translateY(14px) scale(.9); } 70% { opacity: 1; } 100% { opacity: 1; transform: none; } }
+.kz-slot { animation: kz-slot-in .5s var(--kz-spring) backwards; animation-delay: calc(min(var(--i, 0), 30) * 22ms); transition: transform .3s var(--kz-spring), background-color .2s, border-color .2s, box-shadow .3s; }
+.kz-slot:hover { transform: translateY(-3px); box-shadow: 0 12px 24px -14px rgba(0, 0, 0, .8); }
+.kz-slot:active { transform: translateY(0) scale(.97); }
+@keyframes kz-slot-glow { 0%, 100% { box-shadow: 0 0 0 1px rgb(var(--c-blue-400) / .35), 0 10px 26px -14px rgb(var(--c-blue-500) / .7); } 50% { box-shadow: 0 0 0 3px rgb(var(--c-blue-400) / .25), 0 14px 32px -12px rgb(var(--c-blue-500) / .9); } }
+.kz-slot-on { animation: kz-slot-glow 2.2s ease-in-out infinite; }
+
+/* capacity bars fill from empty */
+@keyframes kz-bar-grow { from { transform: scaleX(0); } to { transform: scaleX(1); } }
+.kz-bar { transform-origin: left center; animation: kz-bar-grow 1s var(--kz-out) backwards; animation-delay: .15s; }
+
+/* buttons: the action glows; a press springs */
+.kz-btn-primary { transition: transform .25s var(--kz-spring), box-shadow .3s, background-color .2s; }
+.kz-btn-primary:hover { box-shadow: inset 0 1px 0 rgba(255, 255, 255, .18), 0 10px 28px -8px rgb(var(--c-blue-500) / .75); transform: translateY(-1px); }
+.kz-btn-primary:active { transform: scale(.96); }
+
+/* sidebar: the open page's marker springs in */
+@keyframes kz-nav-in { from { transform: scaleY(0); opacity: 0; } to { transform: scaleY(1); opacity: 1; } }
+.kz-nav-bar { animation: kz-nav-in .4s var(--kz-spring) backwards; transform-origin: center; box-shadow: 0 0 10px rgb(var(--c-blue-400) / .8); }
+
+/* toasts: spring in from the side, slide away when they close */
+@keyframes kz-toast-in { 0% { opacity: 0; transform: translateX(110%) scale(.9); } 65% { opacity: 1; } 100% { opacity: 1; transform: none; } }
+@keyframes kz-toast-out { to { opacity: 0; transform: translateX(110%) scale(.9); } }
+.kz-toast-in { animation: kz-toast-in .55s var(--kz-spring) backwards; }
+.kz-toast-out { animation: kz-toast-out .28s ease-in forwards; }
+
+/* loading placeholders: a light sweeping across */
+@keyframes kz-skel { from { background-position: 150% 0; } to { background-position: -50% 0; } }
+.kz-skel { background: linear-gradient(100deg, rgba(255, 255, 255, .025) 30%, rgba(255, 255, 255, .08) 50%, rgba(255, 255, 255, .025) 70%) 0 0 / 200% 100%; animation: kz-skel 1.4s ease-in-out infinite; }
+:root[data-theme="light"] .kz-skel { background-image: linear-gradient(100deg, rgba(17, 17, 17, .03) 30%, rgba(17, 17, 17, .08) 50%, rgba(17, 17, 17, .03) 70%); }
+
+@media (prefers-reduced-motion: reduce) {
+  .kz-page, .kz-tab, .kz-slot, .kz-slot-on, .kz-bar, .kz-nav-bar, .kz-skel, .kz-toast-in, .kz-toast-out,
+  :is(.kz-page > :only-child, .kz-tab) > *, .fixed.inset-0, .fixed.inset-0 > * { animation: none !important; }
+  .kz-card-hover:hover, .kz-slot:hover, .kz-btn-primary:hover { transform: none; }
+}

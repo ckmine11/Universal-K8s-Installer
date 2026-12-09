@@ -69,11 +69,14 @@ function prefetchPages() {
 
 // shown in the content area for the moment a page chunk takes to arrive
 const PageFallback = () => (
-    <div className="space-y-4 animate-pulse" aria-busy="true" aria-label="Loading">
-        <div className="h-28 rounded-3xl bg-white/[0.03] border border-white/[0.05]" />
-        <div className="grid gap-4 md:grid-cols-3">{[0, 1, 2].map(i => <div key={i} className="h-36 rounded-3xl bg-white/[0.03] border border-white/[0.05]" />)}</div>
+    <div className="space-y-4" aria-busy="true" aria-label="Loading">
+        <div className="h-28 rounded-3xl kz-skel border border-white/[0.05]" />
+        <div className="grid gap-4 md:grid-cols-3">{[0, 1, 2].map(i => <div key={i} className="h-36 rounded-3xl kz-skel border border-white/[0.05]" style={{ animationDelay: `${i * 120}ms` }} />)}</div>
     </div>
 )
+// one key per section: moving to another page plays the entrance, moving inside
+// a page (/cluster/a → /cluster/b, /ai/fleet → /ai/advisor) keeps its state
+const sectionOf = (pathname) => pathname.split('/')[1] || 'home'
 
 function AuthenticatedApp() {
     const navigate = useNavigate()
@@ -134,6 +137,7 @@ function AuthenticatedApp() {
 
             <PageErrorBoundary resetKey={location.pathname}>
             <Suspense fallback={<PageFallback />}>
+                <div key={sectionOf(location.pathname)} className="kz-page">
                 <Routes>
                     <Route
                         path="/"
@@ -222,6 +226,7 @@ function AuthenticatedApp() {
                         </div>
                     } />
                 </Routes>
+                </div>
             </Suspense>
             </PageErrorBoundary>
         </AppShell>

@@ -9,6 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added — motion across the console
+- **Pages** rise out of a blur when you move to another section, their first blocks one after another; **cluster tabs** slide in. **Dialogs** (Ctrl + K too) spring up over a fading backdrop, side drawers slide in.
+- **Bay slots** (every cluster tab and the node bay) drop into place one after another, lift under the pointer and the picked one glows; **numbers count up** and **capacity bars fill** from empty.
+- Sidebar marker for the open page, cards that lift and glow, primary buttons that glow and spring when pressed, **toasts** that spring in and slide away, a shimmer for loading placeholders.
+- Entrances are CSS keyframes with fill "backwards": nothing stays transformed afterwards (dialogs inside a page keep their place). All of it stops under the system's *reduce motion* setting. Main bundle +0.4 kB.
+
+### Fixed — toasts
+- The time-left bar always ran 5 s whatever the toast's duration, and sat outside the toast (its box was not positioned); a toast that stays open has no bar.
+
 ### Fixed — license key on self-hosted servers, a fixed secret without APP_SECRET, vulnerable dependencies
 - Settings showed **Activate License Key** only for `KUBEEZ_MODE=self-hosted`; the documented value is `selfhosted`, so the only place to enter a license key was hidden. It now shows on every server that is not SaaS.
 - Without `APP_SECRET`, compliance report seals and the Trivy CVE database relay keys were signed with the fixed value "kubeez" — anyone could forge a "sealed" report. They now use a key derived from `master.key` (utils/cryptoUtils.js `serverSecret`); with `APP_SECRET` set nothing changes. Servers that ran without APP_SECRET: older reports show as changed, and the Trivy settings need applying again.
