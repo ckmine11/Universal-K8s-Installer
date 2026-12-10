@@ -90,29 +90,60 @@ if ($isAdmin) {
     $principal = New-ScheduledTaskPrincipal -UserId $user -LogonType Interactive -RunLevel Limited
     $when = 'when you log in (run as Administrator to start at boot)'
 }
-$mode = 'task'
-try {
-    Register-ScheduledTask -TaskName $TaskName -Action $action -Trigger $trigger -Principal $principal -Settings $settings -Force | Out-Null
+function Test-AgentRunning([int]$Seconds) {
+    for ($i = 0; $i -lt $Seconds; $i++) {
+        Start-Sleep -Seconds 1
+        if (Get-CimInstance Win32_Process -ErrorAction SilentlyContinue |
+            Where-Object { $_.Name -eq 'node.exe' -and $_.CommandLine -like '*agent-bundle.js*' }) { return $true }
+    }
+    return $false
+}
+function Register-AgentTask($Trigger, $Principal) {
+    Register-ScheduledTask -TaskName $TaskName -Action $action -Trigger $Trigger -Principal $Principal -Settings $settings -Force | Out-Null
     Start-ScheduledTask -TaskName $TaskName
+}
+# The task's last result, for the error message (267011 = 0x41303: it has not run)
+function Get-TaskResult { try { '0x{0:X}' -f (Get-ScheduledTaskInfo -TaskName $TaskName -ErrorAction Stop).LastTaskResult } catch { 'unknown' } }
+
+$mode = 'task'
+$running = $false
+try {
+    Register-AgentTask $trigger $principal
+    $running = Test-AgentRunning 10
+    if (-not $running -and $isAdmin) {
+        # A task "at boot" logs on without a password (S4U). Windows does not start such a task
+        # for a Microsoft Entra ID (Azure AD) account or where policy forbids it - and says
+        # nothing. Then: a task that starts when this user logs in.
+        Say "The task to start at boot did not run (result $(Get-TaskResult) - typical for a Microsoft Entra ID account) - starting it at login instead." 'Yellow'
+        $trigger = New-ScheduledTaskTrigger -AtLogOn -User $user
+        $principal = New-ScheduledTaskPrincipal -UserId $user -LogonType Interactive -RunLevel Limited
+        $when = 'when you log in'
+        Register-AgentTask $trigger $principal
+        $running = Test-AgentRunning 10
+    }
+    if (-not $running) { throw "the Scheduled Task did not start (result $(Get-TaskResult))" }
+    # a login entry from an earlier install would start a second copy at login
+    Remove-ItemProperty -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -Name 'KubeEZGatewayAgent' -ErrorAction SilentlyContinue
 } catch {
-    # No Task Scheduler access: start now and add a per-user Run key for logins
-    Say "Could not create the Scheduled Task ($($_.Exception.Message)) - using a login entry instead." 'Yellow'
+    # No Task Scheduler access, or its task does not run: start now and add a per-user Run key for logins
+    Say "Could not run the agent as a Scheduled Task ($($_.Exception.Message)) - using a login entry instead." 'Yellow'
+    Unregister-ScheduledTask -TaskName $TaskName -Confirm:$false -ErrorAction SilentlyContinue
     $cmd = "powershell.exe -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$AgentDir\run-agent.ps1`""
     Set-ItemProperty -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -Name 'KubeEZGatewayAgent' -Value $cmd
     Start-Process powershell.exe -WindowStyle Hidden -ArgumentList "-NoProfile -ExecutionPolicy Bypass -File `"$AgentDir\run-agent.ps1`""
     $mode = 'run-key'; $when = 'when you log in'
+    $running = Test-AgentRunning 15
 }
 
 # -- Verify -------------------------------------------------------------------
-$running = $false
-for ($i = 0; $i -lt 15 -and -not $running; $i++) {
-    Start-Sleep -Seconds 1
-    $running = [bool](Get-CimInstance Win32_Process -ErrorAction SilentlyContinue |
-        Where-Object { $_.Name -eq 'node.exe' -and $_.CommandLine -like '*agent-bundle.js*' })
-}
 if (-not $running) {
-    Say 'ERROR: the agent did not start. Last log lines:' 'Red'
-    if (Test-Path (Join-Path $AgentDir 'agent.log')) { Get-Content (Join-Path $AgentDir 'agent.log') -Tail 15 }
+    Say 'ERROR: the agent did not start.' 'Red'
+    $log = Join-Path $AgentDir 'agent.log'
+    if ((Test-Path $log) -and (Get-Item $log).Length -gt 0) { Say 'Last log lines:' 'Red'; Get-Content $log -Tail 15 }
+    else {
+        Say 'It wrote no log - it never ran. Try it in this window to see why:' 'Yellow'
+        Write-Host "   cd `"$AgentDir`"; & `"$NodeBin`" agent-bundle.js --config config.json" -ForegroundColor Gray
+    }
     exit 1
 }
 
