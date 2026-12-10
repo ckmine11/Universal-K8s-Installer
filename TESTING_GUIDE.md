@@ -1,6 +1,6 @@
 # KubeEZ Testing Guide
 
-*Version 2.3.0 · November 2026.* What is tested, how to run it, how to write a new test, and how to check a release by hand.
+*Version 2.3.0 · December 2026.* What is tested, how to run it, how to write a new test, and how to check a release by hand.
 
 ---
 
@@ -8,8 +8,9 @@
 
 | Layer | Where | What it proves | Time |
 |---|---|---|---|
-| **Backend tests** | `backend/tests/*.test.js` (71 files, ~750 tests) | API gates for every role, services, safety rules — with fake clusters | ~45 s |
-| **Frontend build** | `frontend` (`npm run build`) | The console compiles (there are no frontend unit tests yet) | ~30 s |
+| **Backend tests** | `backend/tests/*.test.js` (~90 files, ~875 tests) | API gates for every role, services, safety rules — with fake clusters (and a real in-process SSH server for host keys and sudo) | ~2 min |
+| **Frontend tests** | `frontend/src/**/*.test.{js,jsx}` (Vitest + jsdom + Testing Library) | Components and helpers in a browser-like DOM: what a person sees and what is sent to the API | ~5 s |
+| **Frontend build** | `frontend` (`npm run build`) | The console compiles | ~30 s |
 | **Script syntax** | every `*.sh` under `backend/src/automation` and `tests` | `bash -n` parses each script | seconds |
 | **Upgrade-script scenarios** | `tests/upgrade-script/` | `upgrade-cluster.sh` on failure and happy paths (stubbed commands) | ~3 min |
 | **End-to-end** | `tests/e2e/e2e.sh` | Real kubeadm clusters in privileged systemd containers on 7 distros | 5–30 min each |
@@ -59,6 +60,19 @@ Services that run commands expose `_test.useConnect(fn)` (helmApps, gitops, prev
 5. **The audit trail** — the action is recorded with a useful detail.
 
 Example files to copy from: `delivery-next.test.js` (Git providers, Flux, previews, chat deploy), `delivery-guard.test.js` (cosign with a fake registry, risk, drift, cert-manager), `phase3.test.js` (deploy tokens, CVE gate), `helm-apps.test.js`.
+
+---
+
+## 2b. Frontend tests
+
+```bash
+cd frontend
+npm install
+npm test                                     # everything (vitest run)
+npx vitest src/components/SudoNotice.test.jsx  # one file, re-runs on save
+```
+
+Vitest reads `vite.config.js` (`test:` — jsdom, `src/test/setup.js` clears the DOM and browser storage after each test). Put a test next to what it tests (`Thing.jsx` → `Thing.test.jsx`). Test what a person sees and does — `render`, `screen.getByRole / getByText`, `fireEvent` — and what reaches the server: mock `apiFetch` with `vi.mock('../context/AuthContext', …)` and check the URL and body (`HostKeyChanged.test.jsx` is the example). Keep logic that decides what is sent in a plain function under `src/utils/` (`nodes.js`) so it can be tested without a page.
 
 ---
 

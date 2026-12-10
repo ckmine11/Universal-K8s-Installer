@@ -1,6 +1,6 @@
 # KubeEZ Setup Guide
 
-*Version 2.3.0 · November 2026.* How to run the KubeEZ server itself — for development, and in production. For using KubeEZ once it runs, see [USER_GUIDE.md](USER_GUIDE.md).
+*Version 2.3.0 · December 2026.* How to run the KubeEZ server itself — for development, and in production. For using KubeEZ once it runs, see [USER_GUIDE.md](USER_GUIDE.md).
 
 ---
 
@@ -40,7 +40,7 @@ openssl rand -hex 32        # paste the result as APP_SECRET in .env
 | Setting | Needed | What for |
 |---|---|---|
 | `APP_SECRET` | **strongly recommended** | Encrypts stored credentials and signs sessions (64 hex characters; at least 32, or production refuses to start). Keep it safe and never change it — stored secrets become unreadable. Without it KubeEZ generates `data/master.key` and uses that instead — then that file must be backed up with the data. |
-| `KUBEEZ_MODE` | yes | `selfhosted` or `saas` (the compose files default to `saas`). |
+| `KUBEEZ_MODE` | yes | `selfhosted` or `saas` (the compose files default to `saas`; `self-hosted` is read as `selfhosted`). Any other value stops the backend at start, so a typo cannot run a hosted server without its SaaS protections. |
 | `KUBEEZ_PUBLIC_URL` | production | The address people open (e.g. `https://kubeez.example.com`); used in alert, email and webhook links. |
 | `ALLOWED_ORIGINS` | sometimes | Extra browser origins allowed to call the API. |
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `EMAIL_FROM` | recommended | Password reset codes, invites, sign-up confirmation, email alerts. Gmail needs an App Password; for inbox delivery use your own domain with SPF, DKIM and DMARC. |

@@ -1,6 +1,6 @@
 # Contributing to KubeEZ
 
-*Version 2.3.0 · November 2026.* How to set up the code, the conventions the codebase follows, and what a change needs before it is merged.
+*Version 2.3.0 · December 2026.* How to set up the code, the conventions the codebase follows, and what a change needs before it is merged.
 
 Be respectful and constructive in issues and reviews. **Never post a vulnerability publicly** — report it privately to the maintainers.
 
@@ -81,8 +81,9 @@ Module maps and design notes: [IMPROVEMENTS.md](IMPROVEMENTS.md), [UI_ENHANCEMEN
 ## 4. Tests
 
 ```bash
-cd backend && npm test                 # must stay green (~750 tests)
-cd frontend && npm run build           # must build (there are no frontend unit tests yet)
+cd backend && npm test                 # must stay green (~875 tests)
+cd frontend && npm test                # Vitest component and helper tests — must stay green
+cd frontend && npm run build           # must build
 bash -n backend/src/automation/<script>.sh
 ```
 
@@ -100,14 +101,13 @@ A new feature's tests cover: input checks (400), every role and a namespace-limi
   docs: rewrite the setup guide for 2.3.0
   ```
 - One topic per pull request. Describe what changed, why, and how you tested it (including anything not tested on a real cluster).
-- CI must pass: script syntax, backend tests, frontend build, and the install / upgrade jobs that apply.
+- CI must pass: script syntax, backend tests, frontend tests and build, and the install / upgrade jobs that apply.
 
 ---
 
 ## 6. Where help is welcome
 
 - Running the newer features (GitOps actions, Helm apps, delivery, previews, chat deploy, signature gate, drift, certificates) against **real clusters** and reporting what breaks.
-- Frontend tests and a linter.
+- More frontend tests (pages and flows), and a linter.
 - A database store (PostgreSQL) instead of JSON files.
-- A Content-Security-Policy for the console.
-- Keyless (Fulcio / Rekor) cosign verification; Bitbucket Server; a newer Node.js runtime for the Gateway Agent.
+- Keyless (Fulcio / Rekor) cosign verification; Bitbucket Server; tests of the Gateway Agent installers on real macOS and Windows machines.

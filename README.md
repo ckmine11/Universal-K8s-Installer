@@ -28,7 +28,8 @@ Bring the clusters you already run (EKS, AKS, GKE, k3s, OpenShift…) too.
 | **GitOps** | Argo CD and Flux apps on one list: sync / health / drift, **Sync now**, alerts, **Explain with AI**; new **Argo CD or Flux apps** locked to one namespace; **promotions by pull request** on **GitHub, GitLab and Bitbucket**. |
 | **Security & insight** | **Trivy** vulnerabilities and misconfigurations per workload with new-CVE alerts; **cert-manager** certificates, issuers and stuck ACME challenges with **Renew now** and expiry alerts; **DORA** metrics (deploy frequency, change failure rate, recovery time, lead time); app metrics from Prometheus; **cost per app**; External Secrets status. |
 | **Day-2 operations** | **Hibernate / Wake** namespaces (also on a schedule), ephemeral **debug containers**, **canary rollouts** (Argo Rollouts promote / abort), **KEDA** autoscaling wizard. |
-| **Reach anything** | **Gateway Agent**: servers in private networks are managed through an outbound tunnel — no inbound firewall ports. |
+| **Reach anything** | **Gateway Agent**: servers in private networks are managed through an outbound tunnel — no inbound firewall ports. One-line installer for Linux, macOS and Windows (a service that survives reboots and crashes, with fallbacks when the service cannot start; works behind company networks that inspect HTTPS). |
+| **Safe SSH** | Each node's **SSH host key** is recorded on first use; a node that shows another key is refused before any password is sent (an admin trusts a reinstalled server's new key). For non-root logins KubeEZ asks before adding its sudo rule, sends the sudo password on stdin (never in a command line) and removes the rule when the cluster is deleted. |
 | **Teams** | Isolated workspaces with Admin / Operator / Viewer and **custom roles**, per-cluster, per-label and per-namespace access, **two-person approvals**, temporary access, access review CSV. Sign in with username or email, Google / GitHub, or **SSO (any OpenID Connect provider)**. |
 | **Features & plans** | Free runs one cluster for real (1 cluster, 5 nodes, 1 member; apps, GitOps, security, certificates and the add-ons they need). Pro adds alerts, deploy guards, pipelines, team features, backups and more clusters; **Pro and Enterprise include every feature**. New hosted workspaces get **14 days of Pro**. **Plan & usage** shows what a workspace can use; Pro sections on Free show an upgrade card. |
 
@@ -75,7 +76,7 @@ git pull && docker compose -f docker-compose.prod.yml up -d --build backend fron
 | Variable | Purpose |
 |---|---|
 | `APP_SECRET` | **Strongly recommended.** Encrypts stored credentials and signs sessions — 64 random hex characters. Keep it; changing it makes stored secrets unreadable. Without it a key is generated in `data/master.key`. |
-| `KUBEEZ_MODE` | `saas` (hosted, nodes through Gateway Agents) or `selfhosted` (direct SSH, license key). The compose files default to `saas`. |
+| `KUBEEZ_MODE` | `saas` (hosted, nodes through Gateway Agents) or `selfhosted` (direct SSH, license key; `self-hosted` works too). The compose files default to `saas`. Any other value stops the server at start — a mistyped SaaS server would otherwise run without its SaaS protections. |
 | `KUBEEZ_PUBLIC_URL` | Public address (e.g. `https://k8scluster.space`) — used in alert and email links. |
 | `ALLOWED_ORIGINS` | Extra browser origins allowed to call the API (the site's own address always is). |
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASS`, `EMAIL_FROM`, `EMAIL_REPLY_TO` | Email: password reset codes, welcome / invite emails, email alerts. Port 465 = TLS, 587 = STARTTLS. Gmail needs an App Password; for inbox delivery use your own domain via Brevo / Resend / SES with SPF, DKIM and DMARC. |
@@ -135,6 +136,7 @@ backend/
   src/automation/         Bash scripts: install, join, upgrade, etcd backup / restore, recovery, add-ons
   scripts/                make-superadmin.js, reset-password.js, license tools
   tests/                  node:test suites (npm test)
+frontend/src/**/*.test.*  Vitest component and helper tests (npm test in frontend/)
 tests/e2e/                end-to-end runs on real distros in Docker (install, upgrade, HA, restore, recovery, Velero, Explorer, agent)
 nginx/                    production reverse proxy
 ```
@@ -144,8 +146,9 @@ nginx/                    production reverse proxy
 ## Development & tests
 
 ```bash
-cd backend && npm install && npm test        # ~750 tests: API gates per role, auto-healing, backups, AI, delivery … (node:test)
-cd frontend && npm install && npm run dev    # console with hot reload on :5173 (API proxied to :3000)
+cd backend && npm install && npm test        # ~875 tests: API gates per role, auto-healing, backups, AI, delivery, SSH safety … (node:test)
+cd frontend && npm install && npm test       # Vitest: components and helpers in a browser-like DOM (jsdom)
+cd frontend && npm run dev                   # console with hot reload on :5173 (API proxied to :3000)
 bash tests/e2e/e2e.sh install ubuntu2204      # real kubeadm install in a systemd container (needs Docker, cgroups v2)
 bash tests/e2e/e2e.sh ha-vip ubuntu2204       # 3 control-planes + kube-vip failover
 ```

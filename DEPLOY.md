@@ -1,6 +1,6 @@
 # Deploying KubeEZ
 
-*Version 2.3.0 · November 2026.* Where to host the KubeEZ server and how to put it online. Configuration details: [SETUP.md](SETUP.md) · Docker details: [DOCKER_GUIDE.md](DOCKER_GUIDE.md).
+*Version 2.3.0 · December 2026.* Where to host the KubeEZ server and how to put it online. Configuration details: [SETUP.md](SETUP.md) · Docker details: [DOCKER_GUIDE.md](DOCKER_GUIDE.md).
 
 ---
 
@@ -75,6 +75,9 @@ curl -s http://localhost:8090/api/health            # {"status":"healthy",…}
 - [ ] **Backups** of the `kubeez-data` volume and `.env`, stored off the server ([DOCKER_GUIDE.md](DOCKER_GUIDE.md#6-data-and-backups)).
 - [ ] **Email** set up (`SMTP_*`) so password resets and alerts work.
 - [ ] Hosted edition: KubeEZ never opens SSH or webhooks from the server to private or internal addresses. Only if KubeEZ runs inside the same private network as the clusters, set `KUBEEZ_ALLOW_PRIVATE_SSH=true`.
+- [ ] **`KUBEEZ_MODE`** is exactly `saas` or `selfhosted`. Anything else stops the backend at start (a typo must not turn off the SaaS protections).
+- [ ] **SSH host keys** are trusted on first use (`known-hosts.json` in the data volume — back it up with the rest). If a node's key changes and you did not reinstall it, find out why before anyone clicks *Trust the new key* ([TROUBLESHOOTING.md](TROUBLESHOOTING.md#ssh-host-key-changed)).
+- [ ] **Scripts** that sign in to the API send `"returnToken": true`; the browser's session stays in an httpOnly cookie ([API.md](API.md)).
 
 ---
 
@@ -86,3 +89,7 @@ docker compose -f docker-compose.prod.yml up -d --build backend frontend
 ```
 
 Update when no install, upgrade or restore is running. Data in the volumes is kept. See [CHANGELOG.md](CHANGELOG.md).
+
+**After an update, reinstall your Gateway Agents** when the changelog mentions the agent (as the December 2026 update does): run each agent's install command again from **Gateway Agents** (same token, safe to repeat). A new agent checks SSH host keys on its side, passes sudo passwords on stdin, and trusts the certificates of the machine it runs on. Older agents keep working, without those protections — and they cannot set up sudo for non-root logins any more.
+
+On the first connection to each node after the December 2026 update, KubeEZ records the node's SSH host key.

@@ -1,6 +1,6 @@
 # 📡 KubeEZ API Documentation
 
-> **v2.3.0 (2026-11-02).** The console uses the REST API under `/api` with an httpOnly session cookie (an `Authorization: Bearer <token>` header also works). Every route checks the member's role, cluster and namespace access, the workspace's feature flags (403 `FEATURE_OFF`), its plan (402 `UPGRADE_REQUIRED`), two-person approval (428) and change freezes (423). The endpoint list further below is from an older version; the public endpoints for CI and chat are documented here.
+> **v2.3.0 (updated 2026-12-10).** The console uses the REST API under `/api` with an httpOnly session cookie. Scripts sign in with `"returnToken": true` and send `Authorization: Bearer <token>`. Every route checks the member's role, cluster and namespace access, the workspace's feature flags (403 `FEATURE_OFF`), its plan (402 `UPGRADE_REQUIRED`), two-person approval (428) and change freezes (423). The endpoint list further below is from an older version; the public endpoints for CI and chat are documented here.
 
 ## Deploy from CI — `/api/hooks` (a deploy token, no session)
 
@@ -111,39 +111,30 @@ Initiate a new Kubernetes cluster installation.
 ```json
 {
   "clusterName": "production-cluster",
-  "nodes": [
-    {
-      "hostname": "master-1",
-      "ip": "192.168.1.10",
-      "role": "master",
-      "sshUser": "root",
-      "sshPassword": "password",
-      "sshKey": "-----BEGIN RSA PRIVATE KEY-----\n..."
-    },
-    {
-      "hostname": "worker-1",
-      "ip": "192.168.1.11",
-      "role": "worker",
-      "sshUser": "root",
-      "sshPassword": "password"
-    }
+  "k8sVersion": "1.35.0",
+  "networkPlugin": "flannel",
+  "addons": { "explorer": true },
+  "controlPlaneVip": "192.168.1.50",
+  "masterNodes": [
+    { "ip": "192.168.1.10", "username": "root", "password": "…", "hostname": "master-1" }
   ],
-  "config": {
-    "kubernetesVersion": "1.28.0",
-    "podNetworkCIDR": "10.244.0.0/16",
-    "serviceCIDR": "10.96.0.0/12",
-    "networkPlugin": "calico"
-  }
+  "workerNodes": [
+    { "ip": "192.168.1.11", "username": "deploy", "sshKey": "-----BEGIN OPENSSH PRIVATE KEY-----\n…", "sudoSetup": false }
+  ]
 }
 ```
+
+- A node logs in with `password` or `sshKey`. `port` is optional (default 22).
+- `controlPlaneVip` only with two or more `masterNodes` (HA).
+- **Non-root logins**: KubeEZ adds `/etc/sudoers.d/kubeez-<user>` (sudo without a password, the password sent on sudo's input) and removes it when the cluster is deleted. `"sudoSetup": false` on a node: KubeEZ writes nothing there — set sudo up yourself ([SUDO_SETUP.md](SUDO_SETUP.md)).
+- Every node's SSH host key is checked: a node whose key changed is refused before any login (see Node checks below).
 
 **Response:**
 ```json
 {
-  "success": true,
-  "clusterId": "cluster-uuid",
-  "message": "Installation started",
-  "status": "installing"
+  "installationId": "uuid",
+  "message": "Installation started successfully",
+  "status": "pending"
 }
 ```
 
@@ -307,6 +298,36 @@ Check installation status of an add-on.
   }
 }
 ```
+
+---
+
+## 🖥️ Node checks and SSH host keys
+
+### Check a node
+**POST** `/nodes/verify` · **POST** `/nodes/verify-batch` (`{ "nodes": [...] }`)
+
+🔒 **Requires Authentication**
+
+`{ "ip", "port"?, "username", "password" | "sshKey" }` → the pre-flight checks (OS, CPU, memory, ports, sudo). The first connection to a node records its **SSH host key** (per workspace, address and port). When the node later shows another key, nothing is sent to it and the answer carries:
+
+```json
+{
+  "ip": "192.168.1.10",
+  "status": "unreachable",
+  "reachable": false,
+  "errors": ["SSH connection failed: The SSH host key of 192.168.1.10 has changed (…). KubeEZ did not send the password or key. …"],
+  "hostKeyChanged": { "ip": "192.168.1.10", "port": 22, "known": "SHA256:…", "seen": "SHA256:…" }
+}
+```
+
+Any other call that reaches the node fails the same way (`HOST_KEY_CHANGED`, HTTP 409 where it answers directly).
+
+### Trust a node's new host key
+**POST** `/nodes/host-keys/forget`
+
+🔒 **Workspace admins** (403 otherwise)
+
+`{ "ip": "192.168.1.10", "port": 22 }` → `{ "ok": true, "forgot": true }`. KubeEZ forgets the recorded key; the next connection records the key the node shows. Only for a node you reinstalled — otherwise the change may be someone intercepting the connection. Recorded in the audit trail (`node.host_key_reset`).
 
 ---
 

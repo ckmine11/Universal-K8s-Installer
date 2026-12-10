@@ -178,7 +178,7 @@ export default function Docs() {
     const showServerSetup = isAdmin && mode && mode !== 'saas'
 
     useEffect(() => {
-        fetch('/api/config').then(r => r.ok ? r.json() : {}).then(c => setMode(c.mode || 'self-hosted')).catch(() => setMode(null))
+        fetch('/api/config').then(r => r.ok ? r.json() : {}).then(c => setMode(c.mode || 'selfhosted')).catch(() => setMode(null))
     }, [])
 
     const nav = useMemo(() => {
@@ -355,7 +355,7 @@ export default function Docs() {
                             ['Disk', '20 GB or more; upgrades need 2 GB free on /var.'],
                             ['Internet', 'Outbound HTTPS to download Kubernetes and container images.'],
                             ['Between servers', 'The servers must reach each other (ports 6443, 10250 and 30000–32767).'],
-                            ['Login', 'root, or a user with sudo, over SSH (port 22).']
+                            ['Login', 'root, or a user with sudo, over SSH (port 22). For a user other than root, KubeEZ asks before it adds a sudo rule (see Deploy a Cluster).']
                         ]} />
                         <Note>If KubeEZ says <B>SSH connection refused</B>, the server has no SSH service. On Ubuntu / Debian run:</Note>
                         <Code>{"sudo apt-get update && sudo apt-get install -y openssh-server && sudo systemctl enable --now ssh && { command -v ufw >/dev/null && sudo ufw allow ssh || true; }"}</Code>
@@ -370,12 +370,17 @@ export default function Docs() {
                         ]} />
                         <Table head={['Situation', 'What happens']} rows={[
                             ['Network drop or restart', 'The agent reconnects by itself and runs as a service, so it comes back after a reboot.'],
+                            ['Windows with a work (Microsoft Entra ID) account', 'Windows does not let the agent start at boot for that account; the installer starts it when you log in instead. Run the installer in a normal PowerShell.'],
+                            ['A company network that inspects HTTPS', 'The agent trusts the certificates the computer trusts, so it connects. If you can, ask IT to exempt KubeEZ: inspection can read what the agent carries.'],
+                            ['The installer says the agent did not start', 'It shows the agent’s last log lines, or the command to start it by hand and see the error.'],
+                            ['After a KubeEZ update', 'Run the install command again (same token): a new agent checks the servers’ SSH host keys and passes sudo passwords safely.'],
                             ['Agent offline', 'You get an alert, and another one when it is back. Its clusters show as unreachable meanwhile.'],
                             ['Agent removed from the machine', <>Gateway agents → the agent → <B>Install / Reconnect</B> shows the same command again. Running it twice is safe.</>],
                             ['Agent deleted in KubeEZ', 'Its token stops working and the agent stops.']
                         ]} />
-                        <P>Check the agent on Linux:</P>
-                        <Code>{"sudo systemctl status kubeez-agent\njournalctl -u kubeez-agent -f"}</Code>
+                        <P>Check the agent on Linux, macOS and Windows:</P>
+                        <Code>{"sudo systemctl status kubeez-agent && journalctl -u kubeez-agent -f      # Linux (with sudo)\ntail -f ~/.kubeez-agent/agent.log                                          # macOS, Linux without systemd\nGet-Content \"$HOME\\.kubeez-agent\\agent.log\" -Tail 50 -Wait                 # Windows PowerShell"}</Code>
+                        <Note>The install command contains the agent's token — treat it like a password. If it leaks, generate a new token and remove the old agent.</Note>
                         <Note kind="tip">Self-hosted KubeEZ on the same network as your servers connects to them directly. You only need the agent for servers it cannot reach.</Note>
                     </Section>
 
@@ -384,12 +389,15 @@ export default function Docs() {
                         <Steps items={[
                             <>Click <B>Deploy new cluster</B> in the sidebar (or <B>New cluster</B> in the top bar).</>,
                             'Add the control-plane and worker servers: IP, SSH user and password or key. KubeEZ checks each one: connection, OS, CPU, memory and ports.',
+                            <>For a user other than root, tick or untick <B>Let KubeEZ set up sudo</B>: KubeEZ adds <C>/etc/sudoers.d/kubeez-&lt;user&gt;</C> (sudo without a password), sends your password to sudo on its input — never in a command line — and removes the rule when you delete the cluster. Unticked, you set sudo up yourself.</>,
                             'Pick the Kubernetes version (1.27 – 1.37) and the network plugin (Flannel or Calico).',
                             <>Choose add-ons. <B>Nginx Ingress</B> and the <B>KubeEZ Explorer</B> are selected for you; press <B>Customize</B> on an add-on to change its settings first.</>,
                             'Review and start. Each step streams a live log. If something fails, you see why, with Auto-Fix & Resume where possible.'
                         ]} />
                         <H4>High availability</H4>
                         <P>With 2 or more control-planes, enter a <B>virtual IP</B>: a free address in their network. One control-plane holds it, and another takes it over within seconds if that server dies. kubectl, workers and KubeEZ all use the virtual IP.</P>
+                        <H4>The server's identity (SSH host key)</H4>
+                        <P>The first check records each server's SSH host key. If a server later shows a different key, KubeEZ stops <B>before</B> it sends your password and shows both keys. Reinstalled the server? An admin clicks <B>Trust the new key</B> (it is in the audit trail). If you did not, do not trust it — someone may be intercepting the connection.</P>
                         <Note>Use <B>3 control-planes</B> for real high availability: the cluster keeps running while 2 of 3 are up. With 2, losing either one stops the cluster API. The virtual IP must be unused, outside your DHCP range, and in the same network as the control-planes.</Note>
                     </Section>
 
@@ -475,6 +483,7 @@ export default function Docs() {
 
                     <Section id="remove" Icon={X} color="text-rose-400" title="Remove a Cluster"
                         intro="On Clusters, open the ⋯ menu on the cluster's card and click Remove. This removes the cluster from KubeEZ only. The cluster keeps running on your servers, and you can still use it with kubectl.">
+                        <P>KubeEZ also deletes what it kept about the cluster (incidents, environments, previews, schedules, freezes, reports, security and backup settings), forgets its servers' SSH host keys, and — in the background — removes the sudo rule it added for a non-root login (<C>/etc/sudoers.d/kubeez-&lt;user&gt;</C>). A server used by another cluster of the workspace keeps both. A server KubeEZ cannot reach keeps its rule; remove it with <C>sudo rm /etc/sudoers.d/kubeez-&lt;user&gt;</C>.</P>
                     </Section>
 
                     {/* ── Add-ons ─────────────────────────────────────── */}
@@ -1087,6 +1096,8 @@ curl -fsS -X DELETE https://<your-kubeez>/api/hooks/preview -H "Authorization: B
                         <Table head={['', '']} rows={[
                             ['Your credentials', 'Server passwords and keys, alert tokens and storage keys are stored encrypted and never shown again after saving.'],
                             ['Network', 'The Gateway Agent connects out over an encrypted connection; you open no ports. The Explorer is reached only through KubeEZ.'],
+                            ['Servers', 'Each server’s SSH host key is checked before any password is sent. Sudo passwords go to sudo on its input, never in a command line; the sudo rule KubeEZ adds is removed with the cluster.'],
+                            ['Sessions', 'Your sign-in lives in a cookie page scripts cannot read; it is never handed to the page.'],
                             ['Access', 'Roles per workspace; viewers never see secrets; terminal access is time-limited and recorded.'],
                             ['Accountability', 'An audit trail of every change and sign-in, protected against edits, kept 400 days.'],
                             ['Backups', 'Offsite backups are encrypted with a key you hold.']
@@ -1122,6 +1133,10 @@ curl -fsS -X DELETE https://<your-kubeez>/api/hooks/preview -H "Authorization: B
                         <Table head={['You see', 'What to do']} rows={[
                             ['SSH connection refused', <>The server has no SSH service. Run the one-line fix under <button onClick={() => go('requirements')} className="text-blue-400 hover:underline">Server Requirements</button>.</>],
                             ['Gateway Agent offline', 'Check the machine is on and online, then run the install command again from Gateway agents.'],
+                            ['Agent log: "unable to get local issuer certificate"', 'The network inspects HTTPS. Run the install command again (the agent then trusts the computer’s certificates), or ask IT to exempt KubeEZ.'],
+                            ['"The server\'s identity changed"', 'Reinstalled the server? An admin clicks Trust the new key. Otherwise do not — check the network first.'],
+                            ['"… you chose to set that up yourself" (sudo)', 'Run the command from the message on that server, or tick Let KubeEZ set up sudo in the wizard.'],
+                            ['"This Gateway Agent is too old …"', 'Run the agent’s install command again (same token).'],
                             ['Install stopped midway', 'Click Resume Installation. Finished steps are skipped.'],
                             ['Add-on Failing or Starting for long', 'Add-ons → Manage & logs → Logs shows why (image pull, storage pending, crash). Fix it, then Repair.'],
                             ['"… did not become ready — the pod says: …"', 'The end of the message is the add-on’s own error (from its pod log or events). Fix that (a setting, storage, resources) in the add-on’s Settings and install again; the previous working version was put back meanwhile.'],

@@ -1,6 +1,6 @@
 # KubeEZ User Guide
 
-*Version 2.3.0 · November 2026.* This guide walks through KubeEZ task by task. The same guide, with search, is built into the console under **Help → Docs**.
+*Version 2.3.0 · December 2026.* This guide walks through KubeEZ task by task. The same guide, with search, is built into the console under **Help → Docs**.
 
 ---
 
@@ -67,12 +67,20 @@ Press **Ctrl + K** (**⌘K** on a Mac) anywhere to jump to a cluster, a page or 
 | Network | Outbound HTTPS; servers reach each other on 6443, 10250 and 30000–32767 |
 | Login | root or a sudo user over SSH (port 22) |
 
-On the hosted edition, servers in a private network are reached through a **Gateway Agent**: Add & connect → Gateway agents → **Generate Token** → run the one-line installer on any machine in that network. It connects out, so you open no firewall ports.
+On the hosted edition, servers in a private network are reached through a **Gateway Agent**: Add & connect → Gateway agents → **Generate Token** → run the one-line installer on any machine in that network (Linux, macOS or Windows). It connects out, so you open no firewall ports.
+
+- **Linux:** a systemd service (with `sudo`: starts at boot; without: a user service), otherwise a background process with a cron watchdog. **macOS:** a launchd agent, with the same fallback. **Windows:** a scheduled task — run as Administrator it starts at boot; for a Microsoft Entra ID (work) account Windows does not allow that, and the installer starts it at login instead. Run it in a normal PowerShell to start at login.
+- The installer only says **SUCCESS** when the agent is still running a few seconds later; otherwise it shows the agent's log, or the command to run it by hand and see why.
+- On a company network that inspects HTTPS, the agent trusts the certificates the computer trusts. Ask IT to exempt the KubeEZ address if you can: inspection can read what the agent carries.
+- Running the command again is safe (it replaces the agent, same token). Do it after a KubeEZ update that changes the agent.
+- Treat the install command like a password: it contains the agent's token. If it leaks, generate a new token and remove the old agent.
 
 ### Deploy
 
 1. **Deploy new cluster** in the sidebar.
 2. Add control-plane and worker servers (IP, SSH user, password or key — you can import a key file). KubeEZ checks each one: connection, OS, CPU, memory, ports.
+   - **SSH host key:** the first check records each server's identity. If a server later shows another key, KubeEZ stops before sending your password and shows both keys. Reinstalled it? An admin clicks **Trust the new key**. If not, check the network first — someone may be intercepting.
+   - **A login other than root:** the wizard asks **Let KubeEZ set up sudo for &lt;user&gt;**. KubeEZ then adds `/etc/sudoers.d/kubeez-<user>` (sudo without a password), using your password on sudo's input — never in a command line — and removes it when you delete the cluster. Untick it to set sudo up yourself ([SUDO_SETUP.md](SUDO_SETUP.md)).
 3. Pick the Kubernetes version (1.27 – 1.37) and the network plugin (Flannel or Calico).
 4. Choose add-ons. Nginx Ingress and the KubeEZ Explorer are selected for you; **Customize** changes an add-on's settings before install.
 5. Review and start. If a step fails, the screen says why, with **Auto-Fix & Resume** where possible.
@@ -391,6 +399,9 @@ Which features exist is decided for the whole server (by whoever runs it); your 
 |---|---|
 | SSH connection refused | Install and start `openssh-server` on that server. |
 | Gateway Agent offline | Check the machine is up; run the install command again. |
+| Agent log: "unable to get local issuer certificate" | The network inspects HTTPS: run the install command again (the agent then trusts the computer's certificates), or ask IT to exempt KubeEZ. |
+| "The server's identity changed" (SSH host key) | Reinstalled server: an admin clicks **Trust the new key**. Otherwise do not — check the network. |
+| "… you chose to set that up yourself" (sudo) | Run the command from the message on that server, or tick **Let KubeEZ set up sudo**. |
 | Install stopped midway | **Resume installation**. |
 | Add-on failing | Add-ons → Manage & logs → Logs, fix, then **Repair**. |
 | "… did not become ready — the pod says: …" | The end is the add-on's own error; fix it in the add-on's Settings and install again (the previous version was put back). |

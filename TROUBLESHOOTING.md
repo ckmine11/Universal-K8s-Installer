@@ -1,6 +1,6 @@
 # KubeEZ Troubleshooting
 
-*Version 2.3.0 · November 2026.* When something fails, KubeEZ shows the reason and a fix on screen, and the job log has the details. This page collects the common cases and where to look. The console's own version is under **Help → Docs → Troubleshooting**.
+*Version 2.3.0 · December 2026.* When something fails, KubeEZ shows the reason and a fix on screen, and the job log has the details. This page collects the common cases and where to look. The console's own version is under **Help → Docs → Troubleshooting**.
 
 ---
 
@@ -25,6 +25,8 @@
 | Console shows "Bad gateway" or a Cloudflare error page | The backend is down or still starting | `docker compose ps` (wait for `healthy`, up to ~40 s) and the backend log. |
 | Sign-in works, then you are signed out at once | Browser blocks the cookie, or the site is opened over plain HTTP in production | Use the https address in `KUBEEZ_PUBLIC_URL`; add other addresses to `ALLOWED_ORIGINS`. |
 | A setting in `.env` has no effect | The compose file passes only the variables it lists | Check the name in `docker-compose.prod.yml`, then `up -d backend`. |
+| Backend does not start; log says `KUBEEZ_MODE="…" is not a mode` | A value KubeEZ does not know (a typo such as `sass`) — it refuses to guess, because a mistyped SaaS server would run without its SaaS protections | `KUBEEZ_MODE=saas` or `KUBEEZ_MODE=selfhosted` (`self-hosted` works too), then `up -d backend`. |
+| A script that signs in gets no `token` | Since December 2026 the session token is in the answer only when asked for — the browser uses the httpOnly cookie | Add `"returnToken": true` to the sign-in request (see [API.md](API.md)). |
 | Stored passwords "cannot be decrypted" after a move | `APP_SECRET` (or `data/master.key`) changed | Restore the old secret / key file — data encrypted with it cannot be read otherwise. |
 | No password-reset emails | Email not set up | Set `SMTP_*` (Gmail needs an App Password); meanwhile an admin resets passwords under Team & Roles, or `node scripts/reset-password.js <user> <password>` in the backend container. |
 
@@ -37,9 +39,23 @@
 | **SSH Connection Refused on `<ip>:22`** | The server has no SSH service (the message shows the exact line). Ubuntu / Debian: `sudo apt-get update && sudo apt-get install -y openssh-server && sudo systemctl enable --now ssh && { command -v ufw >/dev/null && sudo ufw allow ssh \|\| true; }` · Rocky / Alma / RHEL / Fedora: `sudo dnf install -y openssh-server && sudo systemctl enable --now sshd && { command -v firewall-cmd >/dev/null && sudo firewall-cmd --permanent --add-service=ssh && sudo firewall-cmd --reload \|\| true; }` |
 | **SSH Handshake Timeout** | Wrong IP, or a firewall drops port 22 — check the IP and the cloud security group / host firewall. |
 | Authentication failed | Wrong user, password or key; with a key, paste the **private** key (or import the `.pem` file). |
-| `sudo: a password is required` / "Cannot configure passwordless sudo" | See [SUDO_SETUP.md](SUDO_SETUP.md), or connect as root. |
+| `sudo: a password is required` / "Cannot configure passwordless sudo" / "you chose to set that up yourself" | See [SUDO_SETUP.md](SUDO_SETUP.md), or connect as root. |
+| **The SSH host key of … has changed** (node check: *The server's identity changed*) | See [SSH host key changed](#ssh-host-key-changed) below. |
 | Hosted KubeEZ refuses a private address (10.x, 192.168.x…) | Expected: private servers are reached through a **Gateway Agent** in their network. |
 | Gateway Agent **offline** | The machine is off or offline. On Linux: `sudo systemctl status kubeez-agent` and `journalctl -u kubeez-agent -f`. Run the install command again from Gateway Agents (safe to repeat). |
+| Agent log: `Connection error: unable to get local issuer certificate` (or `self-signed certificate in certificate chain`), over and over | The network inspects HTTPS (a company proxy or firewall re-signs certificates with its own CA). The computer trusts that CA; an agent installed before December 2026 did not | Run the install command again: the agent now trusts what the computer trusts (`--use-system-ca`). Or ask IT to let the KubeEZ address through without inspection — inspection can read what the agent carries, SSH passwords included. |
+| Windows installer: "The task to start at boot did not run (result 0x41303 …)" | A Microsoft Entra ID (Azure AD) account: Windows does not run a boot task without a password for it | Nothing to do — the installer starts the agent at login instead. It runs while you are signed in. |
+| Installer: "ERROR: the agent did not start" | The agent exited at once | The installer prints the agent's last log lines, or (when it never ran) the command to start it by hand in the same window and see the error. |
+| "This Gateway Agent is too old …" | The agent predates host-key checks and safe sudo passwords | Reinstall it from Gateway Agents (same token). |
+
+### SSH host key changed
+
+On the first connection KubeEZ records each node's SSH **host key** (its identity), per workspace, address and port. When the same address later shows another key, KubeEZ **stops before it sends any password or key** and shows both fingerprints.
+
+- **You reinstalled the server** (or replaced it at the same address): an admin clicks **Trust the new key** in the node check (Admins only; it is in the audit trail as `node.host_key_reset`). The check runs again and records the new key. The API is `POST /api/nodes/host-keys/forget` with `{ "ip", "port" }`.
+- **You did not**: do not trust it. Someone may be intercepting the connection (another machine answering on that IP, a compromised router). Check the server's real fingerprint on its console: `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub`.
+
+Deleting a cluster forgets its nodes' keys (unless another cluster of the workspace uses the same node). Gateway Agents check the key on their side too — an agent installed before December 2026 does not, until it is reinstalled.
 
 ---
 
