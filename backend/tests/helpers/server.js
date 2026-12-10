@@ -62,8 +62,12 @@ export async function startServer(extraEnv = {}) {
 }
 
 // Small JSON client: api(server)(method, path, token?, body?) → { status, data }
+// It works like a script (Bearer header), so it asks the sign-in answers for the
+// session token ("returnToken"); the browser gets it only as an httpOnly cookie.
+const SIGN_IN = /^\/api\/auth\/(login|setup|register|verify-email|change-password)$/
 export function client(server) {
     return async (method, p, token, body) => {
+        if (SIGN_IN.test(p) && body && typeof body === 'object' && !('returnToken' in body)) body = { ...body, returnToken: true }
         const r = await fetch(server.url + p, {
             method,
             headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },

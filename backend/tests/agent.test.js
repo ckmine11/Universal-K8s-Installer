@@ -43,7 +43,7 @@ const api = async (method, p, token, body) => {
     const r = await fetch(URL + p, { method, headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` }, body: body ? JSON.stringify(body) : undefined })
     return { status: r.status, data: await r.json().catch(() => null) }
 }
-const register = async (u) => (await api('POST', '/api/auth/register', null, { username: u, password: 'secret123', email: `${u}@example.com` })).data
+const register = async (u) => (await api('POST', '/api/auth/register', null, { username: u, password: 'secret123', email: `${u}@example.com`, returnToken: true })).data
 const statusOf = async (agentId) => (await api('GET', '/api/agent/list', admin.token)).data.find(a => a.agentId === agentId)?.status
 async function waitStatus(agentId, want, ms = 15000) {
     for (let t = 0; t < ms; t += 250) { if (await statusOf(agentId) === want) return true; await sleep(250) }

@@ -30,7 +30,7 @@ const api = async (method, p, token, body) => {
     const r = await go().catch(() => sleep(500).then(go))
     return { status: r.status, data: await r.json().catch(() => null) }
 }
-const admin = (await api('POST', '/api/auth/register', null, { username: 'hcadmin', password: 'secret12345', email: 'hc@example.com' })).data
+const admin = (await api('POST', '/api/auth/register', null, { username: 'hcadmin', password: 'secret12345', email: 'hc@example.com', returnToken: true })).data
 const status = async (id) => (await api('GET', '/api/agent/list', admin.token)).data.find(a => a.agentId === id)?.status
 async function waitOnline(id, secs = 60) { for (let i = 0; i < secs * 2; i++) { if (await status(id) === 'online') return true; await sleep(500) } return false }
 

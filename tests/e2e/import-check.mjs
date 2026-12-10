@@ -24,7 +24,7 @@ const api = async (method, path, body, extra = {}) => { const r = await fetchRet
 const kubectlHere = (cmd) => { const r = spawnSync('docker', ['run', '--rm', '--network', NET, '-v', `${KUBECONFIG}:/root/.kube/config:ro`, 'alpine/k8s:1.31.4', 'sh', '-c', cmd], { encoding: 'utf8', env }); return { code: r.status, out: (r.stdout || '') + (r.stderr || '') } }
 const waitFor = async (fn, secs = 180) => { for (let i = 0; i < secs / 3; i++) { const v = await fn(); if (v) return v; await sleep(3000) } return null }
 
-const setup = await (await fetch(`${B}/api/auth/setup`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ username: 'e2eboss', password: 'e2e-secret-123', email: 'e2eboss@example.com' }) })).json()
+const setup = await (await fetch(`${B}/api/auth/setup`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ username: 'e2eboss', password: 'e2e-secret-123', email: 'e2eboss@example.com', returnToken: true }) })).json()
 TOK = setup.token
 ok(TOK, 'admin set up')
 

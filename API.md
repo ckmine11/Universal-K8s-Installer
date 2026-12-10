@@ -35,7 +35,7 @@ http://localhost:3000/api
 ```
 
 ## Authentication
-Most endpoints require JWT authentication. Include the token in the Authorization header:
+Most endpoints require JWT authentication. The browser gets the session as an httpOnly cookie. A script signs in with `"returnToken": true` (see Login) and sends the token in the Authorization header:
 ```
 Authorization: Bearer <your-jwt-token>
 ```
@@ -72,13 +72,14 @@ Create a new user account.
 ### Login
 **POST** `/auth/login`
 
-Authenticate and receive JWT token.
+Authenticate. The session is set as an httpOnly cookie; the token is in the answer only when the request asks for it with `"returnToken": true` (for scripts — a page script cannot read the cookie, so the token stays out of reach of an injected script). The same holds for `/auth/setup`, `/auth/register`, `/auth/verify-email` and `/auth/change-password`.
 
 **Request Body:**
 ```json
 {
   "username": "admin",
-  "password": "securepassword123"
+  "password": "securepassword123",
+  "returnToken": true
 }
 ```
 
@@ -461,7 +462,8 @@ const loginResponse = await fetch('http://localhost:3000/api/auth/login', {
   headers: { 'Content-Type': 'application/json' },
   body: JSON.stringify({
     username: 'admin',
-    password: 'password123'
+    password: 'password123',
+    returnToken: true   // a script needs the token; the browser uses the cookie
   })
 });
 const { token } = await loginResponse.json();

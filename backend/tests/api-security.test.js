@@ -171,3 +171,32 @@ test('passwords never appear in request logs', async () => {
     const logs = srv.logs()
     assert.ok(!logs.includes('NEWSECRETxyz') && !logs.includes('secret123'))
 })
+
+test('sign-in answers: the browser gets the session only as an httpOnly cookie; a script asks for the token', async () => {
+    // the browser (no returnToken): cookie yes, token in the body no
+    const r = await fetch(srv.url + '/api/auth/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ username: 'root', password: 'secret123' }) })
+    const body = await r.json()
+    assert.equal(r.status, 200)
+    assert.equal(body.token, undefined, 'no token in the body')
+    assert.equal(body.user.username, 'root')
+    const cookie = r.headers.get('set-cookie') || ''
+    assert.match(cookie, /token=[^;]+/); assert.match(cookie, /HttpOnly/i)
+    // the cookie alone is the session
+    const me = await fetch(srv.url + '/api/auth/me', { headers: { Cookie: cookie.split(';')[0] } })
+    assert.equal(me.status, 200)
+
+    // only a strict true asks for it
+    const loose = await fetch(srv.url + '/api/auth/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ username: 'root', password: 'secret123', returnToken: 'yes' }) })
+    assert.equal((await loose.json()).token, undefined)
+
+    // a script: { returnToken: true } → the token, which works as a Bearer header
+    const s = await fetch(srv.url + '/api/auth/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ username: 'root', password: 'secret123', returnToken: true }) })
+    const { token } = await s.json()
+    assert.ok(token)
+    assert.equal((await api('GET', '/api/auth/me', token)).status, 200)
+
+    // registering from the browser: no token either
+    const reg = await fetch(srv.url + '/api/auth/register', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ username: 'cookiecarl', password: 'secret123', email: 'cookiecarl@example.com' }) })
+    const regBody = await reg.json()
+    if (reg.status === 200 || reg.status === 201) assert.equal(regBody.token, undefined)
+})

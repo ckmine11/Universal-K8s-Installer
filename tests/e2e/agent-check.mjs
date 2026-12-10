@@ -33,7 +33,7 @@ const api = async (method, p, token, body) => {
     const r = await go().catch(() => sleep(500).then(go))
     return { status: r.status, data: await r.json().catch(() => null) }
 }
-const admin = (await api('POST', '/api/auth/register', null, { username: 'e2eadmin', password: 'secret123', email: 'e2e@example.com' })).data
+const admin = (await api('POST', '/api/auth/register', null, { username: 'e2eadmin', password: 'secret123', email: 'e2e@example.com', returnToken: true })).data
 const status = async (id) => (await api('GET', '/api/agent/list', admin.token)).data.find(a => a.agentId === id)?.status
 async function waitOnline(id, secs = 60) { for (let i = 0; i < secs * 2; i++) { if (await status(id) === 'online') return true; await sleep(500) } return false }
 const agentPids = (dir = '/root/.kubeez-agent') => dx(`pgrep -f '${dir}/[a]gent-bundle.js' | wc -l`).out

@@ -11,6 +11,7 @@ import { scheduleOrg } from '../services/namespaceAccess.js'
 import bcrypt from 'bcryptjs'
 import { passwordProblem } from '../utils/passwordPolicy.js'
 import { memberAddedEmail, sendAccountEmailLater } from '../utils/accountEmails.js'
+import { sessionTokenBody } from '../utils/sessionToken.js'
 
 const router = express.Router()
 
@@ -91,7 +92,7 @@ router.post('/auth/change-password', requireAuth, async (req, res) => {
             sameSite: 'strict',
             maxAge: 24 * 60 * 60 * 1000
         })
-        res.json({ success: true, message: 'Password changed — other sessions were logged out', token })
+        res.json({ success: true, message: 'Password changed — other sessions were logged out', ...sessionTokenBody(req, token) })
     } catch (err) {
         console.error('Password change error:', err)
         res.status(500).json({ error: err.message })
