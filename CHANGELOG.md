@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed — Gateway Agent behind a network that inspects HTTPS
+- A company proxy or firewall that inspects HTTPS re-signs KubeEZ's certificate with its own CA. The computer trusts that CA, Node's built-in list does not: the agent never connected ("unable to get local issuer certificate", over and over). The installers now start Node with `--use-system-ca` (when the Node release knows it, 22.15 or newer) — the agent trusts what the computer trusts.
+- The agent's log says what such an error means (the network inspects HTTPS; install the agent again, or ask IT to exempt the KubeEZ address).
+- "…" in the agent's log read as "ΓÇª" in Windows PowerShell; it is "..." now.
+
 ### Fixed — Gateway Agent installers: a service that never starts the agent falls back instead of failing
 - **Windows**: run as Administrator, the installer made a task "at boot" that logs on without a password (S4U). Windows never runs such a task for a Microsoft Entra ID (Azure AD) account — the install ended with "the agent did not start" and an empty log. It now falls back to a task at login, then a login entry, and says why. A login entry left by an earlier install is removed when the task runs (it started a second copy).
 - **Linux / macOS**: a service that was set up but did not start the agent (launchd from an SSH session without a desktop login, a systemd unit that does not come up) ended the install with an error; it is taken away again and the agent runs in the background with a cron watchdog.

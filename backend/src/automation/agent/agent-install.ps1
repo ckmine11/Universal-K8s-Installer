@@ -49,6 +49,12 @@ if (-not $NodeBin) {
     }
 }
 
+# Trust the certificates Windows trusts too: a company network that inspects HTTPS re-signs
+# KubeEZ's certificate with its own CA, which Node's built-in list does not have
+# (Node >= 22.15; an older one does not know the option and keeps its own list)
+$NodeFlags = ''
+try { & $NodeBin --use-system-ca -e 0 2>$null; if ($LASTEXITCODE -eq 0) { $NodeFlags = '--use-system-ca' } } catch { }
+
 # -- Stop any earlier copy (re-install / upgrade) -----------------------------
 Stop-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
 Get-CimInstance Win32_Process -ErrorAction SilentlyContinue |
@@ -68,7 +74,7 @@ Set-Content -Path (Join-Path $AgentDir 'package.json') -Value '{"type":"commonjs
 $Runner = @"
 Set-Location '$AgentDir'
 while (`$true) {
-    & '$NodeBin' agent-bundle.js --config config.json *>> agent.log
+    & '$NodeBin' $NodeFlags agent-bundle.js --config config.json *>> agent.log
     if (`$LASTEXITCODE -eq 78) { break }
     Start-Sleep -Seconds 5
 }
@@ -151,7 +157,7 @@ if (-not $running) {
     if ((Test-Path $log) -and (Get-Item $log).Length -gt 0) { Say 'Last log lines:' 'Red'; Get-Content $log -Tail 15 }
     else {
         Say 'It wrote no log - it never ran. Try it in this window to see why:' 'Yellow'
-        Write-Host "   cd `"$AgentDir`"; & `"$NodeBin`" agent-bundle.js --config config.json" -ForegroundColor Gray
+        Write-Host "   cd `"$AgentDir`"; & `"$NodeBin`" $NodeFlags agent-bundle.js --config config.json" -ForegroundColor Gray
     }
     exit 1
 }

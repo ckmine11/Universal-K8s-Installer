@@ -72,7 +72,11 @@ mv -f agent-bundle.js.new agent-bundle.js
 echo '{"type":"commonjs"}' > package.json
 json() { printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g'; }
 ( umask 077; printf '{"token":"%s","agentId":"%s","server":"%s","allowInsecure":%s}\n' "$(json "$TOKEN")" "$(json "$AGENT_ID")" "$(json "$SERVER")" "$INSECURE" > config.json )
-RUN_ARGS="$AGENT_DIR/agent-bundle.js --config $AGENT_DIR/config.json"
+# Trust the system's certificates too: a company network that inspects HTTPS re-signs
+# KubeEZ's certificate with its own CA, which Node's built-in list does not have
+# (Node >= 22.15; an older one does not know the option and keeps its own list)
+NODE_FLAGS=""; "$NODE_BIN" --use-system-ca -e 0 >/dev/null 2>&1 && NODE_FLAGS="--use-system-ca"
+RUN_ARGS="${NODE_FLAGS:+$NODE_FLAGS }$AGENT_DIR/agent-bundle.js --config $AGENT_DIR/config.json"
 
 # ── Stop any earlier copy (re-install / upgrade) ─────────────────────────────
 SUDO=""
@@ -97,7 +101,7 @@ if [ "$(uname -s)" = Darwin ]; then
 <plist version="1.0"><dict>
   <key>Label</key><string>com.kubeez.agent</string>
   <key>ProgramArguments</key><array>
-    <string>$NODE_BIN</string><string>$AGENT_DIR/agent-bundle.js</string>
+    <string>$NODE_BIN</string>${NODE_FLAGS:+<string>$NODE_FLAGS</string>}<string>$AGENT_DIR/agent-bundle.js</string>
     <string>--config</string><string>$AGENT_DIR/config.json</string>
   </array>
   <key>RunAtLoad</key><true/>

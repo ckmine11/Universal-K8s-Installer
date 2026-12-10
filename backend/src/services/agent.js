@@ -287,8 +287,14 @@ function connect() {
         setTimeout(connect, delay);
     });
 
-    ws.on('error', (e) => log('Connection error:', e.message));
+    ws.on('error', (e) => {
+        log('Connection error:', e.message);
+        // a network that inspects HTTPS (a company proxy or firewall) re-signs KubeEZ's certificate
+        if (/UNABLE_TO_GET_ISSUER_CERT|SELF_SIGNED_CERT_IN_CHAIN|unable to get local issuer|self[- ]signed certificate in/i.test(`${e.code || ''} ${e.message}`)) {
+            log('  The certificate is not KubeEZ\'s own: this network inspects HTTPS. Install the agent again (it then also trusts the certificates this computer trusts), or ask IT to let ' + String(server).replace(/^wss?:\/\//, '').split('/')[0] + ' through without inspection.');
+        }
+    });
 }
 
-log(`Starting (agent ${agentId.slice(0, 8)}…, server ${server})`);
+log(`Starting (agent ${agentId.slice(0, 8)}..., server ${server})`);
 connect();
