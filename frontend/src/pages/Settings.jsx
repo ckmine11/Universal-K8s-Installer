@@ -60,7 +60,7 @@ export default function Settings() {
     const [previewLoading, setPreviewLoading] = useState(false)
 
     // Licensing state
-    const [configMode, setConfigMode] = useState('self-hosted')
+    const [configMode, setConfigMode] = useState('selfhosted')
     const [licenseStatus, setLicenseStatus] = useState(null)
     const [licenseLoading, setLicenseLoading] = useState(true)
     const [licenseKeyInput, setLicenseKeyInput] = useState('')

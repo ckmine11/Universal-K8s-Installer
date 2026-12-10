@@ -9,6 +9,12 @@ export default defineConfig({
     },
   },
 plugins: [react()],
+    // npm test (Vitest): component and helper tests in a browser-like DOM
+    test: {
+        environment: 'jsdom',
+        include: ['src/**/*.test.{js,jsx}'],
+        setupFiles: ['./src/test/setup.js'],
+    },
     build: {
         rollupOptions: {
             output: {

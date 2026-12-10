@@ -9,6 +9,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security — KUBEEZ_MODE has one spelling; a typo stops the start
+- The code defaulted to `self-hosted`, the docs said `selfhosted`, and every protection compared the value as written: `KUBEEZ_MODE=SaaS` (or `sass`) quietly ran a hosted server as self-hosted — SSH to private addresses allowed, the one-time setup open. `utils/mode.js` is now read first: `saas` / `selfhosted` in any case, `self-hosted`, `self_hosted`, `hosted`, `on-prem`… become `saas` or `selfhosted`, written back to `KUBEEZ_MODE` so every check sees a known value; anything else stops the backend at start with a clear message. `/api/config` and the license service answer `selfhosted`.
+- `.env.example` explains the setting (it was missing although the docs said to set it there).
+
+### Security — the Content-Security-Policy allows WebSockets to KubeEZ only
+- `connect-src 'self' ws: wss:` let a page open a WebSocket to any host (an injected script could send data out that way). It is now `'self'`, which covers KubeEZ's own `ws:` / `wss:` address (CSP 3 — every current browser) — in the console (`frontend/nginx.conf`) and in the Explorer.
+
+### Added — frontend tests
+- Vitest with jsdom and Testing Library (`cd frontend && npm test`, also in CI before the build): the account storage cleanup at sign-in, the last-cluster memory, what the wizard sends for a node (`utils/nodes.js`), the sudo notice (`components/SudoNotice.jsx`) and *Trust the new key* (what is sent, and what an admin-only refusal shows).
+
+### Fixed — backend tests that sometimes failed together
+- Test servers took a random port from a range; two test files running at once sometimes got the same one — the second server died with EADDRINUSE, and its tests could talk to the other file's server. The OS picks a free port now (retried if taken in between), and a test checks the answer came from its own server.
+
+### Docs — brought up to date
+- README (Safe SSH, the agent on every OS, KUBEEZ_MODE, frontend tests), SETUP, DEPLOY (security checklist: mode, host keys, scripts; reinstall Gateway Agents after an update that changes them), SUDO_SETUP (the wizard's question, password on stdin, removal on delete), TROUBLESHOOTING (host key changed, HTTPS inspection, Entra ID, installer errors, mode, `returnToken`), USER_GUIDE, API (install request as the console sends it, `sudoSetup`, node checks and host keys, `returnToken`), TESTING_GUIDE and CONTRIBUTING (frontend tests), and the console's built-in Docs (Gateway Agent, Deploy, Remove, Security, Troubleshooting).
+
 ### Security — the session token is no longer in sign-in answers (unless a script asks)
 - Sign-in, setup, sign-up, email verification and password change answered with the session token in the JSON body as well as in the httpOnly cookie. The console never used it; any script on the page could read it (one XSS away from a 24-hour session). The body now carries it only when the request asks with `"returnToken": true` (exactly `true`) — for scripts that use `Authorization: Bearer`. The browser keeps using the cookie.
 - **Scripts that sign in and read `token`**: add `"returnToken": true` to the request (API.md shows it). Deploy tokens (`kzt_…`) and MCP tokens are unchanged.

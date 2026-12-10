@@ -9,14 +9,14 @@ import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import WebSocket from 'ws'
-import { tempDataDir } from './helpers/server.js'
+import { tempDataDir, freePort } from './helpers/server.js'
 
 const BACKEND = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 // Like a user's machine: the bundle alone in its own folder, pinned to CommonJS
 // (the installer writes the same package.json)
 const AGENT_HOME = fs.mkdtempSync(path.join(os.tmpdir(), 'kz-agent-home-'))
 const BUNDLE = path.join(AGENT_HOME, 'agent-bundle.js')
-const PORT = 32000 + Math.floor(Math.random() * 8000)
+const PORT = await freePort()   // chosen by the OS: no clash with other test files' servers
 const URL = `http://127.0.0.1:${PORT}`
 const DATA = tempDataDir()
 const sleep = (ms) => new Promise(r => setTimeout(r, ms))

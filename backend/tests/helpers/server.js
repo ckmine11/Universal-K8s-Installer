@@ -4,6 +4,7 @@ import { spawn, execFileSync } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import net from 'node:net'
 import { fileURLToPath } from 'node:url'
 
 const BACKEND = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
@@ -14,14 +15,32 @@ export function tempDataDir(prefix = 'kubeez-test-') {
 
 // SaaS sign-ups never become Super Admin: like a real operator, create the
 // platform admin "root" / "secret123" with the official tool before starting.
+// A port nobody listens on right now (the OS picks it). A random number from a range
+// collided now and then between test files running at the same time: the second server
+// died with EADDRINUSE — and its tests could talk to the other file's server.
+export function freePort() {
+    return new Promise((resolve, reject) => {
+        const s = net.createServer()
+        s.once('error', reject)
+        s.listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => resolve(port)) })
+    })
+}
+
 export async function startServer(extraEnv = {}) {
     const dataDir = tempDataDir()
-    const port = 31000 + Math.floor(Math.random() * 8000)
-    const logs = []
     if ((extraEnv.KUBEEZ_MODE || 'saas') === 'saas' && extraEnv.NO_SUPERADMIN !== '1') {
         execFileSync(process.execPath, ['scripts/make-superadmin.js', 'root', 'secret123', 'root@example.com'],
             { cwd: BACKEND, env: { ...process.env, KUBEEZ_DATA_DIR: dataDir }, stdio: 'ignore' })
     }
+    // the port can still be taken between freePort() and the server's listen: try another
+    for (let attempt = 1; ; attempt++) {
+        try { return await launch(dataDir, await freePort(), extraEnv) }
+        catch (e) { if (!e.portTaken || attempt >= 5) throw e }
+    }
+}
+
+async function launch(dataDir, port, extraEnv) {
+    const logs = []
     const child = spawn(process.execPath, ['src/server.js'], {
         cwd: BACKEND,
         env: {
@@ -40,14 +59,21 @@ export async function startServer(extraEnv = {}) {
     child.stderr.on('data', d => logs.push(d.toString()))
 
     const url = `http://127.0.0.1:${port}`
+    const exited = () => {
+        const out = logs.join('')
+        return Object.assign(new Error('server exited early:\n' + out), { portTaken: /EADDRINUSE/.test(out) })
+    }
     for (let i = 0; i < 100; i++) {
-        if (child.exitCode !== null) throw new Error('server exited early:\n' + logs.join(''))
+        if (child.exitCode !== null) throw exited()
         try {
             const r = await fetch(`${url}/api/health`)
             if (r.ok) break
         } catch { /* not up yet */ }
         await new Promise(r => setTimeout(r, 100))
     }
+    // the answer must have come from this server, not from another one on the same port
+    await new Promise(r => setTimeout(r, 50))
+    if (child.exitCode !== null) throw exited()
 
     return {
         url,

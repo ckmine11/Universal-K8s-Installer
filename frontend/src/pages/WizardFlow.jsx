@@ -36,6 +36,8 @@ import {
     Sparkles
 , Compass, Wifi, ArrowRight } from 'lucide-react'
 import NodeVerificationCard from '../components/NodeVerificationCard'
+import SudoNotice from '../components/SudoNotice'
+import { nodesForInstall } from '../utils/nodes'
 import SshKeyInput from '../components/SshKeyInput'
 import AddonSettingsDialog from '../components/AddonSettingsDialog'
 import DeploymentPlan from '../components/DeploymentPlan'
@@ -268,16 +270,7 @@ export default function WizardFlow({ onStartInstallation, onCancel, mode = 'inst
     }
 
     // Helper to remove circular references from node data
-    const sanitizeNodeData = (nodes) => {
-        return nodes.map(node => ({
-            ip: node.ip,
-            username: node.username,
-            password: node.password,
-            sshKey: node.sshKey,
-            hostname: node.hostname,
-            ...(node.username && node.username !== 'root' && formData.sudoSetup === false ? { sudoSetup: false } : {})
-        }))
-    }
+    const sanitizeNodeData = (nodes) => nodesForInstall(nodes, { sudoSetup: formData.sudoSetup })
     useEffect(() => {
         if (currentStep !== 3 || mode === 'scale') return
         apiFetch(`/api/addon-catalog?k8sVersion=${encodeURIComponent(formData.k8sVersion)}`).then(r => r.ok ? r.json() : null).then(j => j && setCatalog(j)).catch(() => {})
@@ -1330,23 +1323,5 @@ export default function WizardFlow({ onStartInstallation, onCancel, mode = 'inst
                 </div>
             </div>
         </div >
-    )
-}
-
-// Logins other than root: KubeEZ needs sudo without a password on the nodes. It says what it
-// changes, and the person decides (off: they set it up themselves — the install says how).
-function SudoNotice({ nodes, checked, onChange }) {
-    const users = [...new Set(nodes.map(n => String(n.username || '').trim()).filter(u => u && u !== 'root'))]
-    if (!users.length) return null
-    return (
-        <label className="mt-6 flex items-start gap-3 rounded-2xl border border-amber-400/30 bg-amber-500/[0.06] p-4 text-sm cursor-pointer">
-            <input type="checkbox" checked={checked} onChange={(e) => onChange(e.target.checked)} className="mt-1" />
-            <span className="text-slate-300">
-                <b className="text-white">Let KubeEZ set up sudo for {users.join(', ')}</b><br />
-                Installing needs root. For {users.length > 1 ? 'these logins' : 'this login'} KubeEZ adds <code className="font-mono text-amber-200">/etc/sudoers.d/kubeez-{users.length > 1 ? '<user>' : users[0]}</code> (sudo without a password) on each node,
-                using the password you entered — sent to sudo on its input, never in a command line. The rule is removed when you delete the cluster in KubeEZ.
-                Untick to add it yourself: <code className="font-mono text-amber-200">echo '{users[0]} ALL=(ALL) NOPASSWD:ALL' | sudo tee /etc/sudoers.d/kubeez-{users[0]}</code>
-            </span>
-        </label>
     )
 }

@@ -1,3 +1,5 @@
+// first: .env and KUBEEZ_MODE in its one spelling (a wrong value stops the start here)
+import { kubeezMode } from './utils/mode.js'
 import express from 'express'
 import { sessionTokenBody } from './utils/sessionToken.js'
 import { WebSocketServer } from 'ws'
@@ -180,7 +182,7 @@ app.use('/api/auth/change-password', authLimiter)
 
 // Public Auth & System Config Routes
 app.get('/api/config', (req, res) => {
-    const mode = process.env.KUBEEZ_MODE || 'self-hosted'
+    const mode = kubeezMode()
     res.json({
         mode,
         tunnelsEnabled: mode === 'saas',

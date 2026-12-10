@@ -296,7 +296,7 @@ export default function NodeVerificationCard({ node, nodeType, index, onVerify, 
 
 // The node showed another SSH host key than the one KubeEZ trusts. Reinstalled → an admin
 // trusts the new key (KubeEZ forgets the old one, the check runs again); otherwise stop.
-function HostKeyChanged({ info, onTrusted }) {
+export function HostKeyChanged({ info, onTrusted }) {
     const [busy, setBusy] = useState(false)
     const [error, setError] = useState('')
     const trust = async () => {

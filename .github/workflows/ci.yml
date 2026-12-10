@@ -20,7 +20,7 @@ permissions:
 jobs:
   # ── Fast checks: every push/PR, ~2 min ─────────────────────────────────────
   checks:
-    name: Backend tests · frontend build · script syntax
+    name: Backend tests · frontend tests and build · script syntax
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -42,10 +42,11 @@ jobs:
           npm install --no-audit --no-fund
           npm test
 
-      - name: Frontend build
+      - name: Frontend tests and build
         working-directory: frontend
         run: |
           npm install --no-audit --no-fund
+          npm test
           npm run build
 
   # ── upgrade-cluster.sh failure/happy-path scenarios (stubbed), ~3 min ──────

@@ -122,7 +122,7 @@ export function cspFor(html) {
         "style-src 'self' 'unsafe-inline'",
         "img-src 'self' data: blob:",
         "font-src 'self' data:",
-        "connect-src 'self' ws: wss:",
+        "connect-src 'self'",   // 'self' covers this origin's ws:/wss: (CSP 3); no other host
         "worker-src 'self' blob:",
         "frame-ancestors 'self'",
         "object-src 'none'",

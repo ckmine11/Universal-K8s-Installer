@@ -9,6 +9,7 @@ import { canAccessResource } from '../utils/access.js'
 import { DATA_DIR } from '../utils/paths.js'
 import { writeFileAtomic } from '../utils/atomicWrite.js'
 import { PLAN_LIMITS, effectiveSubscription } from './plans.js'
+import { kubeezMode } from '../utils/mode.js'
 const FREE_LIMITS = { maxClusters: PLAN_LIMITS.FREE.maxClusters, maxNodes: PLAN_LIMITS.FREE.maxNodes }
 
 const __filename = fileURLToPath(import.meta.url)
@@ -31,7 +32,7 @@ class LicenseService {
     }
 
     getMode() {
-        return process.env.KUBEEZ_MODE || 'self-hosted'
+        return kubeezMode()
     }
 
     getSystemId() {
@@ -104,7 +105,7 @@ class LicenseService {
         try {
             if (!fs.existsSync(LICENSE_FILE)) {
                 return {
-                    mode: 'self-hosted',
+                    mode: 'selfhosted',
                     licenseKey: null,
                     plan: 'Free Tier',
                     ...FREE_LIMITS,
@@ -118,7 +119,7 @@ class LicenseService {
             const saved = JSON.parse(data)
             if (!saved.licenseKey) {
                 return {
-                    mode: 'self-hosted',
+                    mode: 'selfhosted',
                     licenseKey: null,
                     plan: 'Free Tier',
                     ...FREE_LIMITS,
@@ -133,7 +134,7 @@ class LicenseService {
             const isExpired = new Date() > expiryDate
 
             return {
-                mode: 'self-hosted',
+                mode: 'selfhosted',
                 licenseKey: saved.licenseKey,
                 plan: parsed.plan,
                 maxClusters: isExpired ? 0 : parsed.maxClusters,
@@ -145,7 +146,7 @@ class LicenseService {
         } catch (error) {
             console.error('Error reading license file, falling back to unlicensed:', error)
             return {
-                mode: 'self-hosted',
+                mode: 'selfhosted',
                 licenseKey: null,
                 plan: 'Free Tier',
                 ...FREE_LIMITS,
