@@ -4,8 +4,10 @@
 # with a kubeconfig or the KubeEZ agent): KubeEZ runs the same scripts there
 # against the Kubernetes API, in a sandbox (services/clusterAccess.js). Taken
 # from the official images — no Alpine package CDN needed.
-FROM registry.k8s.io/kubectl:v1.34.1 AS kubectl
-FROM alpine/helm:3.19.0 AS helm
+# kubectl talks to the clusters KubeEZ connects to: within one minor version of them
+# (Kubernetes' skew policy) — 1.36 covers the supported 1.35, 1.36 and 1.37
+FROM registry.k8s.io/kubectl:v1.36.8 AS kubectl
+FROM alpine/helm:3.22.2 AS helm
 FROM bash:5.2 AS bash
 
 FROM node:22-alpine
@@ -24,16 +26,16 @@ WORKDIR /app
 # Copy package files
 COPY package*.json ./
 
-# Install dependencies
-RUN npm install
+# Exactly the locked versions (esbuild, a dev dependency, builds the agent bundle below)
+RUN npm ci --no-audit --no-fund
 
 # Copy source code and build script
 COPY src ./src
 COPY scripts ./scripts
 COPY build-agent.js ./
 
-# Build agent bundle into public/agent-bundle.js
-RUN node build-agent.js
+# Build agent bundle into public/agent-bundle.js, then drop the build tools
+RUN node build-agent.js && npm prune --omit=dev --no-audit --no-fund && npm cache clean --force
 
 # Create logs directory
 RUN mkdir -p logs
@@ -44,6 +46,11 @@ EXPOSE 3000
 # Health check
 HEALTHCHECK --interval=30s --timeout=10s --start-period=40s --retries=3 \
     CMD node -e "require('http').get('http://localhost:3000/api/health', (r) => {process.exit(r.statusCode === 200 ? 0 : 1)})"
+
+# KubeEZ runs as root inside the container on purpose: that is what lets it run each
+# imported cluster's scripts as that cluster's own unprivileged user, away from KubeEZ's
+# data (clusterAccess.js). docker-compose.prod.yml keeps only the root powers that needs:
+# CHOWN, SETUID, SETGID, KILL, DAC_OVERRIDE, and no-new-privileges.
 
 # Start the application
 CMD ["node", "src/server.js"]

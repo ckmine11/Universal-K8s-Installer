@@ -16,7 +16,7 @@
 
 | Image | Built from | Contents |
 |---|---|---|
-| **backend** | `backend/Dockerfile` | Node.js 22 (Alpine) running `src/server.js` on port 3000; **kubectl 1.34**, **helm 3.19** and **bash** copied from official images (for connected clusters, run in a per-cluster sandbox); the Gateway Agent bundle built at image build time. Health check on `/api/health`. No `apk add`, so it builds behind firewalls that block the Alpine CDN. |
+| **backend** | `backend/Dockerfile` | Node.js 22 (Alpine) running `src/server.js` on port 3000; **kubectl 1.36** (within one minor version of the supported Kubernetes 1.35–1.37), **helm 3.22** and **bash** copied from official images (for connected clusters, run in a per-cluster sandbox); dependencies installed exactly from the lockfile (`npm ci`), the Gateway Agent bundle built at image build time, then the build tools removed. Runs as root in the container on purpose — so each cluster's scripts can run as their own unprivileged user — and `docker-compose.prod.yml` keeps only the root powers that needs (`cap_drop: ALL`, `cap_add: CHOWN, SETUID, SETGID, KILL, DAC_OVERRIDE`, `no-new-privileges`). Health check on `/api/health`. No `apk add`, so it builds behind firewalls that block the Alpine CDN. |
 | **frontend** | `frontend/Dockerfile` | The React console built with Vite (Node 22), served by nginx on port 80. Its nginx sends the page security headers. |
 | **proxy** (production only) | `nginx:alpine` + `nginx/production.conf` | Routes `/api`, `/ws`, the Explorer streams and the agent downloads to the backend, everything else to the frontend; restores the visitor's IP from Cloudflare. |
 

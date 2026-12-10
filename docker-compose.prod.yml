@@ -91,6 +91,20 @@ services:
     networks:
       - kubeez-network
     restart: unless-stopped
+    # Root in the container, with only the powers its sandbox needs (each imported
+    # cluster's scripts run as their own unprivileged user — see backend/Dockerfile):
+    # chown their folder, switch to that user, stop a script that runs too long, and
+    # clear its folder afterwards. Nothing gains privileges later (no setuid binaries).
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+      - SETUID
+      - SETGID
+      - KILL
+      - DAC_OVERRIDE
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://localhost:3000/api/health"]
       interval: 30s

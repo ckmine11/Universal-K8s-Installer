@@ -78,6 +78,7 @@ curl -s http://localhost:8090/api/health            # {"status":"healthy",…}
 - [ ] **`KUBEEZ_MODE`** is exactly `saas` or `selfhosted`. Anything else stops the backend at start (a typo must not turn off the SaaS protections).
 - [ ] **SSH host keys** are trusted on first use (`known-hosts.json` in the data volume — back it up with the rest). If a node's key changes and you did not reinstall it, find out why before anyone clicks *Trust the new key* ([TROUBLESHOOTING.md](TROUBLESHOOTING.md#ssh-host-key-changed)).
 - [ ] **Scripts** that sign in to the API send `"returnToken": true`; the browser's session stays in an httpOnly cookie ([API.md](API.md)).
+- [ ] **Container powers:** keep the backend's `security_opt` / `cap_drop` / `cap_add` from `docker-compose.prod.yml` if you write your own compose file or run it on Kubernetes (`securityContext.capabilities` with the same five, `allowPrivilegeEscalation: false`). Do not run it as a non-root user: the sandbox for imported clusters needs root to give each cluster's scripts their own user.
 
 ---
 

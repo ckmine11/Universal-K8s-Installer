@@ -9,6 +9,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security — the backend container keeps only the root powers its sandbox needs
+- The backend runs as root in its container on purpose: that is how each imported cluster's scripts run as their own unprivileged user, unable to read KubeEZ's data (a non-root server would run them as itself — with its secrets in reach). It had every default root power, though. `docker-compose.prod.yml` now drops them all and adds back the five the sandbox uses — `CHOWN` (give the run folder to the cluster's user), `SETUID` / `SETGID` (become it), `KILL` (stop a script that runs too long), `DAC_OVERRIDE` (clear its folder) — with `no-new-privileges`. Checked: the whole backend suite and a new sandbox test (`sandbox-root.test.js`: runs as its own user, cannot read root-only files, `sudo` stays a no-op, killed on timeout with what it started, its folder removed) pass under exactly these powers, also inside the built image; without `DAC_OVERRIDE` the sandbox fails.
+- The images install exactly the locked dependencies (`npm ci`); the backend image drops its build tools after building the agent bundle (`npm prune --omit=dev`).
+
+### Fixed — kubectl and helm in the backend image are current
+- kubectl 1.34 talked to clusters up to 1.37 — outside Kubernetes' one-minor-version skew policy for 1.36 and 1.37. It is **kubectl 1.36.8** now (supported with 1.35, 1.36 and 1.37 — the versions KubeEZ supports), and **helm 3.22.2** (was 3.19.0). Clusters on 1.34 or older (end of life) are outside kubectl's range now; upgrade them.
+
+### Security — frontend test tooling without known vulnerabilities
+- Vitest 3 (added with the frontend tests) pulled in `tinypool` and `@vitest/mocker` versions with advisories (2 critical, 1 moderate — development and CI only, never in the console). Vitest 4.1: `npm audit` reports 0.
+
 ### Security — KUBEEZ_MODE has one spelling; a typo stops the start
 - The code defaulted to `self-hosted`, the docs said `selfhosted`, and every protection compared the value as written: `KUBEEZ_MODE=SaaS` (or `sass`) quietly ran a hosted server as self-hosted — SSH to private addresses allowed, the one-time setup open. `utils/mode.js` is now read first: `saas` / `selfhosted` in any case, `self-hosted`, `self_hosted`, `hosted`, `on-prem`… become `saas` or `selfhosted`, written back to `KUBEEZ_MODE` so every check sees a known value; anything else stops the backend at start with a clear message. `/api/config` and the license service answer `selfhosted`.
 - `.env.example` explains the setting (it was missing although the docs said to set it there).
