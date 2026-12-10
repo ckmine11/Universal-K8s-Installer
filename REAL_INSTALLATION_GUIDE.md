@@ -96,7 +96,7 @@ With a hosted KubeEZ and servers in a private network, install a **Gateway Agent
 
 1. **Deploy cluster** in the sidebar.
 2. **Servers:** add the control-plane(s) and workers — IP, SSH user, password or key. KubeEZ checks each one (connection, OS, CPU, memory, ports) and shows what to fix.
-3. **Cluster:** Kubernetes version (1.27 – 1.37), network plugin (Flannel or Calico) and, with 2+ control-planes, the virtual IP.
+3. **Cluster:** Kubernetes version (1.27 – 1.37), network plugin (Flannel or Calico) and, with 2+ control-planes, the virtual IP. The network plugin follows the Kubernetes version: Calico gets the release Calico tests with it (1.27–1.28 → 3.28, 1.29–1.30 → 3.29, 1.31 → 3.30, 1.32–1.33 → 3.31, 1.34 → 3.32, 1.35–1.37 → 3.33), Flannel v0.28.11 runs on all of them; every manifest is pinned and SHA-256 checked. An upgrade brings the plugin along after the nodes (Calico one release at a time). The control-plane needs outbound HTTPS to raw.githubusercontent.com and the plugin's image registry (Calico: quay.io / docker.io, Flannel: ghcr.io).
 4. **Add-ons:** Nginx Ingress and the KubeEZ Explorer are selected; add monitoring, storage, cert-manager… (**Customize** to change settings first).
 5. **Review and start.** Every step streams a live log. A failure shows its reason and a fix; **Auto-Fix & Resume** or **Resume installation** continues where it stopped.
 

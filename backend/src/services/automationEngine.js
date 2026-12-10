@@ -1100,7 +1100,8 @@ class AutomationEngine {
         const cidr = this.podNetworkCidr(installation)
 
         try {
-            await this.executeScript(ssh, scriptPath, [plugin, cidr], onLog)
+            // the Kubernetes version picks the Calico release tested with it (the script's table)
+            await this.executeScript(ssh, scriptPath, [plugin, cidr, installation.k8sVersion || '', 'install'], onLog, { timeoutMs: 25 * 60 * 1000 })
             onLog('success', `✓ ${plugin} network plugin installed`)
         } finally {
             ssh.dispose()
@@ -1366,7 +1367,7 @@ class AutomationEngine {
                 onProgress(p, step)
             }
             const PREFLIGHT_END = 5
-            const nodeSpan = (99 - PREFLIGHT_END) / allNodes.length
+            const nodeSpan = (96 - PREFLIGHT_END) / allNodes.length   // 96–99: the network plugin
 
             onLog('info', `🔎 Preflight: checking all ${allNodes.length} node(s) for Kubernetes v${targetVersion}...`)
             report(1, 'Preflight checks on all nodes...')
@@ -1467,14 +1468,46 @@ class AutomationEngine {
                 }
             }
 
+            // The network plugin follows: Calico to the release tested with the new Kubernetes
+            // (one release at a time), Flannel to KubeEZ's pinned version. Kubernetes itself is
+            // upgraded by now — a failure here keeps the new version and says how to finish.
+            report(97, 'Network plugin for the new Kubernetes version...')
+            const cniError = await this.upgradeNetworkPlugin(cluster, targetVersion, onLog)
+
             onProgress(100, 'Cluster upgrade complete')
-            onLog('success', `✅ Cluster successfully upgraded to v${targetVersion}`)
+            if (cniError) {
+                onLog('error', `❌ Kubernetes is on v${targetVersion}, but the network plugin was not upgraded: ${cniError}`)
+                onLog('error', `FIX: fix the cause above, then upgrade to v${targetVersion} again — the nodes are already there; the network plugin step runs again.`)
+            } else {
+                onLog('success', `✅ Cluster successfully upgraded to v${targetVersion}`)
+            }
             // FIX: Must update 'k8sVersion' property to correctly persist changes in clusterStore
-            onComplete({ ...cluster, k8sVersion: targetVersion })
+            onComplete({ ...cluster, k8sVersion: targetVersion, ...(cniError ? { cniUpgradeError: cniError } : { cniUpgradeError: undefined }) })
 
         } catch (error) {
             onLog('error', `❌ Upgrade process terminated: ${error.message}`)
             onError(error)
+        }
+    }
+
+    /** After a Kubernetes upgrade: the network plugin for the new version. → null, or what went wrong. */
+    async upgradeNetworkPlugin(cluster, targetVersion, onLog) {
+        const master = (cluster.masterNodes || [])[0]
+        if (!master) return null
+        // older clusters did not record their plugin: the script finds it in the cluster
+        const plugin = ['calico', 'flannel'].includes(cluster.networkPlugin) ? cluster.networkPlugin : 'auto'
+        onLog('info', `🌐 Network plugin (${plugin === 'auto' ? 'found in the cluster' : plugin}) for Kubernetes v${targetVersion}...`)
+        let ssh
+        try {
+            ssh = await this.connectSSH(master)
+            await this.executeScript(ssh, join(__dirname, '../automation/install-network-plugin.sh'),
+                [plugin, this.podNetworkCidr(cluster), targetVersion, 'upgrade'], onLog, { timeoutMs: 60 * 60 * 1000 })
+            onLog('success', '✓ Network plugin is current')
+            return null
+        } catch (err) {
+            return err.diagnosis?.message || err.message
+        } finally {
+            try { ssh?.dispose() } catch { }
         }
     }
 

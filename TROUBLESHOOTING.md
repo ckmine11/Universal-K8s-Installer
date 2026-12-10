@@ -73,6 +73,7 @@ Deleting a cluster forgets its nodes' keys (unless another cluster of the worksp
 | **VIP_IS_NODE** / **VIP_NO_INTERFACE** | The virtual IP is a node's own IP, or not in the control-planes' network | Use a free IP in the same subnet as the control-planes. |
 | HA works on your LAN but not in a cloud | Clouds block the ARP the virtual IP relies on | Use one control-plane in the cloud. |
 | Install stopped midway (network drop, reboot, KubeEZ restart) | — | **Resume installation** on the cluster page; finished steps are skipped. |
+| **CNI_DOWNLOAD** | The control-plane could not download the network plugin | Allow outbound HTTPS to raw.githubusercontent.com and the plugin's registry (Calico: quay.io, docker.io · Flannel: ghcr.io), then **Resume**. |
 | Worker does not join | Nodes cannot reach each other | Open all traffic between the cluster's nodes (at least 6443, 10250, 2379–2380, the CNI ports — Flannel UDP 8472, Calico TCP 179), then **Resume**. |
 
 ---
@@ -84,6 +85,9 @@ Deleting a cluster forgets its nodes' keys (unless another cluster of the worksp
 | "Safety check found blockers" | Open the report: removed APIs still in use, version skew, disruption budgets that block draining. Fix the listed resources, then retry. |
 | Upgrade failed | Usually the cluster still runs the old version — **Retry upgrade**. Otherwise restore the automatic **Before upgrade** snapshot. |
 | **INVALID_UPGRADE_PATH** | Kubernetes upgrades go one minor version at a time — upgrade step by step. |
+| "Kubernetes is on v1.x, but the network plugin was not upgraded" | The nodes are upgraded; only Calico / Flannel was not. Fix the cause in the log (usually outbound HTTPS from the control-plane to raw.githubusercontent.com or the image registry), then upgrade to the same version again — the nodes are skipped, the network plugin step runs. |
+| **CNI_CHECKSUM** — "not the file KubeEZ was built with" | The downloaded Calico / Flannel manifest differs from the pinned one (a proxy that rewrites files, or upstream changed it). Nothing was applied. Check the network path; if upstream really changed, update KubeEZ. |
+| **CNI_NOT_READY** | calico-node / kube-flannel did not become ready: `kubectl -n kube-system get pods -o wide` (Calico) or `-n kube-flannel` (Flannel) — image pull blocked, or the pod CIDR overlapping the servers' own network. |
 | Restore: "The snapshot is damaged" | Nothing was changed; pick another snapshot or its offsite copy. |
 | Recovery: "does not have the IP …" | The new server must use the lost control-plane's IP. |
 | Offsite test fails | Endpoint = the address only (no bucket), the bucket exists, keys are right, the region matches. |

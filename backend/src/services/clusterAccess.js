@@ -19,6 +19,7 @@ import net from 'net'
 import { spawn } from 'child_process'
 import { randomBytes } from 'crypto'
 import { decrypt } from '../utils/cryptoUtils.js'
+import { kubectlFor } from './kubectlBinaries.js'
 
 export const ACCESS_MODES = ['direct', 'gateway', 'agent']
 export const ACCESS_LEVELS = ['read', 'full']
@@ -194,10 +195,12 @@ export async function runSandboxed(target, script, { stdin = null, timeoutMs = 1
     const drop = dropPrivileges()
     const uid = sandboxUid(target.uidKey || target.server)
     if (drop) { await fs.promises.chown(dir, uid, uid); await fs.promises.chown(kc, uid, uid) }
+    // the kubectl of the cluster's own Kubernetes version (within the supported skew)
+    const kubectl = target.k8sVersion ? await kubectlFor(target.k8sVersion) : BIN.kubectl
     const home = root || dir
     const env = {
         PATH: `${shims()}:/usr/local/bin:/usr/bin:/bin`, HOME: home, TMPDIR: dir, LANG: 'C.UTF-8', LC_ALL: 'C.UTF-8',
-        KZ_KUBECONFIG: kc, KUBECONFIG: kc, KZ_KUBECTL: BIN.kubectl, KZ_HELM: BIN.helm,
+        KZ_KUBECONFIG: kc, KUBECONFIG: kc, KZ_KUBECTL: kubectl, KZ_HELM: BIN.helm,
         HELM_CACHE_HOME: path.join(home, '.helm-cache'), HELM_CONFIG_HOME: path.join(home, '.helm-config'), HELM_DATA_HOME: path.join(home, '.helm-data'),
         KUBEEZ_IMPORTED: '1', KUBEEZ_ROOT: home
     }
@@ -282,12 +285,12 @@ export async function apiTarget(cluster) {
     if (!a?.mode) throw Object.assign(new Error('This cluster is not connected through the Kubernetes API'), { status: 400 })
     const token = (() => { try { return decrypt(a.token) } catch { return null } })()
     if (!token) throw Object.assign(new Error('The access token of this cluster cannot be read — reconnect it (Connected clusters → Reconnect).'), { code: 'TOKEN_UNREADABLE', status: 409 })
-    if (a.mode === 'direct') return { server: a.server, ca: a.ca, token, uidKey: cluster.id }
+    if (a.mode === 'direct') return { server: a.server, ca: a.ca, token, uidKey: cluster.id, k8sVersion: cluster.k8sVersion }
     // in the cluster, the API is the `kubernetes` Service; outside, the address in the kubeconfig
     const u = new URL(a.mode === 'agent' ? 'https://kubernetes.default.svc:443' : a.server)
     const host = u.hostname.replace(/^\[|\]$/g, ''), port = Number(u.port || 443)
     const local = await forwarderFor(cluster, host, port)
-    return { server: `https://127.0.0.1:${local}`, ca: a.ca, token, tlsServerName: a.mode === 'agent' ? 'kubernetes.default.svc' : host, uidKey: cluster.id }
+    return { server: `https://127.0.0.1:${local}`, ca: a.ca, token, tlsServerName: a.mode === 'agent' ? 'kubernetes.default.svc' : host, uidKey: cluster.id, k8sVersion: cluster.k8sVersion }
 }
 
 /** An SSH-like connection running scripts against the cluster's API. */

@@ -83,6 +83,7 @@ Need Docker on a Linux host with cgroups v2 (GitHub's Ubuntu runners or Docker D
 ```bash
 bash tests/e2e/e2e.sh install ubuntu2204            # single-node cluster (default Kubernetes 1.35)
 bash tests/e2e/e2e.sh upgrade ubuntu2204 rocky9 debian12   # 1.35 → 1.36 → 1.37 on every node
+CNI=calico bash tests/e2e/e2e.sh install ubuntu2204 1.37.0 # the same with Calico (default Flannel)
 bash tests/e2e/e2e.sh ha-vip ubuntu2204             # 3 control-planes + kube-vip failover
 bash tests/e2e/e2e.sh clean                         # remove every e2e container
 ```

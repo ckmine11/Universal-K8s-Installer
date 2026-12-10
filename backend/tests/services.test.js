@@ -95,9 +95,11 @@ test('upgrade: progress bar moves forward only, smoothly, across nodes', async (
     const STAGES = [5, 8, 15, 30, 40, 55, 78, 85, 92, 100]
     const out = STAGES.map(p => `[log] stage ${p}\nKUBEEZ_PROGRESS|${p}|Stage ${p}\n`).join('')
     const original = automationEngine.connectSSH
+    const cni = []
     automationEngine.connectSSH = async () => ({
         async execCommand(cmd, cfg = {}) {
             if (!cmd.startsWith('sudo bash')) return { code: 0, stdout: '', stderr: '' }
+            if (/ 'upgrade'$/.test(cmd)) { cni.push(cmd); return { code: 0, stdout: '✓ Calico upgraded\n', stderr: '' } }
             const text = / 'check'$/.test(cmd) ? '[log] preflight ok\n' : out
             for (let i = 0; i < text.length; i += 7) cfg.onStdout?.(Buffer.from(text.slice(i, i + 7)))  // split lines across chunks
             return { code: 0, stdout: text, stderr: '' }
@@ -116,6 +118,30 @@ test('upgrade: progress bar moves forward only, smoothly, across nodes', async (
         assert.ok(p.filter(v => v > 5 && v < 52).length >= 8 && p.filter(v => v >= 52 && v < 100).length >= 8, 'steps on both nodes')
         assert.equal(logs.filter(l => /^\[log\] stage/.test(l)).length, 20, 'chunk-split lines logged whole')
         assert.ok(!logs.some(l => l.includes('KUBEEZ_')))
+        // then the network plugin, once, on the first control-plane, for the new version
+        assert.equal(cni.length, 1)
+        assert.match(cni[0], /'auto' '10\.244\.0\.0\/16' '1\.35\.0' 'upgrade'$/)
+    } finally {
+        automationEngine.connectSSH = original
+    }
+})
+
+test('upgrade: a network plugin that fails keeps the new Kubernetes version and says how to finish', async () => {
+    const original = automationEngine.connectSSH
+    automationEngine.connectSSH = async () => ({
+        async execCommand(cmd) {
+            if (/ 'upgrade'$/.test(cmd)) return { code: 1, stdout: 'KUBEEZ_FAIL|CNI_DOWNLOAD|Could not download the network plugin manifest.|Check outbound HTTPS.\n', stderr: '' }
+            return { code: 0, stdout: '', stderr: '' }
+        },
+        dispose() {}
+    })
+    try {
+        let result = null; const logs = []
+        await automationEngine.upgradeCluster({ k8sVersion: '1.35.0', networkPlugin: 'calico', masterNodes: [{ ip: '10.0.0.1' }] }, '1.36.0',
+            { onLog: (l, m) => logs.push([l, m]), onProgress() {}, onComplete(c) { result = c }, onError(e) { throw e } })
+        assert.equal(result.k8sVersion, '1.36.0')
+        assert.match(result.cniUpgradeError, /download/i)
+        assert.ok(logs.some(([l, m]) => l === 'error' && /network plugin was not upgraded/.test(m)))
     } finally {
         automationEngine.connectSSH = original
     }

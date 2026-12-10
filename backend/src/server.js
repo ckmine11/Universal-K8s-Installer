@@ -660,6 +660,8 @@ server.listen(PORT, () => {
     telegramPoller.start()    // Acknowledge / Mute / Fix buttons in Telegram alerts
     addonVersionService.start()   // new add-on versions from their Helm repositories (every 12 h)
     k8sReleases.start()           // new Kubernetes versions and patches from dl.k8s.io (every 12 h)
+    // the kubectl of each connected cluster's version (downloaded once, in the background)
+    import('./services/kubectlBinaries.js').then(m => m.warmKubectl()).catch(() => { })
     auditLog.start()              // audit trail retention (daily)
     setInterval(() => terminalRecorder.prune(), 24 * 3600e3).unref?.()   // terminal recordings, same retention
     startComplianceSchedule()     // monthly compliance reports (Pro)

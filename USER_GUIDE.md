@@ -81,7 +81,7 @@ On the hosted edition, servers in a private network are reached through a **Gate
 2. Add control-plane and worker servers (IP, SSH user, password or key — you can import a key file). KubeEZ checks each one: connection, OS, CPU, memory, ports.
    - **SSH host key:** the first check records each server's identity. If a server later shows another key, KubeEZ stops before sending your password and shows both keys. Reinstalled it? An admin clicks **Trust the new key**. If not, check the network first — someone may be intercepting.
    - **A login other than root:** the wizard asks **Let KubeEZ set up sudo for &lt;user&gt;**. KubeEZ then adds `/etc/sudoers.d/kubeez-<user>` (sudo without a password), using your password on sudo's input — never in a command line — and removes it when you delete the cluster. Untick it to set sudo up yourself ([SUDO_SETUP.md](SUDO_SETUP.md)).
-3. Pick the Kubernetes version (1.27 – 1.37) and the network plugin (Flannel or Calico).
+3. Pick the Kubernetes version (1.27 – 1.37) and the network plugin (Flannel or Calico). The network plugin follows the Kubernetes version: Calico gets the release Calico tests with it (1.27–1.28 → 3.28, 1.29–1.30 → 3.29, 1.31 → 3.30, 1.32–1.33 → 3.31, 1.34 → 3.32, 1.35–1.37 → 3.33), Flannel v0.28.11 runs on all of them; every manifest is pinned and SHA-256 checked. An upgrade brings the plugin along after the nodes (Calico one release at a time).
 4. Choose add-ons. Nginx Ingress and the KubeEZ Explorer are selected for you; **Customize** changes an add-on's settings before install.
 5. Review and start. If a step fails, the screen says why, with **Auto-Fix & Resume** where possible.
 
@@ -120,7 +120,7 @@ Open a cluster. The buttons at the top act on the whole cluster; the tabs hold t
 
 - **Kubeconfig:** admins get the admin kubeconfig; everyone else gets their own 24-hour kubeconfig that can do exactly what their role allows.
 - **Terminal:** a cluster terminal (kubectl, helm) and a shell per node. Access can be time-limited and is recorded.
-- **Scale:** add workers. **Upgrade:** one minor version at a time, to its newest patch (or a newer patch of the version you run), after a safety check (removed APIs, version skew, disruption budgets) and an automatic etcd snapshot. New Kubernetes versions and patches are found upstream every 12 hours: they appear in the wizard and under Upgrade, in the top bar's ✦ menu, and as an alert once per version.
+- **Scale:** add workers. **Upgrade:** one minor version at a time, to its newest patch (or a newer patch of the version you run), after a safety check (removed APIs, version skew, disruption budgets) and an automatic etcd snapshot; then the network plugin is brought to the version for the new Kubernetes. New Kubernetes versions and patches are found upstream every 12 hours: they appear in the wizard and under Upgrade, in the top bar's ✦ menu, and as an alert once per version.
 - **Resume:** a stopped install continues; finished steps are skipped.
 - **Remove:** removes the cluster from KubeEZ only — the cluster keeps running.
 

@@ -59,7 +59,7 @@ jobs:
 
   # ── Real installs on every supported distro, ~6 min each ───────────────────
   e2e-install:
-    name: Install · ${{ matrix.distro }} · k8s ${{ matrix.version }}
+    name: Install · ${{ matrix.distro }} · k8s ${{ matrix.version }} · ${{ matrix.cni || 'flannel' }}
     needs: [checks]
     runs-on: ubuntu-24.04
     strategy:
@@ -71,9 +71,15 @@ jobs:
           - { distro: ubuntu2404, version: '1.37.0' }
           - { distro: rocky9, version: '1.37.0' }
           - { distro: alma9, version: '1.30.0' }
+          # Calico: one Kubernetes version per Calico release KubeEZ picks
+          - { distro: ubuntu2204, version: '1.28.0', cni: calico }
+          - { distro: rocky9, version: '1.32.0', cni: calico }
+          - { distro: debian12, version: '1.34.0', cni: calico }
+          - { distro: ubuntu2404, version: '1.37.0', cni: calico }
     steps:
       - uses: actions/checkout@v4
       - run: bash tests/e2e/e2e.sh install ${{ matrix.distro }} ${{ matrix.version }}
+        env: { CNI: "${{ matrix.cni || 'flannel' }}" }
 
   # ── S3 add-on (SeaweedFS) + encrypted offsite etcd backups to it, ~8 min ──
   e2e-offsite:
@@ -149,10 +155,16 @@ jobs:
 
   # ── Mixed-OS cluster + real upgrades 1.35 → 1.36 → 1.37, ~25 min ──────────
   e2e-upgrade:
-    name: Multi-node upgrade (Ubuntu master + Rocky & Debian workers)
+    name: Multi-node upgrade · ${{ matrix.cni }} (Ubuntu master + Rocky & Debian workers)
     needs: [checks]
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        cni: [flannel, calico]
     steps:
       - uses: actions/checkout@v4
+      # Calico starts at 1.34 so the network plugin really moves (3.32 → 3.33) on the way to 1.37
       - run: bash tests/e2e/e2e.sh upgrade ubuntu2204 rocky9 debian12
+        env: { CNI: "${{ matrix.cni }}", UPGRADE_FROM: "${{ matrix.cni == 'calico' && '1.34.0' || '1.35.0' }}" }

@@ -7,10 +7,13 @@
 #   node-install.sh worker <k8s-version> "<kubeadm join command>"
 #   node-install.sh cpjoin <k8s-version> "<kubeadm join command>" <certificate key>   (HA control-plane)
 #   VIP=<ip> in the environment: control-plane virtual IP (kube-vip) for master/cpjoin
+#   CNI=calico|flannel in the environment: the network plugin (default flannel)
 #
 # Prints "STEP <name> rc=<code>" per step and finally RESULT=PASS|FAIL@<step>.
 ROLE="$1"; K8S_VERSION="$2"; JOIN_CMD="${3:-}"; CERT_KEY="${4:-}"   # not VERSION: /etc/os-release sets that
 MINOR="${K8S_VERSION%.*}"
+CNI="${CNI:-flannel}"
+POD_CIDR=$([ "$CNI" = calico ] && echo 192.168.0.0/16 || echo 10.244.0.0/16)   # as automationEngine.podNetworkCidr
 cd /k || exit 1
 IP=$(hostname -I | awk '{print $1}')
 . /etc/os-release
@@ -46,13 +49,13 @@ if [ "$ROLE" = "cpjoin" ]; then
     exit 0
 fi
 
-step init init-control-plane.sh "$IP" 10.244.0.0/16 "$K8S_VERSION" ${VIP:+"$VIP"}
+step init init-control-plane.sh "$IP" "$POD_CIDR" "$K8S_VERSION" ${VIP:+"$VIP"}
 export KUBECONFIG=/etc/kubernetes/admin.conf
 # TEST ENVIRONMENT ONLY (same as 'kind'): inside a container kube-proxy may not
 # set nf_conntrack_max ("permission denied"). Real VMs don't need this.
 kubectl -n kube-system get cm kube-proxy -o yaml | sed 's/maxPerCore: null/maxPerCore: 0/' | kubectl apply -f - >/dev/null 2>&1
 kubectl -n kube-system delete pod -l k8s-app=kube-proxy >/dev/null 2>&1
-step cni install-network-plugin.sh flannel 10.244.0.0/16
+step cni install-network-plugin.sh "$CNI" "$POD_CIDR" "$K8S_VERSION" install
 
 for _ in $(seq 1 60); do
     node=$(kubectl get nodes --no-headers 2>/dev/null | awk '{print $2}')

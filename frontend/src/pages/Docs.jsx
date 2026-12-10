@@ -390,7 +390,7 @@ export default function Docs() {
                             <>Click <B>Deploy new cluster</B> in the sidebar (or <B>New cluster</B> in the top bar).</>,
                             'Add the control-plane and worker servers: IP, SSH user and password or key. KubeEZ checks each one: connection, OS, CPU, memory and ports.',
                             <>For a user other than root, tick or untick <B>Let KubeEZ set up sudo</B>: KubeEZ adds <C>/etc/sudoers.d/kubeez-&lt;user&gt;</C> (sudo without a password), sends your password to sudo on its input — never in a command line — and removes the rule when you delete the cluster. Unticked, you set sudo up yourself.</>,
-                            'Pick the Kubernetes version (1.27 – 1.37) and the network plugin (Flannel or Calico).',
+                            'Pick the Kubernetes version (1.27 – 1.37) and the network plugin (Flannel or Calico). Calico gets the release tested with your Kubernetes version and upgrades bring it along; Flannel runs on every version.',
                             <>Choose add-ons. <B>Nginx Ingress</B> and the <B>KubeEZ Explorer</B> are selected for you; press <B>Customize</B> on an add-on to change its settings first.</>,
                             'Review and start. Each step streams a live log. If something fails, you see why, with Auto-Fix & Resume where possible.'
                         ]} />

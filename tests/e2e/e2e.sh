@@ -30,6 +30,8 @@
 #   e2e.sh agent-health [distro]              cluster topology through the agent (root/non-root, reconnect)
 #   e2e.sh clean                              remove all e2e containers
 #
+# CNI=calico|flannel (default flannel) picks the network plugin for install/upgrade/cluster
+# E2E_CA=<pem file>: trust this CA on the nodes (behind a proxy that inspects HTTPS)
 # distros: ubuntu2204 ubuntu2404 debian12 rocky9 alma9 fedora amzn2023
 set -uo pipefail
 export MSYS_NO_PATHCONV=1   # Git Bash on Windows: don't rewrite container paths
@@ -52,6 +54,15 @@ start_node() {
     for _ in $(seq 1 30); do docker exec "$name" systemctl is-system-running >/dev/null 2>&1 && break
         [ "$(docker exec "$name" systemctl is-system-running 2>/dev/null)" = degraded ] && break; sleep 1; done
     docker exec "$name" mkdir -p /k
+    # TEST ENVIRONMENT ONLY (as 'kind' does): mounts shared like on a real systemd host —
+    # Calico's ebpf-bootstrap needs /sys/fs shared
+    docker exec "$name" mount --make-rshared /
+    # E2E_CA=<pem file>: a network that inspects HTTPS (a company proxy) — its CA is trusted on the node
+    if [ -n "${E2E_CA:-}" ]; then
+        docker cp "$E2E_CA" "$name:/tmp/e2e-ca.pem" >/dev/null
+        docker exec "$name" bash -c 'if [ -d /usr/local/share/ca-certificates ] && command -v update-ca-certificates >/dev/null; then cp /tmp/e2e-ca.pem /usr/local/share/ca-certificates/e2e-ca.crt && update-ca-certificates >/dev/null 2>&1
+            else cp /tmp/e2e-ca.pem /etc/pki/ca-trust/source/anchors/e2e-ca.pem && update-ca-trust extract; fi' || echo "  (could not add E2E_CA to $name)"
+    fi
     for f in "$AUTOMATION"/*.sh "$E2E/node-install.sh"; do docker cp "$f" "$name:/k/" >/dev/null; done
 }
 
@@ -60,7 +71,7 @@ kubectl_on() { docker exec "$1" bash -c "KUBECONFIG=/etc/kubernetes/admin.conf k
 cmd_install() {
     local distro="$1" version="${2:-1.35.0}" name="$PREFIX-$1"
     image "$distro"; start_node "$name" "$distro"
-    docker exec "$name" bash /k/node-install.sh master "$version"
+    docker exec -e CNI="${CNI:-flannel}" "$name" bash /k/node-install.sh master "$version"
     local rc=$?
     [ -z "${KEEP:-}" ] && docker rm -f "$name" >/dev/null 2>&1
     return $rc
@@ -105,7 +116,7 @@ cmd_upgrade() {
     # UPGRADE_FROM=1.34.0 → upgrades 1.34 → 1.35 → 1.36 → 1.37 (default starts at 1.35)
     local from="${UPGRADE_FROM:-1.35.0}"; local fminor; fminor=$(echo "$from" | cut -d. -f2)
     local versions="" m; for m in $(seq $((fminor + 1)) 37); do versions="$versions 1.$m.0"; done
-    docker exec "$master" bash /k/node-install.sh master "$from" || return 1
+    docker exec -e CNI="${CNI:-flannel}" "$master" bash /k/node-install.sh master "$from" || return 1
     local join; join=$(docker exec "$master" cat /tmp/kubeadm-join-command.txt)
     for d in "$@"; do
         image "$d"; start_node "$PREFIX-$d-w" "$d"; workers+=("$PREFIX-$d-w")
@@ -118,6 +129,10 @@ cmd_upgrade() {
         echo "== upgrade to $v"
         upgrade_node "$master" "$v" master true || return 1
         for w in "${workers[@]}"; do upgrade_node "$w" "$v" worker false || return 1; done
+        # the network plugin follows the new Kubernetes, as automationEngine.upgradeNetworkPlugin does
+        docker exec "$master" bash /k/install-network-plugin.sh "${CNI:-flannel}" "$([ "${CNI:-flannel}" = calico ] && echo 192.168.0.0/16 || echo 10.244.0.0/16)" "$v" upgrade 2>&1 \
+            | grep -E 'Calico|Flannel|KUBEEZ_FAIL|✓' | sed 's/^/    /'
+        [ "${PIPESTATUS[0]}" -eq 0 ] || { echo "  ✗ network plugin upgrade for $v failed"; return 1; }
         verify_cluster "$master" "$v" "${workers[0]}" "$count" || return 1
     done
 

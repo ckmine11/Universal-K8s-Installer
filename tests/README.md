@@ -41,6 +41,8 @@ bash tests/e2e/e2e.sh explorer ubuntu2204
 # Ubuntu control-plane + Rocky and Debian workers, then 1.35 → 1.36 → 1.37
 bash tests/e2e/e2e.sh upgrade ubuntu2204 rocky9 debian12
 UPGRADE_FROM=1.34.0 bash tests/e2e/e2e.sh upgrade ubuntu2204 rocky9   # 1.34 → … → 1.37
+CNI=calico bash tests/e2e/e2e.sh install ubuntu2204 1.37.0          # Calico instead of Flannel (install, upgrade, cluster)
+CNI=calico UPGRADE_FROM=1.34.0 bash tests/e2e/e2e.sh upgrade ubuntu2204 rocky9   # Calico 3.32 → 3.33 on the way
 
 # S3 add-on (SeaweedFS) + offsite etcd backups to it (needs `npm install` in backend/)
 bash tests/e2e/e2e.sh offsite ubuntu2204
