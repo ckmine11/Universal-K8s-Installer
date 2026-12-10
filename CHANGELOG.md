@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed — Gateway Agent installers: a service that never starts the agent falls back instead of failing
+- **Windows**: run as Administrator, the installer made a task "at boot" that logs on without a password (S4U). Windows never runs such a task for a Microsoft Entra ID (Azure AD) account — the install ended with "the agent did not start" and an empty log. It now falls back to a task at login, then a login entry, and says why. A login entry left by an earlier install is removed when the task runs (it started a second copy).
+- **Linux / macOS**: a service that was set up but did not start the agent (launchd from an SSH session without a desktop login, a systemd unit that does not come up) ended the install with an error; it is taken away again and the agent runs in the background with a cron watchdog.
+- **All**: an agent that exits at once counted as started (it was "seen" for a moment); it must now still run 3 seconds later. When it does not start, the right log is shown (its own log, or the systemd journal for a system or user service) — or, when it never ran, the command to run it by hand and see why.
+
 ### Security — SSH host keys are checked; the sudo password never goes into a command line
 - **Host keys** (services/knownHosts.js): KubeEZ never checked which machine answered on a node's address — anyone in between could pose as the node and collect its SSH password. The first connection now records the node's host key (per workspace, address and port); a later connection that shows another key is refused **before any login is sent** (HOST_KEY_CHANGED, with both fingerprints). Direct SSH, node checks, node shells and Gateway Agents (new agent capability `hostkey`: KubeEZ sends the trusted key, the agent refuses another and reports the key it saw) all check it.
 - A reinstalled node: **Trust the new key** in the node check (admins; `POST /api/nodes/host-keys/forget`, in the audit trail). Deleting a cluster forgets its nodes' keys (not those another cluster of the workspace still uses). Agents installed before this update connect as before until they are reinstalled (one command, same token).

@@ -135,6 +135,22 @@ if [ -z "$MODE" ] && [ -d /run/systemd/system ]; then
   fi
 fi
 
+# ── A service that was set up but never started the agent ────────────────────
+# (launchd from an SSH session without a desktop login, a user manager that does not
+# run, a unit the system refuses...): take it away again and use the fallback below
+agent_up() { pgrep -f "$AGENT_DIR/agent-bundle.js" >/dev/null; }
+# started = seen, and still there 3 seconds later (one that exits at once was only "seen")
+wait_agent() { for _ in $(seq 1 "$1"); do sleep 1; agent_up && { sleep 3; agent_up; return; }; done; return 1; }
+if [ -n "$MODE" ] && ! wait_agent 10; then
+  echo "The $MODE service did not start the agent - starting it in the background instead."
+  case "$MODE" in
+    launchd)      launchctl unload -w "$PLIST" 2>/dev/null; rm -f "$PLIST" ;;
+    systemd)      $SUDO systemctl disable --now "$SERVICE" >/dev/null 2>&1 ;;
+    systemd-user) systemctl --user disable --now "$SERVICE" >/dev/null 2>&1 ;;
+  esac
+  SVC_FAILED=$MODE; MODE=""
+fi
+
 # ── Anything else: background process + cron watchdog ────────────────────────
 if [ -z "$MODE" ]; then
   # [a]gent: the pattern must not match this cron command line itself
@@ -150,10 +166,19 @@ if [ -z "$MODE" ]; then
 fi
 
 # ── Verify ───────────────────────────────────────────────────────────────────
-for _ in $(seq 1 15); do pgrep -f "$AGENT_DIR/agent-bundle.js" >/dev/null && break; sleep 1; done
-if ! pgrep -f "$AGENT_DIR/agent-bundle.js" >/dev/null; then
-  echo "ERROR: the agent did not start. Last log lines:"
-  { journalctl -u "$SERVICE" -n 15 --no-pager 2>/dev/null || tail -15 "$AGENT_DIR/agent.log" 2>/dev/null; } | sed 's/^/   /'
+if ! wait_agent 15; then
+  echo "ERROR: the agent did not start."
+  if [ -s "$AGENT_DIR/agent.log" ]; then
+    echo "Last log lines:"; tail -15 "$AGENT_DIR/agent.log" | sed 's/^/   /'
+  else
+    case "${SVC_FAILED:-$MODE}" in   # systemd keeps the agent's output in its journal
+      systemd)      echo "Last log lines:"; $SUDO journalctl -u "$SERVICE" -n 15 --no-pager 2>/dev/null | sed 's/^/   /' ;;
+      systemd-user) echo "Last log lines:"; journalctl --user -u "$SERVICE" -n 15 --no-pager 2>/dev/null | sed 's/^/   /' ;;
+      *)            echo "It wrote no log - it never ran." ;;
+    esac
+  fi
+  echo "Run it in this terminal to see why:"
+  echo "   cd \"$AGENT_DIR\" && $NODE_BIN $RUN_ARGS"
   exit 1
 fi
 

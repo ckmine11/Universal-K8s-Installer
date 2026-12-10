@@ -90,11 +90,20 @@ if ($isAdmin) {
     $principal = New-ScheduledTaskPrincipal -UserId $user -LogonType Interactive -RunLevel Limited
     $when = 'when you log in (run as Administrator to start at boot)'
 }
+function Get-AgentProcess {
+    Get-CimInstance Win32_Process -ErrorAction SilentlyContinue |
+        Where-Object { $_.Name -eq 'node.exe' -and $_.CommandLine -like '*agent-bundle.js*' }
+}
+# started = seen, and the same process still there 3 seconds later (one that exits at once was only "seen")
 function Test-AgentRunning([int]$Seconds) {
     for ($i = 0; $i -lt $Seconds; $i++) {
         Start-Sleep -Seconds 1
-        if (Get-CimInstance Win32_Process -ErrorAction SilentlyContinue |
-            Where-Object { $_.Name -eq 'node.exe' -and $_.CommandLine -like '*agent-bundle.js*' }) { return $true }
+        $p = @(Get-AgentProcess)
+        if ($p.Count) {
+            Start-Sleep -Seconds 3
+            $ids = @(Get-AgentProcess | ForEach-Object { $_.ProcessId })
+            return [bool]($p | Where-Object { $ids -contains $_.ProcessId })
+        }
     }
     return $false
 }
