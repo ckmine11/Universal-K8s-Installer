@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security — the session token is no longer in sign-in answers (unless a script asks)
+- Sign-in, setup, sign-up, email verification and password change answered with the session token in the JSON body as well as in the httpOnly cookie. The console never used it; any script on the page could read it (one XSS away from a 24-hour session). The body now carries it only when the request asks with `"returnToken": true` (exactly `true`) — for scripts that use `Authorization: Bearer`. The browser keeps using the cookie.
+- **Scripts that sign in and read `token`**: add `"returnToken": true` to the request (API.md shows it). Deploy tokens (`kzt_…`) and MCP tokens are unchanged.
+
 ### Fixed — Gateway Agent behind a network that inspects HTTPS
 - A company proxy or firewall that inspects HTTPS re-signs KubeEZ's certificate with its own CA. The computer trusts that CA, Node's built-in list does not: the agent never connected ("unable to get local issuer certificate", over and over). The installers now start Node with `--use-system-ca` — the agent trusts what the computer trusts. A Node already on the computer is used only when it knows that option (22.15 or newer); otherwise the installer uses its own portable Node 24, so this works on every Windows, Linux and macOS machine.
 - The agent's log says what such an error means (the network inspects HTTPS; install the agent again, or ask IT to exempt the KubeEZ address).
