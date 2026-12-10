@@ -10,7 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed — Gateway Agent behind a network that inspects HTTPS
-- A company proxy or firewall that inspects HTTPS re-signs KubeEZ's certificate with its own CA. The computer trusts that CA, Node's built-in list does not: the agent never connected ("unable to get local issuer certificate", over and over). The installers now start Node with `--use-system-ca` (when the Node release knows it, 22.15 or newer) — the agent trusts what the computer trusts.
+- A company proxy or firewall that inspects HTTPS re-signs KubeEZ's certificate with its own CA. The computer trusts that CA, Node's built-in list does not: the agent never connected ("unable to get local issuer certificate", over and over). The installers now start Node with `--use-system-ca` — the agent trusts what the computer trusts. A Node already on the computer is used only when it knows that option (22.15 or newer); otherwise the installer uses its own portable Node 24, so this works on every Windows, Linux and macOS machine.
 - The agent's log says what such an error means (the network inspects HTTPS; install the agent again, or ask IT to exempt the KubeEZ address).
 - "…" in the agent's log read as "ΓÇª" in Windows PowerShell; it is "..." now.
 

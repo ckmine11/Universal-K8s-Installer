@@ -20,7 +20,8 @@ $AgentDir = Join-Path $HOME '.kubeez-agent'
 New-Item -ItemType Directory -Force -Path $AgentDir | Out-Null
 Set-Location $AgentDir
 
-# -- Node.js: a supported release (system node >= 22, otherwise a portable copy)
+# -- Node.js: a supported release (system node >= 22 that can trust the system's
+#    certificates - see --use-system-ca below - otherwise a portable copy)
 # Older Node lines are end-of-life (no security fixes). The portable copy is
 # pinned, checked against its official SHA-256, and replaces an older one.
 $NodeMin = 22
@@ -30,7 +31,9 @@ $NodeBin = $null
 $sys = Get-Command node -ErrorAction SilentlyContinue
 if ($sys) {
     $major = [int]((& $sys.Source -p "process.versions.node.split('.')[0]") 2>$null)
-    if ($major -ge $NodeMin) { $NodeBin = $sys.Source }
+    $sysCa = $false
+    try { & $sys.Source --use-system-ca -e 0 2>$null; $sysCa = ($LASTEXITCODE -eq 0) } catch { }
+    if ($major -ge $NodeMin -and $sysCa) { $NodeBin = $sys.Source }
 }
 if (-not $NodeBin) {
     $NodeBin = Join-Path $AgentDir 'bin\node.exe'

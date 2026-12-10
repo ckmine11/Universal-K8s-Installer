@@ -33,7 +33,8 @@ AGENT_DIR="$HOME/.kubeez-agent"
 SERVICE=kubeez-agent
 mkdir -p "$AGENT_DIR"; chmod 700 "$AGENT_DIR"; cd "$AGENT_DIR"
 
-# ── Node.js: a supported release (system node ≥ 22, otherwise a portable copy) ─
+# ── Node.js: a supported release (system node ≥ 22 that can trust the system's ──
+#    certificates — see --use-system-ca below — otherwise a portable copy)
 # Older Node lines are end-of-life and no longer get security fixes. The portable
 # copy is pinned and checked against its official SHA-256 (nodejs.org
 # SHASUMS256.txt); an older portable copy from an earlier install is replaced.
@@ -41,7 +42,7 @@ NODE_MIN=22
 NODE_VER=v24.22.3
 node_major() { "$1" -p 'process.versions.node.split(".")[0]' 2>/dev/null || echo 0; }
 NODE_BIN="$(command -v node 2>/dev/null || true)"
-if [ -n "$NODE_BIN" ] && [ "$(node_major "$NODE_BIN")" -lt "$NODE_MIN" ]; then NODE_BIN=""; fi
+if [ -n "$NODE_BIN" ] && { [ "$(node_major "$NODE_BIN")" -lt "$NODE_MIN" ] || ! "$NODE_BIN" --use-system-ca -e 0 >/dev/null 2>&1; }; then NODE_BIN=""; fi
 if [ -z "$NODE_BIN" ]; then
   if [ ! -x "$AGENT_DIR/bin/node" ] || [ "$("$AGENT_DIR/bin/node" -v 2>/dev/null)" != "$NODE_VER" ]; then
     say "Downloading Node.js $NODE_VER (portable, for the agent only)..."
