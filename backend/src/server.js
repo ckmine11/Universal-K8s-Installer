@@ -641,6 +641,16 @@ app.use((err, req, res, next) => {
     res.status(status).json({ error: hide ? 'Internal server error' : (err.message || 'Internal server error') })
 })
 
+// An add-on KubeEZ no longer offers: its record and saved settings go on every
+// cluster. Nothing is uninstalled; the log names the clusters, so an admin can.
+async function forgetRemovedAddon(key) {
+    const { addonSettingsStore } = await import('./services/addonSettings.js')
+    const names = await clusterStore.forgetAddon(key)
+    addonSettingsStore.dropAddon(key)
+    if (names.length) console.log(`[Add-ons] ${key} is no longer offered — forgotten on ${names.join(', ')}. To remove it from a cluster: helm uninstall ${key} -n ${key} && kubectl delete namespace ${key}`)
+    return names
+}
+
 const PORT = process.env.PORT || 3000
 
 server.listen(PORT, () => {
@@ -649,6 +659,10 @@ server.listen(PORT, () => {
         .catch(err => console.error('[ClusterStore] orgId backfill failed:', err.message))
     clusterStore.repairJobLeftovers()
         .catch(err => console.error('[ClusterStore] job-leftover repair failed:', err.message))
+    // the KubeEZ AI add-on is no longer offered: forget it on every cluster record
+    // (what runs on a cluster stays until someone runs helm uninstall kubeez-ai -n kubeez-ai)
+    forgetRemovedAddon('kubeez-ai')
+        .catch(err => console.error('[ClusterStore] add-on cleanup failed:', err.message))
     // what clusters deleted earlier left behind (open incidents, environments, reports …)
     import('./services/clusterCleanup.js').then(m => m.sweepDeletedClusters())
         .catch(err => console.error('[ClusterCleanup] sweep failed:', err.message))

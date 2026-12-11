@@ -24,3 +24,21 @@ test('job leftovers are cleared once; other clusters are left alone', async () =
     assert.deepEqual([c2.status, c2.mode], ['failed', 'install'])
     assert.equal(await clusterStore.repairJobLeftovers(), 0, 'nothing left to do')
 })
+
+test('the removed KubeEZ AI add-on is forgotten on every cluster record, settings too; other add-ons stay', async () => {
+    fs.writeFileSync(path.join(DATA, 'clusters.json'), JSON.stringify([
+        { id: 'a1', orgId: 'o', clusterName: 'prod', addons: { 'kubeez-ai': true, ingress: true }, masterNodes: [{ ip: '10.0.0.1' }] },
+        { id: 'a2', orgId: 'o', clusterName: 'dev', addons: { 'metrics-server': true }, masterNodes: [{ ip: '10.0.0.2' }] },
+        { id: 'a3', orgId: 'o', clusterName: 'bare', masterNodes: [{ ip: '10.0.0.3' }] },
+    ]))
+    fs.writeFileSync(path.join(DATA, 'addon-settings.json'), JSON.stringify({ a1: { 'kubeez-ai': { applied: { settings: { model: 'qwen2.5:3b' } }, history: [] }, ingress: { applied: null, history: [] } } }))
+    const { addonSettingsStore } = await import('../src/services/addonSettings.js')
+    assert.deepEqual(await clusterStore.forgetAddon('kubeez-ai'), ['prod'])
+    assert.equal(addonSettingsStore.dropAddon('kubeez-ai'), 1)
+    const [a1, a2, a3] = JSON.parse(fs.readFileSync(path.join(DATA, 'clusters.json'), 'utf8'))
+    assert.deepEqual(a1.addons, { ingress: true }); assert.deepEqual(a2.addons, { 'metrics-server': true }); assert.equal('addons' in a3, false)
+    assert.equal(a1.masterNodes[0].ip, '10.0.0.1', 'the rest of the record is untouched')
+    assert.deepEqual(Object.keys(JSON.parse(fs.readFileSync(path.join(DATA, 'addon-settings.json'), 'utf8')).a1), ['ingress'])
+    assert.deepEqual(await clusterStore.forgetAddon('kubeez-ai'), [], 'nothing left to do')
+    assert.equal(addonSettingsStore.dropAddon('kubeez-ai'), 0)
+})

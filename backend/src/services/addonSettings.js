@@ -61,6 +61,15 @@ class AddonSettingsStore {
         this._write(all)
     }
 
+    /** An add-on KubeEZ no longer offers: its settings and history go, on every cluster */
+    dropAddon(key) {
+        const all = this._read()
+        let n = 0
+        for (const c of Object.values(all)) if (c && Object.prototype.hasOwnProperty.call(c, key)) { delete c[key]; n++ }
+        if (n) this._write(all)
+        return n
+    }
+
     dropCluster(clusterId) {
         const all = this._read()
         if (all[clusterId]) { delete all[clusterId]; this._write(all) }

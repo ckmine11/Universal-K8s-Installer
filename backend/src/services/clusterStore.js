@@ -197,6 +197,20 @@ class ClusterStore {
         })
     }
 
+    // One-time cleanup: an add-on KubeEZ no longer offers (the KubeEZ AI add-on)
+    // is forgotten on every cluster record. Nothing is uninstalled on the cluster
+    // itself. Answers the names of the clusters that had it.
+    async forgetAddon(key) {
+        return this.withLock(async () => {
+            const raw = JSON.parse(await fs.promises.readFile(CLUSTERS_FILE, 'utf8').catch(() => '[]'))
+            const had = raw.filter(c => c.addons && Object.prototype.hasOwnProperty.call(c.addons, key))
+            if (!had.length) return []
+            for (const c of had) delete c.addons[key]
+            await this._write(JSON.stringify(raw, null, 2))
+            return had.map(c => c.clusterName || c.id)
+        })
+    }
+
     // Labels (env=prod, team=payments) for cluster access rules — only the
     // labels change; the stored node credentials are not touched
     async setLabels(id, labels) {

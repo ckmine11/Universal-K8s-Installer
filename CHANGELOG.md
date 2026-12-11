@@ -13,7 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 KubeEZ AI stays: Ask AI, explanations, fixes, Create YAML, ChatOps and the rest work with the AI each workspace connects (OpenRouter sign-in, a cloud API key, or a model on your own machine or network). What is gone is the model KubeEZ itself provided:
 
-- **The KubeEZ AI add-on** (Ollama inside a cluster). It is no longer in Add-ons, nor among the Free add-ons (29 add-ons now). The **KubeEZ AI add-on** engine is gone from Connect AI. Engines that used it are no longer used. A cluster that has the add-on keeps running it until you remove it: `helm uninstall kubeez-ai -n kubeez-ai`, then `kubectl delete namespace kubeez-ai`.
+- **The KubeEZ AI add-on** (Ollama inside a cluster). It is no longer in Add-ons, nor among the Free add-ons (29 add-ons now). The **KubeEZ AI add-on** engine is gone from Connect AI. Engines that used it are no longer used. On start, KubeEZ forgets the add-on on every cluster record (and its saved settings), and logs the clusters that had it. It does not uninstall anything: a cluster that has the add-on keeps running it until you remove it with `helm uninstall kubeez-ai -n kubeez-ai`, then `kubectl delete namespace kubeez-ai`.
 - **The KubeEZ server model** (`KUBEEZ_AI_URL` / `KUBEEZ_AI_MODEL`). KubeEZ no longer downloads or uses a model next to the server. These variables no longer do anything.
   - The "Server model: questions per day" setting is gone.
   - When no engine is connected, Ask AI says so instead of falling back to a built-in model.
