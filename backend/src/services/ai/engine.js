@@ -12,7 +12,7 @@
 // facts and the rule-based result instead (never a hang, never a blank).
 import { randomBytes, createHash } from 'crypto'
 import { aiStore } from './aiStore.js'
-import { chat, serverModel } from './providers.js'
+import { chat } from './providers.js'
 import { redact } from './redact.js'
 import { wrapUntrusted, detectInjection, UNTRUSTED_RULES, clean } from './guard.js'
 import { auditLog } from '../auditLog.js'
@@ -23,14 +23,12 @@ export class AiUnavailable extends Error {
     constructor(message, attempts = []) { super(message); this.code = 'AI_UNAVAILABLE'; this.attempts = attempts; this.status = 503 }
 }
 
-const LOCAL_KINDS = new Set(['ollama', 'server', 'cluster'])
-const SERVER = { id: 'server', name: 'KubeEZ server model', kind: 'server', builtin: true }
-export const serverAvailable = () => !!serverModel().url
+const LOCAL_KINDS = new Set(['ollama'])
 
 // ── circuit breaker: an engine that keeps failing is skipped for a while ──
 const breaker = new Map()   // providerKey → { fails, openUntil }
 const OPEN_AFTER = 3, OPEN_MS = 2 * 60 * 1000
-const keyOf = (orgId, p) => p.kind === 'server' ? 'server' : `${orgId}:${p.id}`
+const keyOf = (orgId, p) => `${orgId}:${p.id}`
 export const breakerState = (orgId, p) => { const b = breaker.get(keyOf(orgId, p)); return b && b.openUntil > Date.now() ? { open: true, until: b.openUntil, fails: b.fails, ...(b.reason ? { reason: b.reason, account: true } : {}) } : { open: false, fails: b?.fails || 0 } }
 /** The engine was changed (new key, model, address) or answered a test: try it again right away. */
 export const resetBreaker = (orgId, p) => breaker.delete(keyOf(orgId, p))
@@ -71,14 +69,15 @@ function acquire(k, max, waitMs) {
 function release(k) { const s = slots.get(k); if (!s) return; s.busy = Math.max(0, s.busy - 1); const next = s.waiting.shift(); if (next) next.resolve() }
 export const queueState = (orgId, p) => { const s = slots.get(keyOf(orgId, p)); return { busy: s?.busy || 0, waiting: s?.waiting.length || 0 } }
 
-/** The engines a task uses, in order (configured route → all enabled → the server model). */
+/** The engines a task uses, in order (configured route → all enabled). KubeEZ has no model of its own. */
 export function routeFor(orgId, task) {
     const s = aiStore.get(orgId)
     const enabled = s.providers.filter(p => p.enabled !== false)
-    const byId = new Map([...enabled.map(p => [p.id, p]), ...(serverAvailable() ? [['server', SERVER]] : [])])
-    const ids = (s.routes[task]?.length ? s.routes[task] : s.routes.default?.length ? s.routes.default : [...enabled.map(p => p.id), 'server'])
+    const byId = new Map(enabled.map(p => [p.id, p]))
+    const ids = (s.routes[task]?.length ? s.routes[task] : s.routes.default?.length ? s.routes.default : enabled.map(p => p.id))
     const out = [...new Set(ids)].map(id => byId.get(id)).filter(Boolean)
-    return out.length ? out : (serverAvailable() ? [SERVER] : [])
+    // a route that names only removed engines: every enabled engine instead
+    return out.length ? out : enabled
 }
 
 // every answer is in English, whatever language the question, the logs or the data are in —
@@ -210,7 +209,6 @@ export async function ask(user, opts) {
     for (const p of route) {
         if (capped && !isOffline(p)) { attempts.push({ provider: p.name, kind: p.kind, skipped: 'monthly AI budget reached' }); continue }
         if (!opts.only && breakerState(orgId, p).open) { const b = breakerState(orgId, p); attempts.push({ provider: p.name, kind: p.kind, skipped: b.reason ? `paused — ${b.reason}` : 'failing — paused for a moment', ...(b.account ? { account: true } : {}) }); continue }
-        if (!opts.only && p.kind === 'server' && aiStore.usedToday(orgId) >= s.dailyLimit) { attempts.push({ provider: p.name, kind: p.kind, skipped: `daily limit (${s.dailyLimit}) reached` }); continue }
         const local = LOCAL_KINDS.has(p.kind) || !!p.offline   // a model on someone's own machine: slower, one at a time
         const timeoutMs = opts.timeoutMs || (local ? 150000 : 60000)
         let release
@@ -249,7 +247,7 @@ export async function ask(user, opts) {
                     // tokens and cost (estimated from the text when the engine does not say)
                     const used = recordUse(orgId, p, r, { prompt: system + JSON.stringify(attempt === 1 || !redo ? messages : redo), answer: r.text })
                     attempts.push({ provider: p.name, kind: p.kind, model: r.model, ms: Date.now() - a0, ok: true, tokensIn: used.tokensIn, tokensOut: used.tokensOut, ...(used.estimated ? { estimated: true } : {}), ...(used.usd ? { usd: +used.usd.toFixed(6) } : {}) })
-                    if (!opts.only) { noteResult(orgId, p, true); if (p.kind === 'server') aiStore.countUse(orgId) }
+                    if (!opts.only) noteResult(orgId, p, true)
                     result = { ...r, json, provider: p.name, providerId: p.id, providerKind: p.kind }
                     break
                 } catch (e) {

@@ -9,6 +9,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Removed — KubeEZ no longer ships an AI model of its own
+
+KubeEZ AI stays: Ask AI, explanations, fixes, Create YAML, ChatOps and the rest work with the AI each workspace connects (OpenRouter sign-in, a cloud API key, or a model on your own machine or network). What is gone is the model KubeEZ itself provided:
+
+- **The KubeEZ AI add-on** (Ollama inside a cluster). It is no longer in Add-ons, nor among the Free add-ons (29 add-ons now). The **KubeEZ AI add-on** engine is gone from Connect AI. Engines that used it are no longer used. A cluster that has the add-on keeps running it until you remove it: `helm uninstall kubeez-ai -n kubeez-ai`, then `kubectl delete namespace kubeez-ai`.
+- **The KubeEZ server model** (`KUBEEZ_AI_URL` / `KUBEEZ_AI_MODEL`). KubeEZ no longer downloads or uses a model next to the server. These variables no longer do anything.
+  - The "Server model: questions per day" setting is gone.
+  - When no engine is connected, Ask AI says so instead of falling back to a built-in model.
+- **`ai-offline.sh`** — it was for the server model and the add-on. For a network without internet, copy the model files to your own runtime (for Ollama: `ollama pull` elsewhere, then copy `~/.ollama/models`) and connect it. If KubeEZ cannot reach it directly, use **How KubeEZ reaches it → one of your clusters**.
+
 ### Fixed — Flannel and Calico work with every Kubernetes version, on install and on upgrade
 - **Calico follows the Kubernetes version.** Every cluster used to get Calico v3.28.0, which Calico tests only up to Kubernetes 1.30. Now each Kubernetes version gets the newest Calico tested with it (docs.tigera.io): 1.27–1.28 → 3.28.5, 1.29–1.30 → 3.29.7, 1.31 → 3.30.7, 1.32–1.33 → 3.31.7, 1.34 → 3.32.4, 1.35–1.37 → 3.33.1. A version newer than the table gets the newest Calico and the log says it is untested.
 - **Flannel is pinned** to v0.28.11 (was "latest", a different file on every install).

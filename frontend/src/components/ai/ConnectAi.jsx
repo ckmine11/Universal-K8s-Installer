@@ -1,5 +1,5 @@
 import { useState, useEffect, useMemo } from 'react'
-import { X, Loader2, ArrowLeft, PlugZap, CheckCircle2, AlertTriangle, Search, Server, Cloud, Boxes, Bot, ExternalLink, Sparkles, Zap, Star, Download, LogIn } from 'lucide-react'
+import { X, Loader2, ArrowLeft, PlugZap, CheckCircle2, AlertTriangle, Search, Server, Cloud, Bot, ExternalLink, Sparkles, Zap, Star, Download, LogIn } from 'lucide-react'
 import { apiFetch } from '../../context/AuthContext'
 import { useToast } from '../ToastProvider'
 import useBackdropClose from '../ui/useBackdropClose'
@@ -7,7 +7,7 @@ import useBackdropClose from '../ui/useBackdropClose'
 // Connect AI: any model, offline or cloud.
 //   1. pick where it runs — an offline runtime on your own machine / server
 //      (Ollama, LM Studio, vLLM, llama.cpp, LocalAI, TGI, Jan… or any
-//      OpenAI-compatible server), the KubeEZ AI add-on, or a cloud API
+//      OpenAI-compatible server), or a cloud API (KubeEZ runs no model of its own)
 //   2. connect: KubeEZ reads the engine's models live (so new models show
 //      up by themselves), tells which runtime answered, suggests one
 //   3. add it — and, if wanted, run the quality test on it straight away
@@ -20,7 +20,7 @@ async function call(url, opts) {
     return d
 }
 const json = (method, body) => ({ method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
-const iconOf = (p) => p.kind === 'cluster' ? Boxes : p.kind === 'ollama' ? Bot : p.group === 'offline' ? Server : Cloud
+const iconOf = (p) => p.kind === 'ollama' ? Bot : p.group === 'offline' ? Server : Cloud
 
 function Tag({ children, className = '' }) { return <span className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${className}`}>{children}</span> }
 
@@ -102,12 +102,12 @@ export default function ConnectAi({ data, initial, onClose, onSaved }) {
     useEffect(() => { if (editing && preset) connect() }, [])   // eslint-disable-line react-hooks/exhaustive-deps
 
     const empty = disc && disc.ok && !disc.models.length && ['ollama', 'cluster'].includes(preset?.kind)
-    const canSave = preset && f.name.trim().length >= 2 && f.model.trim() && (!needsUrl || f.baseUrl.trim()) && (preset.kind !== 'cluster' || f.clusterId) && (!preset.needsKey || f.apiKey || (editing && initial.hasKey))
+    const canSave = preset && f.name.trim().length >= 2 && f.model.trim() && (!needsUrl || f.baseUrl.trim()) && (!preset.needsKey || f.apiKey || (editing && initial.hasKey))
 
     const save = async (ev) => {
         ev.preventDefault(); setSaving(true)
         try {
-            const body = { name: f.name.trim(), model: f.model.trim(), ...(needsUrl ? { baseUrl: f.baseUrl.trim() } : {}), ...(preset.kind === 'cluster' ? { clusterId: f.clusterId } : {}), ...(canVia ? { viaClusterId: f.viaClusterId || null } : {}), ...(f.apiKey ? { apiKey: f.apiKey } : {}) }
+            const body = { name: f.name.trim(), model: f.model.trim(), ...(needsUrl ? { baseUrl: f.baseUrl.trim() } : {}), ...(canVia ? { viaClusterId: f.viaClusterId || null } : {}), ...(f.apiKey ? { apiKey: f.apiKey } : {}) }
             let saved
             if (editing) saved = await call(`/api/ai/providers/${initial.id}`, json('PUT', body))
             else saved = await call('/api/ai/providers', json('POST', { ...body, preset: preset.id, qualityCheck: quality }))
@@ -141,7 +141,7 @@ export default function ConnectAi({ data, initial, onClose, onSaved }) {
                         {[['cloud', 'Cloud — sign in, or use your own API key', 'Fast and strong models; billed to your own account. Secrets are masked before anything is sent.'], ['offline', 'Offline — on your own machine or server', 'Free, private: the data stays with you. Any model your runtime can run.']].map(([g, title, hint]) => (
                             <div key={g}>
                                 <div className="text-sm font-semibold text-white">{title}</div>
-                                <p className="text-[11px] text-slate-500 mb-2">{hint}{g === 'offline' && data.saas ? ' On KubeEZ Cloud your server must be reachable over https — or use the KubeEZ AI add-on, which needs nothing exposed.' : ''}</p>
+                                <p className="text-[11px] text-slate-500 mb-2">{hint}{g === 'offline' && data.saas ? ' On KubeEZ Cloud your server must be reachable over https — or reach it through one of your clusters, with nothing exposed.' : ''}</p>
                                 {g === 'cloud' && (
                                     <button type="button" onClick={signIn} disabled={signingIn} className="w-full mb-2 text-left rounded-xl border border-violet-400/40 bg-gradient-to-r from-violet-500/15 to-fuchsia-500/10 px-4 py-3 hover:border-violet-300/70 transition flex items-center gap-3">
                                         {signingIn ? <Loader2 className="w-5 h-5 animate-spin text-violet-200" /> : <LogIn className="w-5 h-5 text-violet-200" />}
@@ -173,16 +173,6 @@ export default function ConnectAi({ data, initial, onClose, onSaved }) {
                     <form onSubmit={save} className="space-y-4">
                         <p className="text-[11px] text-slate-400 leading-relaxed">{preset.note}</p>
                         {preset.id === 'openrouter' && !editing && <button type="button" onClick={signIn} disabled={signingIn} className="kz-btn-ghost !text-xs">{signingIn ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <LogIn className="w-3.5 h-3.5" />} Sign in instead — no API key needed</button>}
-                        {preset.kind === 'cluster' && (
-                            <div>
-                                <label className="kz-label" htmlFor="ca-cluster">Cluster</label>
-                                <select id="ca-cluster" className="kz-input" value={f.clusterId} onChange={e => set('clusterId', e.target.value)} disabled={editing}>
-                                    <option value="">Pick a cluster…</option>
-                                    {data.clusters.map(c => <option key={c.id} value={c.id}>{c.name}{c.hasAi ? ' — KubeEZ AI installed' : ''}</option>)}
-                                </select>
-                                {!data.clusters.some(c => c.hasAi) && <p className="text-[11px] text-amber-300/90 mt-1">Install the <b>KubeEZ AI</b> add-on on a cluster first (cluster page → Add-ons). It is free.</p>}
-                            </div>
-                        )}
                         {canVia && (
                             <div>
                                 <label className="kz-label" htmlFor="ca-via">How KubeEZ reaches it</label>
@@ -210,7 +200,7 @@ export default function ConnectAi({ data, initial, onClose, onSaved }) {
                         )}
 
                         <div className="flex flex-wrap items-center gap-3">
-                            <button type="button" onClick={connect} disabled={connecting || (needsUrl && !f.baseUrl.trim()) || (preset.kind === 'cluster' && !f.clusterId) || (!editing && preset.needsKey && !f.apiKey)} className="kz-btn-ghost">
+                            <button type="button" onClick={connect} disabled={connecting || (needsUrl && !f.baseUrl.trim()) || (!editing && preset.needsKey && !f.apiKey)} className="kz-btn-ghost">
                                 {connecting ? <Loader2 className="w-4 h-4 animate-spin" /> : <PlugZap className="w-4 h-4" />} {disc ? 'Connect again' : 'Connect & find models'}
                             </button>
                             {disc && (
@@ -224,7 +214,7 @@ export default function ConnectAi({ data, initial, onClose, onSaved }) {
                         {disc && !disc.ok && offline && /https|private|internal|not allowed/i.test(disc.detail || '') && (
                             <p className="rounded-xl border border-amber-400/25 bg-amber-500/[0.05] p-3 text-[11px] text-amber-100 leading-relaxed">
                                 KubeEZ Cloud reaches your model over the internet, so it needs a <b>public https address</b> (e.g. behind a reverse proxy or a tunnel such as Cloudflare Tunnel).
-                                {' '}For a model on your own network with nothing exposed, {canVia ? <><button type="button" className="underline text-amber-200" onClick={() => { set('viaClusterId', data.clusters[0].id); setDisc(null) }}>reach it through your cluster {data.clusters[0].name}</button> ("How KubeEZ reaches it" above), or </> : ''}use the <button type="button" className="underline text-amber-200" onClick={() => pick(presets.find(p => p.id === 'kubeez-addon'))}>KubeEZ AI add-on</button> in your cluster.
+                                {' '}For a model on your own network with nothing exposed, {canVia ? <><button type="button" className="underline text-amber-200" onClick={() => { set('viaClusterId', data.clusters[0].id); setDisc(null) }}>reach it through your cluster {data.clusters[0].name}</button> ("How KubeEZ reaches it" above).</> : 'connect a cluster first, then reach it through that cluster.'}
                             </p>
                         )}
                         {disc?.models?.length > 0 && (

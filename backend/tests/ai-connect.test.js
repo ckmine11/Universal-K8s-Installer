@@ -12,7 +12,6 @@ import { startServer, client, tempDataDir } from './helpers/server.js'
 const DATA = tempDataDir()
 process.env.KUBEEZ_DATA_DIR = DATA
 process.env.APP_SECRET ||= 'test-secret'
-delete process.env.KUBEEZ_AI_URL
 const prevMode = process.env.KUBEEZ_MODE
 process.env.KUBEEZ_MODE = 'selfhosted'   // the fake runtimes run on localhost
 
@@ -51,7 +50,8 @@ after(() => { process.env.KUBEEZ_MODE = prevMode; fs.rmSync(DATA, { recursive: t
 describe('the presets', () => {
     test('offline runtimes beyond Ollama, the add-on, and the cloud providers', () => {
         const ids = PRESETS.map(p => p.id)
-        for (const id of ['ollama', 'lmstudio', 'vllm', 'llamacpp', 'localai', 'tgi', 'jan', 'koboldcpp', 'textgen-webui', 'other-local', 'kubeez-addon']) assert.ok(ids.includes(id), id)
+        for (const id of ['ollama', 'lmstudio', 'vllm', 'llamacpp', 'localai', 'tgi', 'jan', 'koboldcpp', 'textgen-webui', 'other-local']) assert.ok(ids.includes(id), id)
+        assert.equal(ids.includes('kubeez-addon'), false, 'KubeEZ runs no model of its own')
         for (const id of ['anthropic', 'gemini', 'openai', 'openrouter', 'groq', 'mistral', 'deepseek', 'together', 'fireworks', 'xai', 'other-cloud']) assert.ok(ids.includes(id), id)
         assert.ok(PRESETS.filter(p => p.group === 'offline').every(p => !p.needsKey), 'offline runtimes need no key')
         assert.ok(PRESETS.filter(p => p.group === 'cloud').every(p => p.needsKey), 'cloud APIs need a key')

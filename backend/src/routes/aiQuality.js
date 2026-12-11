@@ -1,8 +1,6 @@
 import express from 'express'
 import { requirePermission } from '../middleware/authMiddleware.js'
 import { aiStore } from '../services/ai/aiStore.js'
-import { serverAvailable } from '../services/ai/engine.js'
-import { serverModel } from '../services/ai/providers.js'
 import { auditLog } from '../services/auditLog.js'
 import { buildAiBom } from '../services/ai/aibom.js'
 import { examplesOf, removeExample, datasetJsonl } from '../services/ai/learning.js'
@@ -12,11 +10,9 @@ import { EXAM, EXAM_VERSION, startExam, cancelExam, isRunning, runsOf, runView, 
 const router = express.Router()
 const fail = (res, e) => res.status(e.status || 500).json({ error: e.message })
 
-// every engine of the workspace, incl. the server model — by id
+// every engine of the workspace — by id
 function enginesOf(orgId) {
-    const list = aiStore.get(orgId).providers.map(p => ({ ...p }))
-    if (serverAvailable()) list.push({ id: 'server', name: 'KubeEZ server model', kind: 'server', builtin: true, model: serverModel().model })
-    return list
+    return aiStore.get(orgId).providers.map(p => ({ ...p }))
 }
 
 // the engine to use first for Explain — among the engines the workspace has now; a single

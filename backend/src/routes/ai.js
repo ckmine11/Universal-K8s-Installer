@@ -1,9 +1,9 @@
 import express from 'express'
 import { requirePermission } from '../middleware/authMiddleware.js'
 import { aiStore, TASKS, AUTONOMY } from '../services/ai/aiStore.js'
-import { KINDS, health, pullModel, serverModel, serverModelState, checkViaClusterUrl } from '../services/ai/providers.js'
+import { KINDS, health, pullModel, checkViaClusterUrl } from '../services/ai/providers.js'
 import { checkProviderUrl } from '../services/ai/http.js'
-import { ask, routeFor, breakerState, resetBreaker, queueState, serverAvailable, AiUnavailable } from '../services/ai/engine.js'
+import { ask, routeFor, breakerState, resetBreaker, queueState, AiUnavailable } from '../services/ai/engine.js'
 import { canSeeCluster } from '../services/accessControl.js'
 import { clusterStore } from '../services/clusterStore.js'
 import { auditLog } from '../services/auditLog.js'
@@ -25,7 +25,6 @@ const priceLater = (orgId, p) => { autoPrice(orgId, p).catch(() => { }) }
 const router = express.Router()
 const fail = (res, e) => res.status(e.status || (e.code === 'BAD_URL' ? 400 : 500)).json({ error: e.message, code: e.code, attempts: e.attempts })
 const bad = (m) => Object.assign(new Error(m), { status: 400 })
-const SERVER = () => serverAvailable() ? { id: 'server', name: 'KubeEZ server model', kind: 'server', model: serverModel().model, builtin: true, enabled: true, state: { ...serverModelState } } : null
 const pulls = new Map()   // `${org}:${provider}` → { model, status, error, at }
 
 export function cleanProvider(input, orgClusterIds, partial = false) {
@@ -39,10 +38,10 @@ export function cleanProvider(input, orgClusterIds, partial = false) {
     if (input.preset && !preset) throw bad('Unknown engine')
     if (!partial) {
         const k = preset ? preset.kind : input.kind
-        if (!KINDS[k] || k === 'server') throw bad('Unknown engine type')
+        if (!KINDS[k]) throw bad('Unknown engine type')
         out.kind = k
         if (preset) { out.preset = preset.id; out.offline = preset.group === 'offline' }
-        else if (['ollama', 'cluster'].includes(k)) out.offline = true
+        else if (k === 'ollama') out.offline = true
     }
     const kind = out.kind || input.kind
     const needsKey = preset ? !!preset.needsKey : KINDS[kind]?.needsKey
@@ -63,14 +62,7 @@ export function cleanProvider(input, orgClusterIds, partial = false) {
         if (m && !/^[A-Za-z0-9][A-Za-z0-9._:/@-]{0,120}$/.test(m)) throw bad('Model name: letters, numbers and . _ : / @ -')
         out.model = m || null
     }
-    if (!partial && !out.model && kind !== 'cluster') throw bad('Which model? (e.g. qwen2.5:3b, gpt-4.1-mini, gemini-2.5-flash, claude-opus-5)')
-    if (input.clusterId !== undefined) {
-        if (kind === 'cluster' || input.clusterId) {
-            if (!orgClusterIds.includes(input.clusterId)) throw bad('Pick one of your clusters')
-            out.clusterId = input.clusterId
-        }
-    }
-    if (!partial && kind === 'cluster' && !out.clusterId) throw bad('Pick the cluster where the KubeEZ AI add-on runs')
+    if (!partial && !out.model) throw bad('Which model? (e.g. qwen2.5:3b, gpt-4.1-mini, gemini-2.5-flash, claude-opus-5)')
     if (input.apiKey !== undefined) {
         const k = String(input.apiKey || '').trim()
         if (k.length > 500) throw bad('That API key is too long')
@@ -86,11 +78,10 @@ const orgClusters = async (req) => (await clusterStore.getClusters().catch(() =>
 // Everything AI settings shows
 router.get('/', requirePermission('ai:use'), async (req, res) => {
     const s = aiStore.get(req.user.orgId)
-    const server = SERVER()
     const latest = latestByEngine(req.user.orgId), fb = feedbackStats(req.user.orgId)
     const raw = Object.fromEntries(s.providers.map(p => [p.id, p]))
     const clusterNames = Object.fromEntries((await orgClusters(req)).map(c => [c.id, c.clusterName]))
-    const engines = [...s.providers.map(p => aiStore.view(p)), ...(server ? [server] : [])].map(p => {
+    const engines = s.providers.map(p => aiStore.view(p)).map(p => {
         const q = latest[p.id]
         const lastRun = runsOf(req.user.orgId).find(r => r.engineId === p.id && ['done', 'failed'].includes(r.status))
         return {
@@ -104,11 +95,11 @@ router.get('/', requirePermission('ai:use'), async (req, res) => {
     })
     res.json({
         enabled: s.enabled, autonomy: s.autonomy, actionsEnabled: s.actionsEnabled, maskEmails: s.maskEmails, maskIps: s.maskIps,
-        dailyLimit: s.dailyLimit, usedToday: aiStore.usedToday(req.user.orgId), costRates: s.costRates,
+        costRates: s.costRates,
         alertExplain: s.alertExplain !== false, digest: s.digest || 'off', digestHour: s.digestHour ?? 9, aiCost: { budget: 0, currency: '$', perUsd: 1, ...(s.aiCost || {}) },
         engines, routes: s.routes, effectiveRoutes: Object.fromEntries(Object.keys(TASKS).map(t => [t, routeFor(req.user.orgId, t).map(p => p.id)])),
-        tasks: TASKS, kinds: KINDS, presets: PRESETS, ollamaSuggestions: OLLAMA_SUGGESTIONS, saas: process.env.KUBEEZ_MODE === 'saas', autonomyLevels: AUTONOMY, server: server ? { model: server.model } : null,
-        clusters: (await orgClusters(req)).filter(c => canSeeCluster(req.user, c)).map(c => ({ id: c.id, name: c.clusterName, hasAi: !!c.addons?.['kubeez-ai'] })),
+        tasks: TASKS, kinds: KINDS, presets: PRESETS, ollamaSuggestions: OLLAMA_SUGGESTIONS, saas: process.env.KUBEEZ_MODE === 'saas', autonomyLevels: AUTONOMY,
+        clusters: (await orgClusters(req)).filter(c => canSeeCluster(req.user, c)).map(c => ({ id: c.id, name: c.clusterName })),
         chatops: chatopsChannels(req.user.orgId)
     })
 })
@@ -148,7 +139,6 @@ router.put('/settings', requirePermission('ai:manage'), (req, res) => {
         if (b.maskEmails !== undefined) patch.maskEmails = !!b.maskEmails
         if (b.maskIps !== undefined) patch.maskIps = !!b.maskIps
         if (b.autonomy !== undefined) { if (!AUTONOMY.includes(b.autonomy)) throw bad('Autonomy: suggest, approve or auto'); patch.autonomy = b.autonomy }
-        if (b.dailyLimit !== undefined) { const n = Number(b.dailyLimit); if (!Number.isInteger(n) || n < 0 || n > 10000) throw bad('Daily limit: 0 – 10000'); patch.dailyLimit = n }
         if (b.costRates !== undefined) {
             const r = b.costRates || {}
             const n = (v, label) => { const x = Number(v); if (!Number.isFinite(x) || x < 0 || x > 1e6) throw bad(`${label}: a number from 0`); return x }
@@ -167,7 +157,7 @@ router.put('/settings', requirePermission('ai:manage'), (req, res) => {
             patch.aiCost = { budget, currency: c.currency, perUsd }
         }
         if (b.routes !== undefined) {
-            const ids = new Set([...s.providers.map(p => p.id), 'server'])
+            const ids = new Set(s.providers.map(p => p.id))
             const routes = {}
             for (const [task, list] of Object.entries(b.routes || {})) {
                 if (!TASKS[task] && task !== 'default') continue
@@ -293,7 +283,7 @@ router.post('/digest/send', requirePermission('ai:manage'), async (req, res) => 
     } catch (e) { fail(res, e) }
 })
 
-const findEngine = (req) => req.params.id === 'server' ? SERVER() : aiStore.get(req.user.orgId).providers.find(p => p.id === req.params.id)
+const findEngine = (req) => aiStore.get(req.user.orgId).providers.find(p => p.id === req.params.id)
 
 // Is it reachable, is the model there?
 router.post('/providers/:id/test', requirePermission('ai:manage'), async (req, res) => {

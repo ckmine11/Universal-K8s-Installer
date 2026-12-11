@@ -11,7 +11,6 @@ import { tempDataDir } from './helpers/server.js'
 const DATA = tempDataDir()
 process.env.KUBEEZ_DATA_DIR = DATA
 process.env.APP_SECRET ||= 'test-secret'
-delete process.env.KUBEEZ_AI_URL
 after(() => fs.rmSync(DATA, { recursive: true, force: true }))
 
 const { parseSnapshot, limitSnapshot, queryOf, answerQuery, snapshotText, SNAPSHOT_SCRIPT, _setSnapshot } = await import('../src/services/ai/clusterQuery.js')

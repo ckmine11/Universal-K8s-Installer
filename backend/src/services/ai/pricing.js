@@ -6,7 +6,7 @@ import { requestJson } from './http.js'
 import { aiStore } from './aiStore.js'
 
 const LIST_URL = () => process.env.KUBEEZ_OPENROUTER_MODELS_URL || 'https://openrouter.ai/api/v1/models'
-const LOCAL = new Set(['ollama', 'server', 'cluster'])
+const LOCAL = new Set(['ollama'])
 let table = null   // { at, map: id → { in, out } }
 
 export async function priceTable({ refresh = false } = {}) {

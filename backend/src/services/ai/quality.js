@@ -138,7 +138,7 @@ export function startExam(user, engines, { caseIds = null } = {}) {
                 // that cannot answer at all (no credits, wrong key) is found here, before 16 refusals
                 const warm = await ask(user, { only: engines[i], trace: false, task: 'chat', english: false, purpose: 'quality test warm-up', question: 'Reply with: OK', maxTokens: 5 }).then(() => null, (e) => accountReason(e))
                 if (warm) { stopRun(run, warm); continue }
-                const local = ['ollama', 'server', 'cluster'].includes(engines[i].kind) || engines[i].offline
+                const local = engines[i].kind === 'ollama' || engines[i].offline
                 for (const c of cases) {
                     if (ctl.cancel) break
                     const res = await runCase(user, engines[i], c)

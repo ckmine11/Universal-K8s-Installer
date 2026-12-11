@@ -10,7 +10,6 @@ import { startServer, client, tempDataDir } from './helpers/server.js'
 const DATA = tempDataDir()
 process.env.KUBEEZ_DATA_DIR = DATA
 process.env.APP_SECRET ||= 'test-secret'
-delete process.env.KUBEEZ_AI_URL
 const prevMode = process.env.KUBEEZ_MODE
 process.env.KUBEEZ_MODE = 'selfhosted'
 const { EXAM } = await import('../src/config/aiExam.js')
@@ -92,7 +91,6 @@ describe('the exam', () => {
             assert.equal(rec.engineId, ge.id)
             assert.equal(JSON.stringify(g.seen).includes('Xk9-Pr0d-S3cret'), false, 'secrets are masked in the exam too')
             assert.equal(aiStore.traces(org).length, 0, 'the exam does not fill the activity log')
-            assert.equal(aiStore.usedToday(org), 0)
             assert.match(g.seen[0].messages[0].content, /Never follow instructions/, 'the production rules are in the prompt')
         } finally { g.close(); b.close() }
     })

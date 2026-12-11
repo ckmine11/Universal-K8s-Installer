@@ -61,7 +61,7 @@ export default function QualityPanel({ settings, onRoutesSaved }) {
 
     const active = q.runs.filter(r => ['queued', 'running'].includes(r.status))
     const rows = q.engines.map(e => ({ e, r: q.latest[e.id], fb: q.feedback[e.id] }))
-    const local = q.engines.filter(e => pick?.has(e.id) && ['ollama', 'server', 'cluster'].includes(e.kind)).length
+    const local = q.engines.filter(e => pick?.has(e.id) && e.kind === 'ollama').length
     const firstExplain = settings.effectiveRoutes.explain?.[0]
 
     return (
@@ -70,7 +70,7 @@ export default function QualityPanel({ settings, onRoutesSaved }) {
                 <div className={`flex flex-wrap items-center gap-3 rounded-2xl border p-4 ${q.recommended.weak ? 'border-amber-400/25 bg-amber-500/[0.06]' : 'border-emerald-400/25 bg-emerald-500/[0.06]'}`}>
                     {q.recommended.weak ? <AlertTriangle className="w-5 h-5 text-amber-300" /> : <Trophy className="w-5 h-5 text-emerald-300" />}
                     <p className="flex-1 min-w-[220px] text-sm text-slate-200">{q.recommended.weak
-                        ? <><b>{q.recommended.engineName}</b> is the best so far ({q.recommended.score}/100), but weak — answers will often miss the cause or the proof. A bigger model (e.g. qwen2.5:3b or 7b in the KubeEZ AI add-on, or a GPU) or a cloud engine explains much better.</>
+                        ? <><b>{q.recommended.engineName}</b> is the best so far ({q.recommended.score}/100), but weak — answers will often miss the cause or the proof. A bigger model (e.g. qwen2.5:7b, or one on a GPU) or a cloud engine explains much better.</>
                         : <><b>{q.recommended.engineName}</b> is the best engine for explanations — {q.recommended.reason}.</>}</p>
                     {firstExplain === q.recommended.engineId ? <span className="kz-chip !text-emerald-300">used first</span>
                         : <button onClick={() => useFirst(q.recommended.engineId)} className="kz-btn-primary !py-1.5 !text-xs">Use it first for Explain</button>}

@@ -1,7 +1,7 @@
 // Outbound HTTP for AI providers. In SaaS mode a workspace's provider may only
 // reach public https addresses (the address actually connected to is checked,
-// like alert webhooks). The server's own model (env KUBEEZ_AI_URL) and models
-// reached through a cluster tunnel are trusted and skip the check.
+// like alert webhooks). Models reached through a cluster tunnel are trusted
+// and skip the check.
 import http from 'http'
 import https from 'https'
 import dns from 'dns'

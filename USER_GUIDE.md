@@ -158,7 +158,7 @@ Backups and the Explorer use the same surfaces.
 
 ## 6. Add-ons
 
-30 add-ons: Nginx Ingress, Prometheus + Grafana, Kubernetes Dashboard, cert-manager, Longhorn, Argo CD, S3 (SeaweedFS), Velero, KubeEZ Explorer, Metrics Server, MetalLB, Loki, Sealed Secrets, External Secrets, Argo Rollouts, KEDA, Kyverno, NFS storage, volume snapshots, Elasticsearch + Kibana, Fluentd, Fluent Bit, Harbor, Flux CD, Jenkins, Vault, OPA Gatekeeper, Falco, Trivy Operator and KubeEZ AI.
+29 add-ons: Nginx Ingress, Prometheus + Grafana, Kubernetes Dashboard, cert-manager, Longhorn, Argo CD, S3 (SeaweedFS), Velero, KubeEZ Explorer, Metrics Server, MetalLB, Loki, Sealed Secrets, External Secrets, Argo Rollouts, KEDA, Kyverno, NFS storage, volume snapshots, Elasticsearch + Kibana, Fluentd, Fluent Bit, Harbor, Flux CD, Jenkins, Vault, OPA Gatekeeper, Falco and Trivy Operator.
 
 - **Access & logins** shows addresses, users and passwords (admins and operators only).
 - **Manage & logs**: health, logs, repair, reinstall, uninstall.
@@ -201,7 +201,7 @@ Per problem type you choose **fix**, **alert only** or **off**; **maintenance mo
 
 ## 9. KubeEZ AI
 
-Connect an AI under **AI settings → Connect AI**: **Sign in with OpenRouter** (no key to copy), a cloud API key (OpenAI, Anthropic, Gemini, Groq…), or an offline model (Ollama, LM Studio, vLLM… — also inside your own cluster). KubeEZ adds no cost of its own.
+Connect an AI under **AI settings → Connect AI**: **Sign in with OpenRouter** (no key to copy), a cloud API key (OpenAI, Anthropic, Gemini, Groq…), or an offline model on your own machine or network (Ollama, LM Studio, vLLM… — reached through one of your clusters if KubeEZ cannot reach it directly). KubeEZ runs no model of its own and adds no cost.
 
 - **Ask AI** — ask in English, Hindi or Hinglish ("sab theek hai?", "web-2 ka log check karo"). KubeEZ reads the cluster live and the AI answers from that. Fixes are previewed (dry-run) before they run.
 - **Explain** on incidents and GitOps apps, **Install Doctor** for failed installs, **What changed**, **Create YAML**, **Fleet**, **Advisor** (security and cost).
@@ -377,7 +377,7 @@ A live scan of each cluster mapped to **CERT-In 2022**, the **DPDP Act 2023 & Ru
 | Security scans (dashboard, fixes, CSV download), certificates, DORA, app metrics, costs, hibernate | ✓ | ✓ |
 | Security report (PDF) | — | ✓ |
 | Registry pull secrets, debug containers | ✓ | ✓ |
-| Add-ons | Dashboard, Metrics Server, KubeEZ AI, Explorer, Ingress, cert-manager, Trivy, Argo CD, Flux | All 30, plus advanced settings |
+| Add-ons | Dashboard, Metrics Server, Explorer, Ingress, cert-manager, Trivy, Argo CD, Flux | All 29, plus advanced settings |
 | Alerts | 1 channel (Telegram, email or webhook), critical only | Every channel, rules; CVE, certificate and GitOps alerts |
 | Deploy guards (CVE gate, signatures, deploy risk, auto-rollback) | — (the preview says what the CVE gate would stop) | ✓ |
 | Pipelines (deploy tokens, previews, promote by PR, promotion, deploy from chat) | — | ✓ |

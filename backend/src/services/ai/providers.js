@@ -6,8 +6,6 @@
 // kinds:
 //   openai    any OpenAI-compatible API (OpenAI, Groq, DeepSeek, Mistral, OpenRouter, Together, vLLM, LM Studio, llama.cpp…)
 //   ollama    an Ollama server at an address (customer LAN / own machine)
-//   server    KubeEZ's own Ollama (env KUBEEZ_AI_URL — the docker-compose 'ollama' container)
-//   cluster   the KubeEZ AI add-on inside a cluster (reached through the cluster tunnel, like the Explorer)
 //   gemini    Google Gemini API
 //   anthropic Claude (official SDK, ./anthropic.js)
 // An offline engine (openai / ollama) can be "reached through a cluster"
@@ -21,47 +19,13 @@ import { anthropicChat, anthropicHealth } from './anthropic.js'
 export const KINDS = {
     openai: { label: 'OpenAI-compatible API', needsKey: false, needsUrl: true, example: { baseUrl: 'https://api.groq.com/openai/v1', model: 'llama-3.3-70b-versatile' } },
     ollama: { label: 'Ollama server (your own machine)', needsKey: false, needsUrl: true, example: { baseUrl: 'http://192.168.1.50:11434', model: 'qwen2.5:3b' } },
-    server: { label: 'KubeEZ server model', needsKey: false, needsUrl: false },
-    cluster: { label: 'KubeEZ AI add-on (in a cluster)', needsKey: false, needsUrl: false, example: { model: 'qwen2.5:3b' } },
     gemini: { label: 'Google Gemini', needsKey: true, needsUrl: false, example: { model: 'gemini-2.5-flash' } },
     anthropic: { label: 'Anthropic Claude', needsKey: true, needsUrl: false, example: { model: 'claude-opus-5' } }
 }
 
 const trimSlash = (s) => String(s || '').replace(/\/+$/, '')
-export const serverModel = () => ({ url: trimSlash(process.env.KUBEEZ_AI_URL || ''), model: process.env.KUBEEZ_AI_MODEL || 'qwen2.5:3b' })
-
-// the add-on's Service inside a cluster: resolved over SSH, reached through the tunnel
-const AI_NS = 'kubeez-ai', AI_SVC = 'kubeez-ai', AI_PORT = 11434
-const svcCache = new Map()
-async function clusterConnection(p) {
-    const { installationManager } = await import('../installationManager.js')
-    const { automationEngine } = await import('../automationEngine.js')
-    const { clusterTunnel } = await import('../clusterTunnel.js')
-    const cluster = (await installationManager.getSavedClusters()).find(c => c.id === p.clusterId)
-    if (!cluster) throw new AiHttpError('The cluster of this AI engine is gone', { code: 'GONE' })
-    let ip = svcCache.get(cluster.id)
-    if (!ip || Date.now() - ip.at > 60e3) {
-        const { connectCluster } = await import('../clusterAccess.js')
-        const ssh = await connectCluster(cluster)
-        try {
-            const r = await ssh.execCommand(`sudo KUBECONFIG=/etc/kubernetes/admin.conf kubectl -n ${AI_NS} get svc ${AI_SVC} -o jsonpath='{.spec.clusterIP}' 2>/dev/null`)
-            const v = (r.stdout || '').trim()
-            if (!/^[0-9a-f.:]+$/i.test(v)) throw new AiHttpError('The KubeEZ AI add-on is not installed on this cluster — install it from Add-ons', { code: 'NOT_INSTALLED' })
-            ip = { v, at: Date.now() }; svcCache.set(cluster.id, ip)
-        } finally { ssh.dispose?.() }
-    }
-    const stream = await clusterTunnel.open(cluster, ip.v, AI_PORT)
-    return { url: `http://${ip.v}:${AI_PORT}`, createConnection: () => stream }
-}
-
 // where an Ollama-type provider lives
-async function ollamaTarget(p) {
-    if (p.kind === 'server') {
-        const s = serverModel()
-        if (!s.url) throw new AiHttpError('No KubeEZ server model on this installation', { code: 'NOT_CONFIGURED' })
-        return { base: s.url, trusted: true }
-    }
-    if (p.kind === 'cluster') { const c = await clusterConnection(p); return { base: c.url, createConnection: c.createConnection, trusted: true } }
+function ollamaTarget(p) {
     return { base: trimSlash(p.baseUrl), trusted: false, via: p.viaClusterId ? p : null }
 }
 
@@ -230,9 +194,9 @@ async function geminiOnce(p, key, req, model, body) {
 export async function chat(p, key, req) {
     switch (p.kind) {
         case 'openai': return openAiChat(trimSlash(p.baseUrl), key, p.model, req, {}, p.viaClusterId ? p : null)
-        case 'ollama': case 'server': case 'cluster': {
-            const t = await ollamaTarget(p)
-            const model = p.model || (p.kind === 'server' ? serverModel().model : 'qwen2.5:3b')
+        case 'ollama': {
+            const t = ollamaTarget(p)
+            const model = p.model || 'qwen2.5:3b'
             return openAiChat(`${t.base}/v1`, null, model, req, { trusted: t.trusted, createConnection: t.createConnection }, t.via)
         }
         case 'gemini': return geminiChat(p, key, req)
@@ -245,11 +209,11 @@ export async function chat(p, key, req) {
 export async function health(p, key) {
     const t0 = Date.now()
     try {
-        if (['ollama', 'server', 'cluster'].includes(p.kind)) {
-            const t = await ollamaTarget(p)
+        if (p.kind === 'ollama') {
+            const t = ollamaTarget(p)
             const r = await requestVia(t.via, 'GET', `${t.base}/api/tags`, undefined, { timeoutMs: 10000, trusted: t.trusted, createConnection: t.createConnection })
             const models = (r.models || []).map(m => m.name)
-            const want = p.model || (p.kind === 'server' ? serverModel().model : '')
+            const want = p.model || ''
             const has = !want || models.some(m => m === want || m.split(':')[0] === want)
             return { ok: has, models, ms: Date.now() - t0, detail: has ? `${models.length} model(s) available` : `Model ${want} is not downloaded yet — use "Download model"` }
         }
@@ -272,37 +236,10 @@ export async function health(p, key) {
 
 /** Download a model into an Ollama-type engine (may take minutes). */
 export async function pullModel(p, model) {
-    if (!['ollama', 'server', 'cluster'].includes(p.kind)) throw new AiHttpError('Only Ollama engines download models', { code: 'BAD_KIND' })
+    if (p.kind !== 'ollama') throw new AiHttpError('Only Ollama engines download models', { code: 'BAD_KIND' })
     if (!/^[a-z0-9][a-z0-9._:/-]{0,100}$/i.test(model)) throw new AiHttpError('Model name: letters, numbers, ".", "-", "_", ":" and "/" (e.g. qwen2.5:3b)', { code: 'BAD_MODEL' })
-    const t = await ollamaTarget(p)
+    const t = ollamaTarget(p)
     const r = await requestVia(t.via, 'POST', `${t.base}/api/pull`, { name: model, stream: false }, { timeoutMs: 45 * 60e3, trusted: t.trusted, createConnection: t.createConnection })
     return { status: r.status || 'success' }
 }
 
-/**
- * The server model must be there: on start, wait for the 'ollama' container
- * and download KUBEEZ_AI_MODEL once if it is missing (in the background —
- * KubeEZ starts normally meanwhile; the engine shows "downloading").
- */
-export const serverModelState = { status: 'unknown', error: null, at: null }
-export async function ensureServerModel({ tries = 40, waitMs = 30000 } = {}) {
-    const s = serverModel()
-    if (!s.url) { serverModelState.status = 'off'; return }
-    for (let i = 0; i < tries; i++) {
-        try {
-            const r = await requestJson('GET', `${s.url}/api/tags`, undefined, { timeoutMs: 10000, trusted: true })
-            const have = (r.models || []).some(m => m.name === s.model || m.name === `${s.model}:latest`)
-            if (have) { Object.assign(serverModelState, { status: 'ready', error: null, at: new Date().toISOString() }); return }
-            Object.assign(serverModelState, { status: 'downloading', error: null, at: new Date().toISOString() })
-            console.log(`[KubeEZ AI] downloading ${s.model} into the server engine (first start only)...`)
-            await requestJson('POST', `${s.url}/api/pull`, { name: s.model, stream: false }, { timeoutMs: 60 * 60e3, trusted: true })
-            Object.assign(serverModelState, { status: 'ready', error: null, at: new Date().toISOString() })
-            console.log(`[KubeEZ AI] ${s.model} is ready`)
-            return
-        } catch (e) {
-            Object.assign(serverModelState, { status: 'waiting', error: e.message, at: new Date().toISOString() })
-            await new Promise(r => setTimeout(r, waitMs).unref?.())
-        }
-    }
-    serverModelState.status = 'unavailable'
-}

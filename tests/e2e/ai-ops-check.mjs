@@ -10,7 +10,6 @@ import { spawnSync } from 'node:child_process'
 const DATA = fs.mkdtempSync(path.join(os.tmpdir(), 'kz-aiops-'))
 process.env.KUBEEZ_DATA_DIR = DATA
 process.env.KUBEEZ_MODE = 'selfhosted'
-delete process.env.KUBEEZ_AI_URL
 
 const NODE = process.env.NODE_CONTAINER
 const env = { ...process.env, MSYS_NO_PATHCONV: '1' }

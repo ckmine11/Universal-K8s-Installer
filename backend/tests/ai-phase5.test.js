@@ -13,7 +13,6 @@ const DATA = tempDataDir()
 process.env.KUBEEZ_DATA_DIR = DATA
 process.env.APP_SECRET ||= 'test-secret'
 process.env.KUBEEZ_PUBLIC_URL = 'https://kubeez.example'
-delete process.env.KUBEEZ_AI_URL
 const prevMode = process.env.KUBEEZ_MODE
 process.env.KUBEEZ_MODE = 'selfhosted'
 

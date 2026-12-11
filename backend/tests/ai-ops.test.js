@@ -11,7 +11,6 @@ import { startServer, client, tempDataDir } from './helpers/server.js'
 const DATA = tempDataDir()
 process.env.KUBEEZ_DATA_DIR = DATA
 process.env.APP_SECRET ||= 'test-secret'
-delete process.env.KUBEEZ_AI_URL
 const prevMode = process.env.KUBEEZ_MODE
 process.env.KUBEEZ_MODE = 'selfhosted'
 const { parseClusterChanges, kubeezChanges, collectChanges } = await import('../src/services/ai/changes.js')
@@ -307,7 +306,7 @@ describe('API', () => {
 describe('slow answers become jobs (no proxy timeout)', () => {
     let srv, api, owner, model
     before(async () => {
-        // the server's own model: answers after 1.5 s; the request waits only 300 ms
+        // the workspace's own Ollama: answers after 1.5 s; the request waits only 300 ms
         model = http.createServer((req, res) => {
             if (req.url === '/api/tags') { res.writeHead(200, { 'content-type': 'application/json' }); return res.end(JSON.stringify({ models: [{ name: 'm' }] })) }
             let b = ''; req.on('data', c => b += c); req.on('end', () => setTimeout(() => {
@@ -316,9 +315,11 @@ describe('slow answers become jobs (no proxy timeout)', () => {
             }, 1500))
         })
         await new Promise(r => model.listen(0, '127.0.0.1', r))
-        srv = await startServer({ KUBEEZ_AI_URL: `http://127.0.0.1:${model.address().port}`, KUBEEZ_AI_MODEL: 'm', KUBEEZ_AI_JOB_WAIT_MS: '300' })
+        srv = await startServer({ KUBEEZ_MODE: 'selfhosted', NO_SUPERADMIN: '1', KUBEEZ_OPEN_SIGNUP: 'true', KUBEEZ_AI_JOB_WAIT_MS: '300' })
         api = client(srv)
-        owner = (await api('POST', '/api/auth/register', null, { username: 'opsjob', password: 'secret123', email: 'opsjob@example.com' })).data
+        owner = (await api('POST', '/api/auth/setup', null, { username: 'opsjob', password: 'secret123', email: 'opsjob@example.com' })).data
+        const eng = await api('POST', '/api/ai/providers', owner.token, { name: 'Own Ollama', kind: 'ollama', baseUrl: `http://127.0.0.1:${model.address().port}`, model: 'm' })
+        assert.equal(eng.status, 200, JSON.stringify(eng.data))
         fs.writeFileSync(path.join(srv.dataDir, 'clusters.json'), JSON.stringify([{ id: 'c9', clusterName: 'slow', orgId: owner.user.orgId, ownerId: owner.user.id, k8sVersion: '1.35.0', masterNodes: [], workerNodes: [] }]))
     })
     after(() => { srv?.stop(); model?.close() })
@@ -333,7 +334,7 @@ describe('slow answers become jobs (no proxy timeout)', () => {
         for (let i = 0; i < 40; i++) { r = await api('GET', `/api/ai/jobs/${first.data.jobId}`, owner.token); if (r.status !== 202) break; await new Promise(x => setTimeout(x, 200)) }
         assert.equal(r.status, 200, JSON.stringify(r.data))
         assert.match(r.data.summary, /upgraded/)
-        assert.equal(r.data.engine.provider, 'KubeEZ server model')
+        assert.equal(r.data.engine.provider, 'Own Ollama')
         const other = (await api('POST', '/api/auth/register', null, { username: 'nosy', password: 'secret123', email: 'nosy@example.com' })).data
         assert.equal((await api('GET', `/api/ai/jobs/${first.data.jobId}`, other.token)).status, 404, 'another workspace cannot read it')
     })

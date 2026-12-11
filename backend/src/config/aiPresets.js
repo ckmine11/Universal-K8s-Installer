@@ -1,13 +1,12 @@
 // The AI engines a workspace can connect, as the "Connect AI" wizard offers them.
 // Every one maps to an engine type KubeEZ already speaks (providers.js):
 //   offline  a model on your own machine or server — any runtime with an
-//            OpenAI-compatible API (most of them), Ollama, or the KubeEZ AI
-//            add-on in your cluster. No key needed, data stays with you.
+//            OpenAI-compatible API (most of them) or Ollama. No key needed,
+//            data stays with you. (KubeEZ runs no model of its own.)
 //   cloud    a provider's API with your own key (billed to your account).
 // Any other server that speaks the OpenAI API works with "Other".
 export const PRESETS = [
     // ── offline: your own machine / server ──
-    { id: 'kubeez-addon', group: 'offline', kind: 'cluster', label: 'KubeEZ AI add-on', note: 'Ollama inside one of your clusters, reached through the KubeEZ tunnel — free, private, nothing to expose.' },
     { id: 'ollama', group: 'offline', kind: 'ollama', label: 'Ollama', baseUrl: 'http://localhost:11434', note: 'Runs any model from ollama.com (Qwen, Llama, Mistral, Gemma, Phi, DeepSeek…). Can download models from here.' },
     { id: 'lmstudio', group: 'offline', kind: 'openai', label: 'LM Studio', baseUrl: 'http://localhost:1234/v1', note: 'Desktop app: Developer → Start server. Any GGUF / MLX model you load.' },
     { id: 'vllm', group: 'offline', kind: 'openai', label: 'vLLM', baseUrl: 'http://localhost:8000/v1', note: 'Fast serving on GPU servers: `vllm serve <model>`.' },
@@ -33,4 +32,4 @@ export const PRESETS = [
 ]
 export const presetOf = (id) => PRESETS.find(p => p.id === id) || null
 // engines added before presets existed
-export const legacyPreset = (kind) => ({ ollama: 'ollama', cluster: 'kubeez-addon', anthropic: 'anthropic', gemini: 'gemini', openai: 'other-cloud' })[kind] || null
+export const legacyPreset = (kind) => ({ ollama: 'ollama', anthropic: 'anthropic', gemini: 'gemini', openai: 'other-cloud' })[kind] || null

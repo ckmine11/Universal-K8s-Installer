@@ -125,7 +125,7 @@ export function startModelRefresh({ everyMs = 24 * 3600e3, firstAfterMs = 3 * 60
     if (timer || process.env.NODE_ENV === 'test') return
     const run = async () => {
         for (const orgId of aiStore.orgIds()) {
-            for (const p of aiStore.get(orgId).providers.filter(x => x.enabled !== false && x.kind !== 'cluster')) {
+            for (const p of aiStore.get(orgId).providers.filter(x => x.enabled !== false)) {
                 try {
                     const r = await discover(p, aiStore.keyOf(p))
                     if (!r.models.length) continue

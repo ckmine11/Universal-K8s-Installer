@@ -17,7 +17,6 @@ process.env.KUBEEZ_DATA_DIR = DATA
 process.env.APP_SECRET ||= 'test-secret'
 process.env.KUBEEZ_QUALITY_WAIT_MS = '20'
 process.env.KUBEEZ_QUALITY_PACE_MS = '0'
-delete process.env.KUBEEZ_AI_URL
 const prevMode = process.env.KUBEEZ_MODE
 process.env.KUBEEZ_MODE = 'selfhosted'
 

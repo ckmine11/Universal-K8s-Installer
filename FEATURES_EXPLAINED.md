@@ -12,7 +12,7 @@
 | Security scans (dashboard, fixes, CSV), certificates, DORA, app metrics, costs, hibernate | ✓ | ✓ |
 | Security report (PDF) | — | ✓ |
 | Registry pull secrets, debug containers | ✓ | ✓ |
-| Add-ons | Dashboard, Metrics Server, KubeEZ AI, Explorer, Ingress, cert-manager, Trivy, Argo CD, Flux | All 30, plus advanced settings |
+| Add-ons | Dashboard, Metrics Server, Explorer, Ingress, cert-manager, Trivy, Argo CD, Flux | All 29, plus advanced settings |
 | Alerts | 1 channel (Telegram, email or webhook), critical only | Every channel, rules; CVE, certificate and GitOps alerts |
 | Deploy guards (CVE gate, signatures, deploy risk, auto-rollback) | — (the preview says what the CVE gate would stop) | ✓ |
 | Pipelines (deploy tokens, previews, promote by PR, promotion, deploy from chat) | — | ✓ |
@@ -46,9 +46,9 @@ A small program for servers in a private network. It connects **out** to KubeEZ,
 ---
 
 ## 2. Add-ons (Free / Pro)
-Free: Dashboard, Metrics Server, KubeEZ AI, Explorer, Ingress, cert-manager, Trivy, Argo CD and Flux — everything the Free features need. Pro: all 30 and advanced settings.
+Free: Dashboard, Metrics Server, Explorer, Ingress, cert-manager, Trivy, Argo CD and Flux — everything the Free features need. Pro: all 29 and advanced settings.
 
-30 ready add-ons — monitoring (Prometheus + Grafana, Loki), storage (Longhorn, NFS, S3), security (Trivy, Falco, Kyverno, Vault, Gatekeeper), GitOps (Argo CD, Flux), delivery (Argo Rollouts, KEDA), logging (Elasticsearch, Fluentd, Fluent Bit) and the KubeEZ Explorer.
+29 ready add-ons — monitoring (Prometheus + Grafana, Loki), storage (Longhorn, NFS, S3), security (Trivy, Falco, Kyverno, Vault, Gatekeeper), GitOps (Argo CD, Flux), delivery (Argo Rollouts, KEDA), logging (Elasticsearch, Fluentd, Fluent Bit) and the KubeEZ Explorer.
 **Every add-on has settings** in a form, a preview before a change and an automatic rollback if it goes wrong. New versions are found every 12 hours, but an add-on is updated only when **you** choose.
 
 ---
@@ -75,7 +75,7 @@ Telegram, Slack, Teams, WhatsApp, email, webhooks. Quiet hours, routing, escalat
 
 ## 5. KubeEZ AI (Free)
 **What:** ask about your clusters directly — in English, Hindi or Hinglish ("is everything ok?", "how many namespaces?", "check the logs of web-2"). Answers are always in clear English.
-**How:** KubeEZ reads the cluster live (pods, logs, events, exact counts) and hands that data to the AI your workspace connects. You bring the AI: **Sign in with OpenRouter**, an OpenAI / Claude / Gemini key, or an offline model (Ollama, vLLM) — even inside your own cluster.
+**How:** KubeEZ reads the cluster live (pods, logs, events, exact counts) and hands that data to the AI your workspace connects. You bring the AI: **Sign in with OpenRouter**, an OpenAI / Claude / Gemini key, or an offline model on your own network (Ollama, vLLM). KubeEZ runs no model of its own.
 **Safety:** secrets are masked; a fix the AI suggests runs as a **dry run** first, then with your permissions and approvals.
 Also: "Explain" on incidents, Install Doctor, What changed, Create YAML, Fleet, Advisor, ChatOps in Slack / Telegram.
 

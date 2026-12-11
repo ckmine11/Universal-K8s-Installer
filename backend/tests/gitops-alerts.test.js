@@ -13,7 +13,6 @@ process.env.KUBEEZ_DATA_DIR = DATA
 paidOrgs(DATA, ['orgG'])
 process.env.APP_SECRET ||= 'test-secret'
 process.env.KUBEEZ_AI_JOB_WAIT_MS = '3000'
-delete process.env.KUBEEZ_AI_URL
 const prevMode = process.env.KUBEEZ_MODE
 process.env.KUBEEZ_MODE = 'selfhosted'
 fs.writeFileSync(path.join(DATA, 'clusters.json'), JSON.stringify([

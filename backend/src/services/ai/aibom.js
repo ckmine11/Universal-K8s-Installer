@@ -5,9 +5,9 @@
 // components) for auditors and tools; a readable summary for people.
 import crypto from 'crypto'
 import { aiStore, TASKS } from './aiStore.js'
-import { KINDS, serverModel } from './providers.js'
+import { KINDS } from './providers.js'
 import { requestJson } from './http.js'
-import { routeFor, serverAvailable } from './engine.js'
+import { routeFor } from './engine.js'
 import { UNTRUSTED_RULES } from './guard.js'
 import { INSTALL_SYSTEM, incidentSystem, JSON_RULES } from './doctor.js'
 import { SPECIALISTS } from './specialists.js'
@@ -19,7 +19,7 @@ import { approvalStore } from '../approvalStore.js'
 import { AUDIT_RETENTION_DAYS } from '../auditLog.js'
 
 const sha = (s) => crypto.createHash('sha256').update(String(s)).digest('hex')
-const LOCAL = new Set(['ollama', 'server', 'cluster'])
+const LOCAL = new Set(['ollama'])
 const host = (u) => { try { return new URL(u).host } catch { return null } }
 
 /** Every prompt KubeEZ AI uses, with a version hash. */
@@ -38,11 +38,11 @@ export function promptInventory() {
 
 // what an Ollama engine says about its model (digest, size, quantisation) — best effort, 5 s
 async function ollamaDetails(p) {
-    const base = p.kind === 'server' ? serverModel().url : p.kind === 'ollama' ? p.baseUrl : null
+    const base = p.kind === 'ollama' ? p.baseUrl : null
     if (!base) return null
     try {
-        const r = await requestJson('GET', `${String(base).replace(/\/+$/, '')}/api/tags`, undefined, { timeoutMs: 5000, trusted: p.kind === 'server' })
-        const want = p.model || serverModel().model
+        const r = await requestJson('GET', `${String(base).replace(/\/+$/, '')}/api/tags`, undefined, { timeoutMs: 5000 })
+        const want = p.model
         const m = (r.models || []).find(x => x.name === want || x.name === `${want}:latest`)
         return m ? { digest: m.digest, size: m.size, family: m.details?.family, parameters: m.details?.parameter_size, quantization: m.details?.quantization_level, format: m.details?.format } : null
     } catch { return null }
@@ -50,7 +50,7 @@ async function ollamaDetails(p) {
 
 export async function buildAiBom(orgId, { now = new Date() } = {}) {
     const s = aiStore.get(orgId)
-    const engines = [...s.providers.map(p => ({ ...p })), ...(serverAvailable() ? [{ id: 'server', name: 'KubeEZ server model', kind: 'server', model: serverModel().model, enabled: true }] : [])]
+    const engines = s.providers.map(p => ({ ...p }))
     const latest = latestByEngine(orgId), fb = feedbackStats(orgId)
     const usedFor = Object.fromEntries(engines.map(e => [e.id, Object.keys(TASKS).filter(t => routeFor(orgId, t).some(x => x.id === e.id))]))
     const details = await Promise.all(engines.map(e => ollamaDetails(e)))
@@ -61,8 +61,8 @@ export async function buildAiBom(orgId, { now = new Date() } = {}) {
         const d = details[i]
         const q = latest[e.id]
         return {
-            id: e.id, name: e.name, kind: e.kind, kindLabel: KINDS[e.kind]?.label || e.kind, model: e.model || serverModel().model,
-            enabled: e.enabled !== false, local: LOCAL.has(e.kind), endpoint: e.kind === 'cluster' ? `cluster ${e.clusterId} (through the KubeEZ tunnel)` : e.kind === 'server' ? 'KubeEZ server (docker network)' : e.kind === 'gemini' ? 'generativelanguage.googleapis.com' : e.kind === 'anthropic' ? 'api.anthropic.com' : host(e.baseUrl),
+            id: e.id, name: e.name, kind: e.kind, kindLabel: KINDS[e.kind]?.label || e.kind, model: e.model,
+            enabled: e.enabled !== false, local: LOCAL.has(e.kind), endpoint: e.kind === 'gemini' ? 'generativelanguage.googleapis.com' : e.kind === 'anthropic' ? 'api.anthropic.com' : host(e.baseUrl),
             dataLeaves: !LOCAL.has(e.kind), usedFor: usedFor[e.id], details: d,
             quality: q ? { score: q.summary.score, cause: q.summary.cause, proof: q.summary.proof, traps: q.summary.traps, at: q.finishedAt, examVersion: q.examVersion, stale: (q.engineModel || null) !== (e.model || null) } : null,
             feedback: fb[e.id] || null
@@ -79,7 +79,6 @@ export async function buildAiBom(orgId, { now = new Date() } = {}) {
         ['Autonomy', { suggest: 'suggest only', approve: 'a person approves every fix', auto: 'proven low-risk runbooks may run by themselves' }[s.autonomy]],
         ['Two-person approval for AI fixes', approvals['ai:action'] ? 'required' : 'not required'],
         ['Two-person approval for AI-written YAML', approvals['ai:apply'] ? 'required' : 'not required'],
-        ...(serverAvailable() ? [['Server model daily allowance', `${s.dailyLimit} questions`]] : []),
         ['ChatOps', Object.values(s.chatops || {}).some(c => c.enabled) ? 'on for some channels (read-only)' : 'off']
     ]
     const retention = [

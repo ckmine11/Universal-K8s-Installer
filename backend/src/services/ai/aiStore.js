@@ -6,24 +6,24 @@ import { writeFileAtomicSync } from '../../utils/atomicWrite.js'
 import { encrypt, decrypt } from '../../utils/cryptoUtils.js'
 
 // AI settings of each workspace: its engines (providers), which engine does
-// which task (with fallbacks), safety switches, and the day's usage. API keys
+// which task (with fallbacks) and safety switches. API keys
 // are stored encrypted and never leave the server.
 const FILE = path.join(DATA_DIR, 'ai.json')
 const TRACES = path.join(DATA_DIR, 'ai-traces.json')
 export const TASKS = { explain: 'Explain failures & incidents', chat: 'Questions & chat', summarize: 'Summaries & reports' }
 export const AUTONOMY = ['suggest', 'approve', 'auto']
-const DEFAULTS = { enabled: true, providers: [], routes: {}, autonomy: 'approve', actionsEnabled: true, maskEmails: false, maskIps: false, dailyLimit: 50, chatops: {}, costRates: { cpu: 1100, memGb: 250, currency: '₹' } }
+const DEFAULTS = { enabled: true, providers: [], routes: {}, autonomy: 'approve', actionsEnabled: true, maskEmails: false, maskIps: false, chatops: {}, costRates: { cpu: 1100, memGb: 250, currency: '₹' } }
 
 let cache = null
 const load = () => { if (!cache) { try { cache = JSON.parse(fs.readFileSync(FILE, 'utf8')) } catch { cache = {} } cache.orgs ||= {}; cache.usage ||= {} } return cache }
 const save = () => { fs.mkdirSync(DATA_DIR, { recursive: true }); writeFileAtomicSync(FILE, JSON.stringify(load(), null, 2)) }
-const today = () => new Date().toISOString().slice(0, 10)
 
 let traces = null
 const loadTraces = () => { if (!traces) { try { traces = JSON.parse(fs.readFileSync(TRACES, 'utf8')) } catch { traces = {} } } return traces }
 
 export const aiStore = {
-    get(orgId) { const o = load().orgs[orgId || '_'] || {}; return { ...DEFAULTS, ...o, providers: o.providers || [], routes: o.routes || {} } },
+    // engines on the removed KubeEZ AI add-on (kind 'cluster') are left out: KubeEZ runs no model of its own
+    get(orgId) { const o = load().orgs[orgId || '_'] || {}; return { ...DEFAULTS, ...o, providers: (o.providers || []).filter(p => p.kind !== 'cluster'), routes: o.routes || {} } },
     save(orgId, patch) { const all = load(); all.orgs[orgId || '_'] = { ...this.get(orgId), ...patch }; save(); return this.get(orgId) },
 
     /** a provider as the UI sees it: never the key */
@@ -75,10 +75,6 @@ export const aiStore = {
         const routes = Object.fromEntries(Object.entries(s.routes).map(([t, ids]) => [t, (ids || []).filter(x => x !== id)]))
         this.save(orgId, { providers: s.providers.filter(p => p.id !== id), routes })
     },
-
-    // the KubeEZ server model's daily allowance per workspace
-    usedToday(orgId) { const u = load().usage[orgId || '_']; return u?.date === today() ? u.count : 0 },
-    countUse(orgId) { const all = load(); const u = all.usage[orgId || '_']; all.usage[orgId || '_'] = u?.date === today() ? { date: u.date, count: u.count + 1 } : { date: today(), count: 1 }; save() },
 
     // the last calls (masked prompts only, never keys), for AI settings → Activity
     addTrace(orgId, t) {

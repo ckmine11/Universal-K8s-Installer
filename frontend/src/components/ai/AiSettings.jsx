@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback } from 'react'
-import { Plug, BellRing, Wallet, FileBadge, Brain, MessageCircle, Coins, BookOpenCheck, GraduationCap, ThumbsUp, ThumbsDown, Bot, Plus, Pencil, Trash2, Loader2, PlugZap, Download, ArrowUp, ArrowDown, X, ShieldCheck, Route, Send, History, Power, CheckCircle2, AlertTriangle, EyeOff, Server, Cloud, Boxes } from 'lucide-react'
+import { Plug, BellRing, Wallet, FileBadge, Brain, MessageCircle, Coins, BookOpenCheck, GraduationCap, ThumbsUp, ThumbsDown, Bot, Plus, Pencil, Trash2, Loader2, PlugZap, Download, ArrowUp, ArrowDown, X, ShieldCheck, Route, Send, History, Power, CheckCircle2, AlertTriangle, EyeOff, Cloud } from 'lucide-react'
 import { apiFetch } from '../../context/AuthContext'
 import { useToast } from '../ToastProvider'
 import useBackdropClose from '../ui/useBackdropClose'
@@ -19,8 +19,8 @@ const AUTONOMY_INFO = {
     approve: ['Ask first (recommended)', 'AI may prepare a fix; a person approves before it runs.'],
     auto: ['Auto for low-risk', 'Low-risk fixes (e.g. restart a crashed pod) run on their own; everything else asks first.']
 }
-const kindIcon = (k) => k === 'server' ? Server : k === 'cluster' ? Boxes : (k === 'ollama' ? Bot : Cloud)
-const isLocal = (k) => ['ollama', 'server', 'cluster'].includes(k)   // engines that can download models
+const kindIcon = (k) => k === 'ollama' ? Bot : Cloud
+const isLocal = (k) => k === 'ollama'   // engines that can download models
 
 async function call(url, opts) {
     const res = await apiFetch(url, opts)
@@ -40,13 +40,6 @@ function Toggle({ on, onChange, label, disabled }) {
 }
 
 function EngineStatus({ e }) {
-    if (e.kind === 'server') {
-        const st = e.state?.status
-        if (st === 'ready') return <span className="kz-chip !text-emerald-300">ready</span>
-        if (st === 'downloading') return <span className="kz-chip !text-amber-300"><Loader2 className="w-3 h-3 animate-spin" /> downloading model</span>
-        if (st === 'waiting' || st === 'unknown') return <span className="kz-chip !text-amber-300">starting</span>
-        return <span className="kz-chip !text-red-300">unavailable</span>
-    }
     if (e.enabled === false) return <span className="kz-chip !text-slate-400">off</span>
     if (e.breaker?.open && e.breaker.account) return <span className="kz-chip !text-red-300" title={e.breaker.reason}>account problem</span>
     if (e.breaker?.open) return <span className="kz-chip !text-red-300" title="It failed 3 times in a row; KubeEZ skips it for 2 minutes and uses the next engine">paused — failing</span>
@@ -248,14 +241,14 @@ export default function AiSettings() {
                     <div className="w-11 h-11 rounded-2xl bg-gradient-to-br from-violet-500 to-fuchsia-600 flex items-center justify-center"><Bot className="w-5 h-5 text-white" /></div>
                     <div className="flex-1 min-w-[220px]">
                         <h2 className="text-lg font-semibold text-white">KubeEZ AI</h2>
-                        <p className="text-xs text-slate-400">Bring your own AI: any model on your own machine or server, the KubeEZ AI add-on in your cluster, or a cloud API with your key. Secrets are masked before any model sees the data.</p>
+                        <p className="text-xs text-slate-400">Bring your own AI: any model on your own machine or server, or a cloud API with your key. Secrets are masked before any model sees the data.</p>
                     </div>
                     <span className="text-xs text-slate-400">{data.enabled ? 'On' : 'Off'} for this workspace</span>
                     <Toggle on={data.enabled} label="KubeEZ AI on" onChange={v => saveSettings({ enabled: v }, v ? 'KubeEZ AI is on' : 'KubeEZ AI is off')} />
                 </div>
                 <div className="grid md:grid-cols-3 gap-3 mt-5">
                     {[
-                        ['1 · Engines', 'Connect any AI: a model on your own machine or server (any runtime), the KubeEZ AI add-on in your cluster, or a cloud API with your key.'],
+                        ['1 · Engines', 'Connect any AI: a model on your own machine or server (any runtime), or a cloud API with your key.'],
                         ['2 · Routing', 'Pick which engines do each job and in what order. If one is slow or down, the next one answers — automatically.'],
                         ['3 · Safety', 'AI never runs anything alone unless you allow it. One switch stops all AI actions at once. Every call is logged.']
                     ].map(([t, d]) => (
@@ -267,7 +260,7 @@ export default function AiSettings() {
                 </div>
             </section>
 
-            <Section icon={PlugZap} title="Engines" hint="Connect any AI you like. Offline: a model on your own machine or server — Ollama, LM Studio, vLLM, llama.cpp, LocalAI, TGI, Jan or any OpenAI-compatible server, or the KubeEZ AI add-on in your cluster. Cloud: Claude, Gemini, OpenAI, OpenRouter, Groq, Mistral, DeepSeek… with your own key. Model lists are read live, so new models show up by themselves."
+            <Section icon={PlugZap} title="Engines" hint="Connect any AI you like. Offline: a model on your own machine or server — Ollama, LM Studio, vLLM, llama.cpp, LocalAI, TGI, Jan or any OpenAI-compatible server. Cloud: Claude, Gemini, OpenAI, OpenRouter, Groq, Mistral, DeepSeek… with your own key. Model lists are read live, so new models show up by themselves."
                 right={<button onClick={() => setDialog('new')} className="kz-btn-primary"><Plus className="w-4 h-4" /> Connect AI</button>}>
                 {!data.engines.length && <p className="text-sm text-slate-400">No AI connected yet. Ask AI answers through the AI you connect here, with live data from your clusters — <button type="button" onClick={() => setDialog('new')} className="text-blue-300 hover:underline">Connect AI</button>.</p>}
                 <div className="grid md:grid-cols-2 gap-3">
@@ -283,14 +276,13 @@ export default function AiSettings() {
                                         <div className="text-[11px] text-slate-500 truncate">{(data.presets || []).find(p => p.id === e.preset)?.label || data.kinds[e.kind]?.label}{e.offline || isLocal(e.kind) ? ' · offline' : ' · cloud'}{e.viaClusterName ? ` · through cluster ${e.viaClusterName}` : ''} · <span className="font-mono">{e.model || 'default model'}</span>{e.signedIn ? ' · signed in' : e.hasKey ? ' · key saved' : ''}</div>
                                     </div>
                                     <EngineStatus e={e} />
-                                    {!e.builtin && <Toggle on={e.enabled !== false} label={`${e.name} on`} onChange={v => toggleEngine(e, v)} />}
+                                    {<Toggle on={e.enabled !== false} label={`${e.name} on`} onChange={v => toggleEngine(e, v)} />}
                                 </div>
                                 {e.breaker?.open && e.breaker.account && <p className="rounded-lg border border-red-400/25 bg-red-500/[0.06] px-2.5 py-1.5 text-[11px] text-red-200 leading-relaxed"><AlertTriangle className="inline w-3.5 h-3.5 mr-1" />The provider refused: {e.breaker.reason} KubeEZ skips this engine for 30 minutes and uses the next one. Fix it at the provider (add credits, a new key or plan), then click <b>Test</b>.</p>}
-                                {e.kind === 'server' && e.state?.status === 'downloading' && <p className="text-[11px] text-amber-300/90">First start: the server downloads {e.model} once (a few minutes).</p>}
                                 <div className="flex flex-wrap gap-1.5 text-[11px]">
                                     {e.qualityError && (!e.quality || e.qualityError.at > e.quality.at) ? <span className="kz-chip !text-red-300" title={e.qualityError.error}><GraduationCap className="w-3 h-3" />could not test — the provider refused</span> : e.quality ? <span className={`kz-chip ${e.quality.score >= 80 ? '!text-emerald-300' : e.quality.score >= 60 ? '!text-amber-300' : '!text-red-300'}`} title="Last quality test (Quality below)"><GraduationCap className="w-3 h-3" />{e.quality.score}/100</span> : e.qualityRunning ? <span className="kz-chip !text-blue-300"><Loader2 className="w-3 h-3 animate-spin" />quality test running</span> : <span className="kz-chip !text-slate-500">not tested yet</span>}
                                     {e.quality && e.quality.score < 60 && !e.quality.stale && <span className="kz-chip !text-red-300" title="It failed many of the 16 test cases"><AlertTriangle className="w-3 h-3" />answers may be wrong — try a bigger model</span>}
-                                    {e.newModels > 0 && !e.builtin && <button type="button" onClick={() => setDialog(e)} className="kz-chip !text-fuchsia-200 hover:!border-fuchsia-300/50" title="Models the provider added in the last 14 days">{e.newModels} new model{e.newModels > 1 ? 's' : ''}</button>}
+                                    {e.newModels > 0 && <button type="button" onClick={() => setDialog(e)} className="kz-chip !text-fuchsia-200 hover:!border-fuchsia-300/50" title="Models the provider added in the last 14 days">{e.newModels} new model{e.newModels > 1 ? 's' : ''}</button>}
                                     {e.quality?.stale && <span className="kz-chip !text-amber-300">model changed — test again</span>}
                                     {e.feedback && e.feedback.up + e.feedback.down >= 5 && e.feedback.rate < 60 && <span className="kz-chip !text-red-300" title={Object.entries(e.feedback.reasons).map(([k, v]) => `${k}: ${v}`).join(', ')}><ThumbsDown className="w-3 h-3" />members marked {100 - e.feedback.rate}% of its answers wrong</span>}
                                 </div>
@@ -299,8 +291,8 @@ export default function AiSettings() {
                                 <div className="flex flex-wrap gap-2">
                                     <button onClick={() => test(e)} disabled={busy === e.id} className="kz-btn-ghost !py-1.5 !text-xs">{busy === e.id ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <PlugZap className="w-3.5 h-3.5" />} Test</button>
                                     {isLocal(e.kind) && <button onClick={() => pull(e)} disabled={e.pull?.status === 'downloading'} className="kz-btn-ghost !py-1.5 !text-xs"><Download className="w-3.5 h-3.5" /> Download model</button>}
-                                    {!e.builtin && <button onClick={() => setDialog(e)} className="kz-btn-ghost !py-1.5 !text-xs"><Pencil className="w-3.5 h-3.5" /> Model & settings</button>}
-                                    {!e.builtin && <button onClick={() => remove(e)} className="kz-btn-ghost !py-1.5 !text-xs hover:!text-red-300"><Trash2 className="w-3.5 h-3.5" /> {e.signedIn ? 'Sign out' : 'Remove'}</button>}
+                                    {<button onClick={() => setDialog(e)} className="kz-btn-ghost !py-1.5 !text-xs"><Pencil className="w-3.5 h-3.5" /> Model & settings</button>}
+                                    {<button onClick={() => remove(e)} className="kz-btn-ghost !py-1.5 !text-xs hover:!text-red-300"><Trash2 className="w-3.5 h-3.5" /> {e.signedIn ? 'Sign out' : 'Remove'}</button>}
                                 </div>
                             </div>
                         )
@@ -344,14 +336,6 @@ export default function AiSettings() {
                         <div className="flex-1"><div className="text-xs font-semibold text-white">Mask IP addresses</div><div className="text-[11px] text-slate-500">Hides IPs from models (answers get less specific).</div></div>
                         <Toggle on={data.maskIps} label="Mask IP addresses" onChange={v => saveSettings({ maskIps: v })} />
                     </div>
-                    {data.server && (
-                        <div className="rounded-xl border border-white/[0.07] p-3">
-                            <label className="kz-label" htmlFor="ai-limit">Server model: questions per day</label>
-                            <input id="ai-limit" type="number" min={0} max={10000} className="kz-input" defaultValue={data.dailyLimit}
-                                onBlur={e => Number(e.target.value) !== data.dailyLimit && saveSettings({ dailyLimit: Number(e.target.value) }, 'Saved')} />
-                            <p className="text-[11px] text-slate-500 mt-1">{data.usedToday} used today. Your own engines have no limit.</p>
-                        </div>
-                    )}
                 </div>
             </Section>
 

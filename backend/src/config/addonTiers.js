@@ -1,7 +1,7 @@
 // Addon plan-gating — keep in sync with frontend src/config/addons.js
 // Free: the basics, and every add-on a Free feature needs (Explorer, Ingress;
 // cert-manager → Certificates, Trivy → Security, Argo CD / Flux → GitOps).
-export const FREE_ADDONS = ['dashboard', 'metrics-server', 'kubeez-ai', 'explorer', 'ingress', 'cert-manager', 'trivy-operator', 'argocd', 'flux']
+export const FREE_ADDONS = ['dashboard', 'metrics-server', 'explorer', 'ingress', 'cert-manager', 'trivy-operator', 'argocd', 'flux']
 
 // Normalize the various keys the frontend may send for the same addon
 const KEY_ALIASES = {

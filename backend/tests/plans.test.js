@@ -43,7 +43,7 @@ describe('plan rules', () => {
     test('every add-on a Free feature needs is a Free add-on (and the console lists the same)', async () => {
         const { FREE_ADDONS, checkAddonPlan } = await import('../src/config/addonTiers.js')
         // explorer, ingress: basics · cert-manager → Certificates · trivy-operator → Security · argocd / flux → GitOps
-        for (const k of ['dashboard', 'metrics-server', 'kubeez-ai', 'explorer', 'ingress', 'cert-manager', 'trivy-operator', 'argocd', 'flux']) assert.ok(FREE_ADDONS.includes(k), k)
+        for (const k of ['dashboard', 'metrics-server', 'explorer', 'ingress', 'cert-manager', 'trivy-operator', 'argocd', 'flux']) assert.ok(FREE_ADDONS.includes(k), k)
         assert.equal(checkAddonPlan({ monitoring: true }, 'FREE').allowed, false, 'production stacks stay Pro')
         assert.equal(checkAddonPlan({ monitoring: true }, 'PRO').allowed, true)
         const ui = fs.readFileSync(new URL('../../frontend/src/config/addons.js', import.meta.url), 'utf8')

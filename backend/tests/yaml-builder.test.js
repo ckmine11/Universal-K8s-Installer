@@ -14,7 +14,6 @@ import { GOLDEN } from './helpers/yamlGolden.js'
 const DATA = tempDataDir()
 process.env.KUBEEZ_DATA_DIR = DATA
 process.env.APP_SECRET ||= 'test-secret'
-delete process.env.KUBEEZ_AI_URL
 const prevMode = process.env.KUBEEZ_MODE
 process.env.KUBEEZ_MODE = 'selfhosted'
 const { parseIntent, buildFromIntent, autoFix, cleanIntent, cronOf } = await import('../src/services/ai/yamlBuilder.js')

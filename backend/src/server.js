@@ -677,7 +677,6 @@ server.listen(PORT, () => {
     startHelmDriftAlerts().catch(e => console.error(`[HelmDrift] ${e.message}`))   // Helm apps changed by hand → alert (hourly)
     startCertAlerts().catch(e => console.error(`[CertAlerts] ${e.message}`))   // failing / expiring certificates → alert (6-hourly)
     startAutoRollback().catch(e => console.error(`[AutoRollback] ${e.message}`))   // roll back Helm deploys that break their workload (per environment)
-    import('./services/ai/providers.js').then(m => m.ensureServerModel()).catch(() => { })   // KubeEZ AI server model (background)
     import('./services/ai/runbookHooks.js').then(m => m.startRunbooks()).catch(e => console.warn('[KubeEZ AI] runbooks not started:', e.message))   // learned runbooks
 
     console.log(`

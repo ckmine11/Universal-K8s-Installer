@@ -10,7 +10,6 @@ import { startServer, client, tempDataDir } from './helpers/server.js'
 const DATA = tempDataDir()
 process.env.KUBEEZ_DATA_DIR = DATA
 process.env.APP_SECRET ||= 'test-secret'
-delete process.env.KUBEEZ_AI_URL
 const prevMode = process.env.KUBEEZ_MODE
 process.env.KUBEEZ_MODE = 'selfhosted'
 const { fleetView, workloadName } = await import('../src/services/ai/fleet.js')

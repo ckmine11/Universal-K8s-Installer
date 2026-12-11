@@ -11,7 +11,6 @@ import { startServer, client, tempDataDir } from './helpers/server.js'
 const DATA = tempDataDir()
 process.env.KUBEEZ_DATA_DIR = DATA
 process.env.APP_SECRET ||= 'test-secret'
-delete process.env.KUBEEZ_AI_URL
 const prevMode = process.env.KUBEEZ_MODE
 process.env.KUBEEZ_MODE = 'selfhosted'   // the fake model servers run on localhost
 const { redact } = await import('../src/services/ai/redact.js')
@@ -100,6 +99,15 @@ describe('masking & trick text', () => {
 })
 
 describe('the engine', () => {
+    test('KubeEZ runs no model of its own: an engine on the old KubeEZ AI add-on is left out, and no engine means none', () => {
+        const org = 'org-no-own-model'
+        assert.deepEqual(routeFor(org, 'explain'), [], 'no built-in server model to fall back to')
+        aiStore.addProvider(org, { name: 'Old add-on', kind: 'cluster', clusterId: 'c1', model: 'qwen2.5:3b' })
+        const own = aiStore.addProvider(org, { name: 'Own Ollama', kind: 'ollama', baseUrl: 'http://192.168.1.50:11434', model: 'qwen2.5:3b' })
+        assert.deepEqual(aiStore.get(org).providers.map(p => p.kind), ['ollama'])
+        assert.deepEqual(routeFor(org, 'explain').map(p => p.id), [own.id])
+    })
+
     test('falls back to the next engine when one fails; the answer says which one answered', async () => {
         const down = await fakeModel(() => ({ status: 500 }))
         const good = await fakeModel(() => ({ text: 'Check the memory limit.' }))
@@ -276,8 +284,10 @@ describe('/api/ai', () => {
         await bad({ name: 'Mine', kind: 'openai', baseUrl: 'http://api.example.com/v1', model: 'gpt', apiKey: 'k' }, /https/)
         await bad({ name: 'Mine', kind: 'ollama', baseUrl: 'https://192.168.1.50:11434', model: 'qwen2.5:3b' }, /private/)
         await bad({ name: 'Mine', kind: 'gemini', model: 'gemini-2.5-flash' }, /API key/)
+        // KubeEZ runs no model of its own: no server model, no add-on engine
         await bad({ name: 'Mine', kind: 'server', model: 'x' }, /Unknown engine/)
-        await bad({ name: 'Mine', kind: 'cluster', clusterId: 'nope' }, /your clusters/)
+        await bad({ name: 'Mine', kind: 'cluster', clusterId: 'nope', model: 'x' }, /Unknown engine/)
+        await bad({ name: 'Mine', preset: 'kubeez-addon', model: 'x' }, /Unknown engine/)
         await bad({ name: 'Mine', kind: 'openai', baseUrl: 'https://api.groq.com/openai/v1', model: 'bad model!', apiKey: 'k' }, /Model name/)
 
         const r = await api('POST', '/api/ai/providers', owner.token, { name: 'Groq', kind: 'openai', baseUrl: 'https://api.groq.com/openai/v1/', model: 'llama-3.3-70b-versatile', apiKey: 'gsk_supersecretvalue123' })
@@ -297,7 +307,6 @@ describe('/api/ai', () => {
 
     test('settings are checked; the kill switch is audited', async () => {
         assert.equal((await api('PUT', '/api/ai/settings', owner.token, { autonomy: 'yolo' })).status, 400)
-        assert.equal((await api('PUT', '/api/ai/settings', owner.token, { dailyLimit: -1 })).status, 400)
         const ok = await api('PUT', '/api/ai/settings', owner.token, { actionsEnabled: false, autonomy: 'suggest', maskIps: true })
         assert.equal(ok.status, 200)
         const g = (await api('GET', '/api/ai', owner.token)).data
@@ -312,27 +321,5 @@ describe('/api/ai', () => {
         assert.equal(r.data.code, 'AI_UNAVAILABLE')
         assert.match(r.data.error, /No AI is connected/)
         assert.equal((await api('POST', '/api/ai/ask', viewer.token, { question: '' })).status, 400)
-    })
-})
-
-describe('the KubeEZ AI add-on', () => {
-    test('defaults, checks, values the chart gets, and free on every plan', async () => {
-        const { HELM_ADDONS } = await import('../src/config/helmAddons.js')
-        const { checkAddonPlan } = await import('../src/config/addonTiers.js')
-        const d = HELM_ADDONS['kubeez-ai']
-        assert.equal(d.ns, 'kubeez-ai'); assert.equal(d.tier, 'free')
-        const ctx = { clusterId: 'c1', storageClasses: ['longhorn'], addons: { longhorn: true } }
-        assert.throws(() => d.validate({ model: 'evil; rm -rf /' }, ctx), /Model/)
-        assert.throws(() => d.validate({ memoryMi: 512 }, ctx), /Memory/)
-        const s = d.validate({ model: 'qwen2.5:1.5b', cpu: '4', storage: 'node' }, ctx)
-        const v = d.releases(s, ctx, d.versions[0])[0]
-        assert.equal(v.chart, 'ollama'); assert.equal(v.version, '1.89.0')
-        assert.equal(v.values.fullnameOverride, 'kubeez-ai', 'the backend reaches svc kubeez-ai')
-        assert.equal(v.values.service.port, 11434)
-        assert.deepEqual(v.values.ollama.models.pull, ['qwen2.5:1.5b'])
-        assert.equal(v.values.resources.limits.cpu, '4')
-        assert.equal(v.values.persistentVolume.enabled, false)
-        assert.match(d.post(s).script, /api\/tags/)
-        assert.equal(checkAddonPlan({ 'kubeez-ai': true }, 'FREE').allowed, true)
     })
 })

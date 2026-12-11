@@ -11,7 +11,6 @@ import { tempDataDir, startServer, client } from './helpers/server.js'
 const DATA = tempDataDir()
 process.env.KUBEEZ_DATA_DIR = DATA
 process.env.APP_SECRET ||= 'test-secret'
-delete process.env.KUBEEZ_AI_URL
 delete process.env.KUBEEZ_MODE
 
 // one local server: the Telegram API, a webhook, OpenRouter's price list and an OpenAI-compatible model
