@@ -152,7 +152,7 @@ export default function AddCluster({ providers, saas }) {
             )}
 
             {step === 4 && p && session && (
-                <div className="grid gap-5 lg:grid-cols-[1fr_1fr]">
+                <div className="grid gap-5 lg:grid-cols-2">
                     <div className="kz-card p-5 space-y-4">
                         <h3 className="text-sm font-semibold text-white">{method === 'kubeconfig' ? 'Paste the kubeconfig' : 'Run this where kubectl works for the cluster'}</h3>
                         {method === 'agent' && <><CopyBlock text={session.commands.agent} label="kubectl" /><p className="text-center text-[10px] uppercase tracking-wider text-slate-600">or with Helm</p><CopyBlock text={session.commands.helm} label="helm" /></>}
@@ -177,7 +177,7 @@ export default function AddCluster({ providers, saas }) {
                         )}
                         <div className="flex gap-2">{back(3)}</div>
                     </div>
-                    <div className="kz-card p-5">
+                    <div className="kz-card p-5 min-w-0">
                         <h3 className="mb-4 text-sm font-semibold text-white">Guide — {p.name}</h3>
                         <Guide provider={p} commands={session.commands} method={method === 'agent' ? 'agent' : 'connect'} compact />
                         <Link to={`/connect/guides/${p.id}`} className="mt-4 inline-block text-[11px] text-blue-300 hover:underline">Full guide with troubleshooting →</Link>

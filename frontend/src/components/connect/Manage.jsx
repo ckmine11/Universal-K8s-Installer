@@ -237,8 +237,8 @@ export function Guides({ providers }) {
         <div className="space-y-4">
             <Link to="/connect/guides" className="inline-flex items-center gap-1 text-xs text-slate-400 hover:text-white"><ChevronLeft className="w-3.5 h-3.5" /> All guides</Link>
             <div className="grid gap-5 lg:grid-cols-2">
-                <div className="kz-card p-5"><h3 className="mb-4 flex items-center gap-3 text-sm font-semibold text-white"><ProviderBadge provider={p.id} group={p.group} size="sm" />{p.name} — with the KubeEZ agent (recommended)</h3><Guide provider={p} method="agent" /></div>
-                {!p.agentOnly && <div className="kz-card p-5"><h3 className="mb-4 text-sm font-semibold text-white">{p.name} — with the connect command</h3><Guide provider={p} method="connect" /></div>}
+                <div className="kz-card p-5 min-w-0"><h3 className="mb-4 flex items-center gap-3 text-sm font-semibold text-white"><ProviderBadge provider={p.id} group={p.group} size="sm" />{p.name} — with the KubeEZ agent (recommended)</h3><Guide provider={p} method="agent" /></div>
+                {!p.agentOnly && <div className="kz-card p-5 min-w-0"><h3 className="mb-4 text-sm font-semibold text-white">{p.name} — with the connect command</h3><Guide provider={p} method="connect" /></div>}
             </div>
             <Link to="/connect/new" className="kz-btn-primary !text-xs inline-flex"><Plus className="w-3.5 h-3.5" /> Get your commands — Add existing cluster</Link>
         </div>

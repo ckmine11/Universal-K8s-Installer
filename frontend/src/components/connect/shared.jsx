@@ -11,13 +11,13 @@ export async function call(url, opts = {}) {
     return d
 }
 
-export function CopyBlock({ text, label, multiline = false }) {
+export function CopyBlock({ text, label }) {
     const [done, setDone] = useState(false)
     const copy = () => { navigator.clipboard?.writeText(text); setDone(true); setTimeout(() => setDone(false), 1500) }
     return (
         <div className="group relative rounded-xl border border-white/10 bg-black/40">
             {label && <div className="px-3 pt-2 text-[10px] uppercase tracking-wider text-slate-500">{label}</div>}
-            <pre className={`px-3 py-2.5 pr-12 text-xs font-mono text-sky-100 ${multiline ? 'whitespace-pre-wrap' : 'whitespace-pre overflow-x-auto'} break-all`}>{text}</pre>
+            <pre className="px-3 py-2.5 pr-12 text-xs font-mono text-sky-100 whitespace-pre-wrap break-all">{text}</pre>
             <button type="button" onClick={copy} aria-label="Copy" title="Copy" className="absolute right-2 top-2 rounded-lg border border-white/10 bg-white/5 p-1.5 text-slate-300 hover:text-white">
                 {done ? <Check className="w-3.5 h-3.5 text-emerald-300" /> : <Copy className="w-3.5 h-3.5" />}
             </button>
