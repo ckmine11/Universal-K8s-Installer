@@ -227,6 +227,7 @@ const helmCluster = (state = {}) => {
             if (state.fail && state.fail.test(cmd)) return { code: 1, stderr: 'Error: UPGRADE FAILED: timed out waiting for the condition' }
             // a real install waits for its pods
             if (state.slow && /--wait/.test(cmd)) await new Promise(r => setTimeout(r, 150))
+            if (/kubectl get namespaces/.test(cmd)) return state.nsFail ? { code: 1, stderr: 'error: You must be logged in to the server (Unauthorized)' } : { code: 0, stdout: 'shop team-b kube-system default team-a cache' }
             if (/HELM list -A/.test(cmd)) return { code: 0, stdout: JSON.stringify([
                 { name: 'web', namespace: 'shop', revision: '3', status: 'deployed', chart: 'web-1.4.2', app_version: '2.0', updated: '2026-10-29 10:00:00' },
                 { name: 'redis', namespace: 'cache', revision: '1', status: 'deployed', chart: 'redis-19.6.1', app_version: '7.2.5' },
@@ -254,6 +255,13 @@ describe('the helm commands', () => {
         assert.deepEqual(d.history.map(h => h.revision), [3, 2])
         assert.equal(d.values.db.password, helm._test.MASK)
         await assert.rejects(helm.releaseDetail(cluster, 'shop', "web';reboot", { connect: f.connect }), /valid release/)
+    })
+
+    test('namespaces: read from the cluster, sorted; a failure says why', async () => {
+        const f = helmCluster()
+        assert.deepEqual(await helm.listNamespaces(cluster, { connect: f.connect }), ['cache', 'default', 'kube-system', 'shop', 'team-a', 'team-b'])
+        assert.match(f.calls[0].cmd, /kubectl get namespaces -o jsonpath/)
+        await assert.rejects(helm.listNamespaces(cluster, { connect: helmCluster({ nsFail: true }).connect }), (e) => e.status === 502 && /Unauthorized/.test(e.message))
     })
 
     test('requests are checked before anything runs', () => {
@@ -507,6 +515,15 @@ describe('API: who may deploy, where, and when', () => {
         assert.equal((await call('scoped', 'GET', '/api/clusters/h1/apps/shop/web')).status, 404)
         assert.equal((await call('stranger', 'GET', '/api/clusters/h1/apps')).status, 404)
         assert.equal((await call('nobody', 'GET', '/api/clusters/h1/apps')).status, 401)
+    })
+
+    test('namespaces for the pickers: from the cluster; limited members see theirs; other workspaces nothing', async () => {
+        const v = await call('viewer', 'GET', '/api/clusters/h1/apps/namespaces')
+        assert.equal(v.status, 200, JSON.stringify(v.data)); assert.deepEqual(v.data.namespaces, ['cache', 'default', 'kube-system', 'shop', 'team-a', 'team-b'])
+        assert.deepEqual((await call('scoped', 'GET', '/api/clusters/h1/apps/namespaces')).data.namespaces, ['team-a'])
+        assert.equal((await call('admin', 'GET', '/api/clusters/h-ro/apps/namespaces')).status, 200, 'read-only clusters can be read')
+        assert.equal((await call('stranger', 'GET', '/api/clusters/h1/apps/namespaces')).status, 404)
+        assert.equal((await call('nobody', 'GET', '/api/clusters/h1/apps/namespaces')).status, 401)
     })
 
     test('deploy: viewers no; bad requests 400; an unknown repository 400; namespace limits; read-only clusters', async () => {

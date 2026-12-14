@@ -86,6 +86,18 @@ export async function listReleases(cluster, { connect = defaultConnect } = {}) {
     }).sort((a, b) => a.namespace.localeCompare(b.namespace) || a.name.localeCompare(b.name))
 }
 
+/** The namespaces the cluster has now (sorted) — for the pickers of Delivery settings. */
+export async function listNamespaces(cluster, { connect = defaultConnect } = {}) {
+    const ssh = await connect(cluster)
+    let r
+    try { r = await ssh.execCommand(`sudo KUBECONFIG=/etc/kubernetes/admin.conf timeout 60 kubectl get namespaces -o jsonpath='{.items[*].metadata.name}' --request-timeout=30s`, { timeoutMs: 75e3 }) } finally { ssh.dispose?.() }
+    if (r?.code) {
+        const line = `${r.stderr || ''}\n${r.stdout || ''}`.split('\n').map(l => l.trim()).filter(Boolean).slice(-2).join(' ')
+        throw Object.assign(new Error(`Could not list the namespaces: ${line.slice(0, 300) || `exit ${r.code}`}`), { status: 502 })
+    }
+    return [...new Set(String(r?.stdout || '').split(/\s+/).filter(n => NAMESPACE.test(n)))].sort()
+}
+
 const ref = (namespace, name) => {
     if (!RELEASE.test(String(name))) throw bad('Not a valid release name')
     if (!NAMESPACE.test(String(namespace))) throw bad('Not a valid namespace')

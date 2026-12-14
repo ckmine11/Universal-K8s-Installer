@@ -1,5 +1,5 @@
-import { useState, useEffect, useCallback } from 'react'
-import { Layers, Package, Snowflake, GitCompare, Plus, Trash2, Lock, Loader2, AlertTriangle, Save, KeyRound, GitPullRequest, Container, Eye, MessageSquare, ShieldCheck } from 'lucide-react'
+import { useState, useEffect, useCallback, useRef } from 'react'
+import { Layers, Package, Snowflake, GitCompare, Plus, Trash2, Lock, Loader2, AlertTriangle, Save, RefreshCw, KeyRound, GitPullRequest, Container, Eye, MessageSquare, ShieldCheck } from 'lucide-react'
 import { apiFetch } from '../context/AuthContext'
 import { useToast } from '../components/ToastProvider'
 import PageHeader from '../components/ui/PageHeader'
@@ -20,6 +20,51 @@ function Section({ Icon, title, hint, children }) {
         </section>
     )
 }
+
+// What a cluster has now — its namespaces and Helm releases (add-ons left out) —
+// read when a form picks the cluster, so names are picked instead of typed.
+function useClusterFacts() {
+    const [facts, setFacts] = useState({})
+    const asked = useRef(new Set())
+    const read = useCallback((id, again = false) => {
+        if (!id || (asked.current.has(id) && !again)) return
+        asked.current.add(id)
+        setFacts(f => ({ ...f, [id]: { ...f[id], loading: true, error: null } }))
+        const get = (u) => apiFetch(u).then(json)
+        Promise.allSettled([get(`/api/clusters/${id}/apps/namespaces`), get(`/api/clusters/${id}/apps`)]).then(([n, a]) => setFacts(f => ({
+            ...f, [id]: {
+                loading: false,
+                namespaces: n.status === 'fulfilled' ? n.value.namespaces || [] : [],
+                releases: a.status === 'fulfilled' ? (a.value.releases || []).filter(r => !r.addon) : [],
+                error: n.status === 'rejected' ? n.reason.message : a.status === 'rejected' ? a.reason.message : null
+            }
+        })))
+    }, [])
+    return [facts, read]
+}
+// the charts of a workspace repository (none listed for oci:// registries)
+function useRepoCharts() {
+    const [charts, setCharts] = useState({})
+    const asked = useRef(new Set())
+    const read = useCallback((id) => {
+        if (!id || asked.current.has(id)) return
+        asked.current.add(id)
+        apiFetch(`/api/delivery/repos/${id}/charts`).then(json).then(d => setCharts(c => ({ ...c, [id]: (d.charts || []).map(x => x.name) }))).catch(() => { asked.current.delete(id); setCharts(c => ({ ...c, [id]: [] })) })
+    }, [])
+    return [charts, read]
+}
+// a text field with suggestions: pick one, or type a name that is not there yet
+function Pick({ id, options = [], ...props }) {
+    return <><input list={id} autoComplete="off" {...props} /><datalist id={id}>{[...new Set(options)].map(o => <option key={o} value={o} />)}</datalist></>
+}
+// "reading the cluster…" / why it could not be read, with a retry
+function ClusterNote({ f, onRetry }) {
+    if (!f) return null
+    if (f.loading) return <span className="flex items-center gap-1 pb-2 text-[11px] text-slate-500"><Loader2 className="w-3 h-3 animate-spin" />reading the cluster…</span>
+    if (f.error) return <span className="flex items-center gap-1 pb-2 text-[11px] text-amber-200" title={f.error}><AlertTriangle className="w-3 h-3" />could not read the cluster — type the names<button type="button" onClick={onRetry} className="ml-1 text-blue-300 hover:underline" aria-label="Read the cluster again"><RefreshCw className="w-3 h-3" /></button></span>
+    return null
+}
+const releasesIn = (f, ns) => (f?.releases || []).filter(r => !ns || r.namespace === ns).map(r => r.name)
 
 export default function DeliverySettings() {
     const { toast } = useToast()
@@ -61,6 +106,7 @@ export default function DeliverySettings() {
             const [e, r, f] = await Promise.all(['/api/delivery/environments', '/api/delivery/repos', '/api/delivery/freezes'].map(u => apiFetch(u).then(json)))
             setEnvs(e); setRepos(r); setFreezes(f); setError(null)
         } catch (err) { setError(err.message) }
+        apiFetch('/api/clusters/list').then(r => r.ok ? r.json() : []).then(l => setClusters(Array.isArray(l) ? l : l.clusters || [])).catch(() => { })
         if (!known) return
         // Pro lists: only when the plan includes them (otherwise an upgrade card, no 402)
         const pro = (key, url, set) => featureUsable(key) ? apiFetch(url).then(r => r.ok ? r.json() : null).then(set).catch(() => set(null)) : set(null)
@@ -71,7 +117,6 @@ export default function DeliverySettings() {
         pro('previews', '/api/delivery/previews', setPreviews)
         pro('chatDeploy', '/api/delivery/chat-deploy', setChat)
         pro('signGate', '/api/delivery/signing-keys', setSignKeys)
-        apiFetch('/api/clusters/list').then(r => r.ok ? r.json() : []).then(l => setClusters(Array.isArray(l) ? l : l.clusters || [])).catch(() => { })
     }, [known])
     useEffect(() => { load() }, [load])
 
@@ -108,6 +153,22 @@ export default function DeliverySettings() {
             toast({ title: 'Preview started', message: `${d.preview.namespace} on ${d.preview.clusterName} — until ${new Date(d.preview.expiresAt).toLocaleString()}`, type: 'success' }); load()
         } catch (e) { toast({ title: 'No preview', message: e.message, type: 'error' }) } finally { setPvForm(p => ({ ...p, busy: false })) }
     }
+    // read each cluster a form points at (once; again with the retry button)
+    const [facts, readCluster] = useClusterFacts()
+    const [charts, readCharts] = useRepoCharts()
+    const envOf = (id) => envs?.environments.find(e => e.id === id)
+    const pvEnv = envOf(pvForm.envId), chatEnv = envOf(chatForm.envId), cmpA = envOf(cmp.a), cmpB = envOf(cmp.b)
+    const watched = [envForm.clusterId, sync.clusterId, tokForm.clusterId, pvEnv?.clusterId, chatEnv?.clusterId, cmpA?.clusterId, cmpB?.clusterId]
+    useEffect(() => { watched.forEach(id => readCluster(id)) }, [readCluster, ...watched])   // eslint-disable-line react-hooks/exhaustive-deps
+    useEffect(() => { readCharts(tokForm.repoId) }, [readCharts, tokForm.repoId])
+    // a release picked for a token brings its chart along
+    const pickTokenRelease = (release) => setTokForm(f => {
+        const r = (facts[f.clusterId]?.releases || []).find(x => x.name === release && (!f.namespace || x.namespace === f.namespace))
+        return { ...f, release, ...(r ? { namespace: r.namespace, chart: f.chart || r.chart } : {}) }
+    })
+    const syncNs = sync.namespaces.split(',').map(s => s.trim()).filter(Boolean)
+    const toggleSyncNs = (ns) => setSync(s => ({ ...s, namespaces: (syncNs.includes(ns) ? syncNs.filter(x => x !== ns) : [...syncNs, ns]).join(', ') }))
+
     const providers = git?.providers || { github: { label: 'GitHub', api: 'https://api.github.com', request: 'pull request' } }
     const prProvider = providers[git?.accounts.find(a => a.id === pr.accountId)?.provider || 'github'] || providers.github
     const [promo, setPromo] = useState({ keys: 'image.tag', repoId: '', busy: false, result: null })
@@ -164,7 +225,8 @@ export default function DeliverySettings() {
                             <div className="flex flex-wrap items-end gap-2">
                                 <input className="kz-input !w-32" placeholder="prod" value={envForm.name} onChange={e => setEnvForm(f => ({ ...f, name: e.target.value }))} aria-label="Environment name" />
                                 <select className="kz-input !w-48" value={envForm.clusterId} onChange={e => setEnvForm(f => ({ ...f, clusterId: e.target.value }))} aria-label="Cluster"><option value="">Cluster…</option>{clusters.map(c => <option key={c.id} value={c.id}>{c.clusterName || c.id}</option>)}</select>
-                                <input className="kz-input !w-40" placeholder="namespace" value={envForm.namespace} onChange={e => setEnvForm(f => ({ ...f, namespace: e.target.value }))} aria-label="Namespace" />
+                                <Pick id="env-ns" options={facts[envForm.clusterId]?.namespaces} className="kz-input !w-40" placeholder="namespace" value={envForm.namespace} onChange={e => setEnvForm(f => ({ ...f, namespace: e.target.value }))} aria-label="Namespace" />
+                                <ClusterNote f={facts[envForm.clusterId]} onRetry={() => readCluster(envForm.clusterId, true)} />
                                 <label className="flex items-center gap-1.5 text-xs text-slate-300"><input type="checkbox" checked={envForm.protected} onChange={e => setEnvForm(f => ({ ...f, protected: e.target.checked }))} /> Protected</label>
                                 <button onClick={async () => { if (await send('/api/delivery/environments', 'POST', envForm, 'Environment added')) setEnvForm({ name: '', clusterId: '', namespace: '', protected: false }) }} className="kz-btn-primary !py-2 !text-xs"><Plus className="w-3.5 h-3.5" /> Add</button>
                             </div>
@@ -257,6 +319,12 @@ export default function DeliverySettings() {
                                     <select className="kz-input !w-40" value={sync.clusterId} onChange={e => setSync(s => ({ ...s, clusterId: e.target.value }))} aria-label="Cluster"><option value="">Cluster…</option>{clusters.map(c => <option key={c.id} value={c.id}>{c.clusterName || c.id}</option>)}</select>
                                     <input className="kz-input !w-56" placeholder="namespaces: shop, dev" value={sync.namespaces} onChange={e => setSync(s => ({ ...s, namespaces: e.target.value }))} aria-label="Namespaces (comma separated)" />
                                     <label className="flex items-center gap-1.5 text-xs text-slate-300"><input type="checkbox" checked={sync.defaultServiceAccount} onChange={e => setSync(s => ({ ...s, defaultServiceAccount: e.target.checked }))} /> Use for the default ServiceAccount</label>
+                                    <ClusterNote f={facts[sync.clusterId]} onRetry={() => readCluster(sync.clusterId, true)} />
+                                    {sync.clusterId && facts[sync.clusterId]?.namespaces?.length > 0 && (
+                                        <div className="flex w-full flex-wrap gap-1" role="group" aria-label="Namespaces of the cluster">{facts[sync.clusterId].namespaces.map(ns => (
+                                            <button key={ns} type="button" onClick={() => toggleSyncNs(ns)} aria-pressed={syncNs.includes(ns)} className={`rounded-md border px-2 py-0.5 font-mono text-[11px] ${syncNs.includes(ns) ? 'border-blue-400/60 bg-blue-500/15 text-blue-100' : 'border-white/10 text-slate-400 hover:text-white'}`}>{ns}</button>
+                                        ))}</div>
+                                    )}
                                     <button onClick={syncRegistry} disabled={!sync.registryId || !sync.clusterId || !sync.namespaces.trim()} className="kz-btn-primary !py-2 !text-xs">Write pull secret</button>
                                 </div>
                             )}
@@ -290,14 +358,15 @@ export default function DeliverySettings() {
                     ))}{!tokens.length && <li className="text-sm text-slate-500">No tokens yet.</li>}</ul>
                     <div className="flex flex-wrap items-end gap-2">
                         <input className="kz-input !w-44" placeholder="name (ci web prod)" value={tokForm.name} onChange={e => setTokForm(f => ({ ...f, name: e.target.value }))} aria-label="Token name" />
-                        <select className="kz-input !w-40" value={tokForm.clusterId} onChange={e => setTokForm(f => ({ ...f, clusterId: e.target.value }))} aria-label="Cluster"><option value="">Cluster…</option>{clusters.map(c => <option key={c.id} value={c.id}>{c.clusterName || c.id}</option>)}</select>
-                        <input className="kz-input !w-32" placeholder="namespace" value={tokForm.namespace} onChange={e => setTokForm(f => ({ ...f, namespace: e.target.value }))} aria-label="Namespace" />
-                        <input className="kz-input !w-32" placeholder="release" value={tokForm.release} onChange={e => setTokForm(f => ({ ...f, release: e.target.value }))} aria-label="Release" />
+                        <select className="kz-input !w-40" value={tokForm.clusterId} onChange={e => setTokForm(f => ({ ...f, clusterId: e.target.value, namespace: '', release: '' }))} aria-label="Cluster"><option value="">Cluster…</option>{clusters.map(c => <option key={c.id} value={c.id}>{c.clusterName || c.id}</option>)}</select>
+                        <Pick id="tok-ns" options={facts[tokForm.clusterId]?.namespaces} className="kz-input !w-32" placeholder="namespace" value={tokForm.namespace} onChange={e => setTokForm(f => ({ ...f, namespace: e.target.value }))} aria-label="Namespace" />
+                        <Pick id="tok-rel" options={releasesIn(facts[tokForm.clusterId], tokForm.namespace)} className="kz-input !w-32" placeholder="release" value={tokForm.release} onChange={e => pickTokenRelease(e.target.value)} aria-label="Release" />
                         <select className="kz-input !w-36" value={tokForm.repoId} onChange={e => setTokForm(f => ({ ...f, repoId: e.target.value }))} aria-label="Repository"><option value="">Repository…</option>{(repos?.repos || []).map(r => <option key={r.id} value={r.id}>{r.name}</option>)}</select>
-                        <input className="kz-input !w-32" placeholder="chart" value={tokForm.chart} onChange={e => setTokForm(f => ({ ...f, chart: e.target.value }))} aria-label="Chart" />
+                        <Pick id="tok-chart" options={charts[tokForm.repoId]} className="kz-input !w-32" placeholder="chart" value={tokForm.chart} onChange={e => setTokForm(f => ({ ...f, chart: e.target.value }))} aria-label="Chart" />
                         <input className="kz-input !w-40" placeholder="image.tag" value={tokForm.keys} onChange={e => setTokForm(f => ({ ...f, keys: e.target.value }))} aria-label="Values it may change (comma separated)" />
                         <select className="kz-input !w-28" value={tokForm.expiresDays} onChange={e => setTokForm(f => ({ ...f, expiresDays: Number(e.target.value) }))} aria-label="Expires after">{[30, 90, 180, 365].map(d => <option key={d} value={d}>{d} days</option>)}</select>
                         {featureOn('previews') && <label className="flex items-center gap-1.5 text-xs text-slate-300" title="The pipeline may also start and remove preview environments of this app (one per pull request)"><input type="checkbox" checked={tokForm.previews} onChange={e => setTokForm(f => ({ ...f, previews: e.target.checked }))} /> Previews too</label>}
+                        <ClusterNote f={facts[tokForm.clusterId]} onRetry={() => readCluster(tokForm.clusterId, true)} />
                         <button onClick={createToken} className="kz-btn-primary !py-2 !text-xs"><Plus className="w-3.5 h-3.5" /> Create token</button>
                     </div>
                 </Section>
@@ -339,13 +408,14 @@ export default function DeliverySettings() {
                     {previews.canCreate && (
                         <div className="flex flex-wrap items-end gap-2">
                             <select className="kz-input !w-44" value={pvForm.envId} onChange={e => setPvForm(f => ({ ...f, envId: e.target.value }))} aria-label="Copy the app from environment"><option value="">Copy from…</option>{(envs?.environments || []).map(e => <option key={e.id} value={e.id}>{e.name} ({e.clusterName}/{e.namespace})</option>)}</select>
-                            <input className="kz-input !w-28" placeholder="release" value={pvForm.release} onChange={e => setPvForm(f => ({ ...f, release: e.target.value }))} aria-label="Release" />
+                            <Pick id="pv-rel" options={releasesIn(facts[pvEnv?.clusterId], pvEnv?.namespace)} className="kz-input !w-28" placeholder="release" value={pvForm.release} onChange={e => setPvForm(f => ({ ...f, release: e.target.value }))} aria-label="Release" />
                             <input className="kz-input !w-24" placeholder="PR #" inputMode="numeric" value={pvForm.pr} onChange={e => setPvForm(f => ({ ...f, pr: e.target.value.replace(/\D/g, ''), branch: '' }))} aria-label="Pull request number" />
                             <span className="text-xs text-slate-500 pb-2">or</span>
                             <input className="kz-input !w-36" placeholder="branch" value={pvForm.branch} onChange={e => setPvForm(f => ({ ...f, branch: e.target.value, pr: '' }))} aria-label="Branch" />
                             <input className="kz-input !w-48" placeholder="image.tag=pr-42" value={pvForm.set} onChange={e => setPvForm(f => ({ ...f, set: e.target.value }))} aria-label="Values to change" />
                             <select className="kz-input !w-32" value={pvForm.repoId} onChange={e => setPvForm(f => ({ ...f, repoId: e.target.value }))} aria-label="Chart repository"><option value="">Repository…</option>{(repos?.repos || []).map(r => <option key={r.id} value={r.id}>{r.name}</option>)}</select>
                             <select className="kz-input !w-28" value={pvForm.ttlHours} onChange={e => setPvForm(f => ({ ...f, ttlHours: Number(e.target.value) }))} aria-label="Remove after">{[[8, '8 hours'], [24, '1 day'], [72, '3 days'], [168, '7 days'], [336, '14 days']].map(([h, l]) => <option key={h} value={h}>{l}</option>)}</select>
+                            <ClusterNote f={facts[pvEnv?.clusterId]} onRetry={() => readCluster(pvEnv?.clusterId, true)} />
                             <button onClick={createPreview} disabled={pvForm.busy || !pvForm.envId || !pvForm.release || !pvForm.repoId || (!pvForm.pr && !pvForm.branch.trim())} className="kz-btn-primary !py-2 !text-xs">{pvForm.busy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Plus className="w-3.5 h-3.5" />} Start preview</button>
                         </div>
                     )}
@@ -368,10 +438,11 @@ export default function DeliverySettings() {
                         <div className="flex flex-wrap items-end gap-2">
                             <select className="kz-input !w-40" value={chatForm.channelId} onChange={e => setChatForm(f => ({ ...f, channelId: e.target.value }))} aria-label="Chat channel"><option value="">Channel…</option>{chat.channels.map(c => <option key={c.id} value={c.id}>{c.name} ({c.type})</option>)}</select>
                             <select className="kz-input !w-44" value={chatForm.envId} onChange={e => setChatForm(f => ({ ...f, envId: e.target.value }))} aria-label="Environment"><option value="">Environment…</option>{(envs?.environments || []).filter(e => !e.protected).map(e => <option key={e.id} value={e.id}>{e.name} ({e.clusterName}/{e.namespace})</option>)}</select>
-                            <input className="kz-input !w-28" placeholder="release" value={chatForm.release} onChange={e => setChatForm(f => ({ ...f, release: e.target.value }))} aria-label="Release" />
+                            <Pick id="chat-rel" options={releasesIn(facts[chatEnv?.clusterId], chatEnv?.namespace)} className="kz-input !w-28" placeholder="release" value={chatForm.release} onChange={e => setChatForm(f => ({ ...f, release: e.target.value }))} aria-label="Release" />
                             <select className="kz-input !w-32" value={chatForm.repoId} onChange={e => setChatForm(f => ({ ...f, repoId: e.target.value }))} aria-label="Chart repository"><option value="">Repository…</option>{(repos?.repos || []).map(r => <option key={r.id} value={r.id}>{r.name}</option>)}</select>
                             <input className="kz-input !w-28" placeholder="image.tag" value={chatForm.key} onChange={e => setChatForm(f => ({ ...f, key: e.target.value }))} aria-label="Value it sets" />
                             <input className="kz-input !w-44" placeholder="users: @asha, ravi" value={chatForm.allowedUsers} onChange={e => setChatForm(f => ({ ...f, allowedUsers: e.target.value }))} aria-label="Allowed chat users (comma separated, empty = everyone)" />
+                            <ClusterNote f={facts[chatEnv?.clusterId]} onRetry={() => readCluster(chatEnv?.clusterId, true)} />
                             <button onClick={async () => { if (await send('/api/delivery/chat-deploy', 'POST', chatForm, 'Chat may deploy')) setChatForm({ channelId: '', envId: '', release: '', repoId: '', key: 'image.tag', allowedUsers: '' }) }} disabled={!chatForm.channelId || !chatForm.envId || !chatForm.release || !chatForm.repoId} className="kz-btn-primary !py-2 !text-xs"><Plus className="w-3.5 h-3.5" /> Allow</button>
                         </div>
                     ) : <p className="text-xs text-slate-500">Add a Slack or Telegram alert channel first (Alerts), then turn ChatOps on for it (AI settings).</p>}
@@ -416,8 +487,9 @@ export default function DeliverySettings() {
 
             <Section Icon={GitCompare} title="Compare environments" hint="The same app in two environments: chart version and every value that differs (secrets masked). Finds config drift before a promotion.">
                 <div className="flex flex-wrap items-end gap-2">
-                    <input className="kz-input !w-40" placeholder="release name" value={cmp.release} onChange={e => setCmp(c => ({ ...c, release: e.target.value }))} aria-label="Release" />
+                    <Pick id="cmp-rel" options={[...releasesIn(facts[cmpA?.clusterId], cmpA?.namespace), ...releasesIn(facts[cmpB?.clusterId], cmpB?.namespace)]} className="kz-input !w-40" placeholder="release name" value={cmp.release} onChange={e => setCmp(c => ({ ...c, release: e.target.value }))} aria-label="Release" />
                     {['a', 'b'].map(k => <select key={k} className="kz-input !w-48" value={cmp[k]} onChange={e => setCmp(c => ({ ...c, [k]: e.target.value }))} aria-label={k === 'a' ? 'First environment' : 'Second environment'}><option value="">{k === 'a' ? 'From…' : 'To…'}</option>{(envs?.environments || []).map(e => <option key={e.id} value={e.id}>{e.name} ({e.clusterName}/{e.namespace})</option>)}</select>)}
+                    <ClusterNote f={facts[cmpA?.clusterId]} onRetry={() => readCluster(cmpA?.clusterId, true)} />
                     <button onClick={compare} disabled={!cmp.release || !cmp.a || !cmp.b || cmpResult?.loading} className="kz-btn-primary !py-2 !text-xs">{cmpResult?.loading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <GitCompare className="w-3.5 h-3.5" />} Compare</button>
                 </div>
                 {cmpResult?.error && <p className="text-xs text-red-300">{cmpResult.error}</p>}

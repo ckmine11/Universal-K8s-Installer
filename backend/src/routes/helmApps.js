@@ -7,7 +7,7 @@ import { clusterStore } from '../services/clusterStore.js'
 import { requireApproval, protectedTarget } from '../services/approvals.js'
 import { capabilities } from '../services/clusterAccess.js'
 import { deliveryStore, checkFreeze } from '../services/deliveryStore.js'
-import { listReleases, releaseDetail, cleanDeploy, previewDeploy, deploy, rollback, uninstall, findJob, jobView, RELEASE, NAMESPACE } from '../services/helmApps.js'
+import { listReleases, listNamespaces, releaseDetail, cleanDeploy, previewDeploy, deploy, rollback, uninstall, findJob, jobView, RELEASE, NAMESPACE } from '../services/helmApps.js'
 import { signGateFor } from '../services/signGate.js'
 import { scoreRisk, riskFacts, explainRisk } from '../services/deployRisk.js'
 import { checkDrift } from '../services/helmDrift.js'
@@ -38,6 +38,7 @@ function notAnAddon(ns, name) {
 //   POST   /:id/apps/:ns/:name/rollback      { revision } → job
 //   DELETE /:id/apps/:ns/:name               uninstall → job
 //   GET    /:id/apps/jobs/:jobId             a job's state
+//   GET    /:id/apps/namespaces              the cluster's namespaces (for pickers)
 // A protected environment always needs a second person; a change freeze stops
 // changes (admins may override with a reason); namespace limits apply.
 const router = express.Router()
@@ -86,6 +87,16 @@ router.get('/:id/apps', requirePermission('app:view'), async (req, res) => {
             can: { values: canOn(req.user, 'app:values', cluster), deploy: canOn(req.user, 'app:deploy', cluster) && write?.ok !== false, delete: canOn(req.user, 'app:delete', cluster) && write?.ok !== false },
             readOnlyReason: write?.ok === false ? write.why : null
         })
+    } catch (e) { fail(res, e) }
+})
+
+// the cluster's namespaces now (a member limited to some namespaces sees only those)
+router.get('/:id/apps/namespaces', requirePermission('app:view'), async (req, res) => {
+    const cluster = await visibleCluster(req, res)
+    if (!cluster) return
+    try {
+        const all = await withTimeout(listNamespaces(cluster), 90e3, 'The cluster did not answer in time')
+        res.json({ namespaces: all.filter(ns => inScope(req.user, cluster, ns)) })
     } catch (e) { fail(res, e) }
 })
 
