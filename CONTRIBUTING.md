@@ -81,8 +81,8 @@ Module maps and design notes: [IMPROVEMENTS.md](IMPROVEMENTS.md), [UI_ENHANCEMEN
 ## 4. Tests
 
 ```bash
-cd backend && npm test                 # must stay green (~875 tests)
-cd frontend && npm test                # Vitest component and helper tests — must stay green
+cd backend && npm run lint && npm test # must stay green (~900 tests); lint fails on errors only
+cd frontend && npm run lint && npm test # Vitest component and helper tests — must stay green
 cd frontend && npm run build           # must build
 bash -n backend/src/automation/<script>.sh
 ```
@@ -108,6 +108,6 @@ A new feature's tests cover: input checks (400), every role and a namespace-limi
 ## 6. Where help is welcome
 
 - Running the newer features (GitOps actions, Helm apps, delivery, previews, chat deploy, signature gate, drift, certificates) against **real clusters** and reporting what breaks.
-- More frontend tests (pages and flows), and a linter.
+- More frontend tests (pages and flows), and fewer lint warnings (`npm run lint` lists them).
 - A database store (PostgreSQL) instead of JSON files.
 - Keyless (Fulcio / Rekor) cosign verification; Bitbucket Server; tests of the Gateway Agent installers on real macOS and Windows machines.

@@ -1081,8 +1081,8 @@ export default function InstallationDashboard({ installationId, onGoHome, onScal
                             ) : (
                                 <>
                                     {/* Show actual cluster nodes if available - PREFER LIVE HEALTH DATA */}
-                                    {(health?.nodes || clusterInfo?.nodes) && (health?.nodes || clusterInfo?.nodes).length > 0 ? (
-                                        (health?.nodes || clusterInfo?.nodes).map((node, idx) => (
+                                    {(health?.nodes || clusterInfo?.nodes || []).length > 0 ? (
+                                        (health?.nodes || clusterInfo?.nodes || []).map((node, idx) => (
                                             <div key={idx} className="flex items-center justify-between p-4 bg-white/5 rounded-2xl border border-white/5 hover:bg-white/10 transition-colors group">
                                                 <div className="flex items-center space-x-3">
                                                     <div className={`w-2 h-2 rounded-full animate-pulse ${node.status === 'Ready' ? 'bg-green-500' : 'bg-yellow-500'}`}></div>

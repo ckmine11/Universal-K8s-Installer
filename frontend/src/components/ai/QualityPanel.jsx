@@ -52,7 +52,7 @@ export default function QualityPanel({ settings, onRoutesSaved }) {
         } catch (e) { toast({ title: 'Not started', message: e.message, type: 'error' }) } finally { setBusy(false) }
     }
     const cancel = async () => { await apiFetch('/api/ai/quality/cancel', { method: 'POST' }); load() }
-    const useFirst = async (id) => {
+    const putFirst = async (id) => {
         const rest = (settings.effectiveRoutes.explain || []).filter(x => x !== id)
         const res = await apiFetch('/api/ai/settings', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ routes: { ...settings.routes, explain: [id, ...rest] } }) })
         if (res.ok) { toast({ title: 'Saved', message: 'Explanations now ask this engine first; the others stay as fallbacks.', type: 'success' }); onRoutesSaved() }
@@ -73,7 +73,7 @@ export default function QualityPanel({ settings, onRoutesSaved }) {
                         ? <><b>{q.recommended.engineName}</b> is the best so far ({q.recommended.score}/100), but weak — answers will often miss the cause or the proof. A bigger model (e.g. qwen2.5:7b, or one on a GPU) or a cloud engine explains much better.</>
                         : <><b>{q.recommended.engineName}</b> is the best engine for explanations — {q.recommended.reason}.</>}</p>
                     {firstExplain === q.recommended.engineId ? <span className="kz-chip !text-emerald-300">used first</span>
-                        : <button onClick={() => useFirst(q.recommended.engineId)} className="kz-btn-primary !py-1.5 !text-xs">Use it first for Explain</button>}
+                        : <button onClick={() => putFirst(q.recommended.engineId)} className="kz-btn-primary !py-1.5 !text-xs">Use it first for Explain</button>}
                 </div>
             )}
 

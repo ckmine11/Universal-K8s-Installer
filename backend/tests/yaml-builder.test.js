@@ -53,7 +53,7 @@ describe('golden set: descriptions → right YAML, no AI needed', () => {
         if (e.schedule) assert.equal(w.spec.schedule, e.schedule)
         if (e.command) assert.match(c.command.join(' '), new RegExp(e.command))
         if (e.probe) assert.ok(c.readinessProbe[e.probe])
-        if (e.volume) assert.equal((doc(r, 'PersistentVolumeClaim')?.spec || w.spec.volumeClaimTemplates?.[0]?.spec).resources.requests.storage, e.volume)
+        if (e.volume) assert.equal((doc(r, 'PersistentVolumeClaim')?.spec || w.spec.volumeClaimTemplates?.[0]?.spec)?.resources.requests.storage, e.volume)
         if (e.claimTemplate) assert.equal(w.spec.volumeClaimTemplates[0].spec.resources.requests.storage, e.claimTemplate)
         if (e.secret) { assert.match(String(doc(r, 'Secret').stringData[e.secret]), /^[\w-]{20,}$/, 'a random password, never CHANGE_ME'); assert.equal(c.env.find(x => x.name === e.secret).valueFrom.secretKeyRef.name, doc(r, 'Secret').metadata.name) }
         if (e.serviceType) assert.equal(doc(r, 'Service').spec.type, e.serviceType)

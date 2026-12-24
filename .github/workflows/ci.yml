@@ -20,7 +20,7 @@ permissions:
 jobs:
   # ── Fast checks: every push/PR, ~2 min ─────────────────────────────────────
   checks:
-    name: Backend tests · frontend tests and build · script syntax
+    name: Lint · backend tests · frontend tests and build · script syntax
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -40,12 +40,14 @@ jobs:
         working-directory: backend
         run: |
           npm install --no-audit --no-fund
+          npm run lint
           npm test
 
       - name: Frontend tests and build
         working-directory: frontend
         run: |
           npm install --no-audit --no-fund
+          npm run lint
           npm test
           npm run build
 

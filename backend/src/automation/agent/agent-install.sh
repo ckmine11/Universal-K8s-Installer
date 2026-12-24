@@ -93,6 +93,7 @@ EXTRA=""
 P_SHOW="${PROXY#*://}"; P_SHOW="${P_SHOW##*@}"; P_SHOW="${P_SHOW%%/*}"   # host:port, never the login
 [ -n "$PROXY" ] && EXTRA="$EXTRA,\"proxy\":\"$(json "$PROXY")\"" && say "Using the proxy $P_SHOW"
 [ -n "$PROXY" ] && [ -n "$NOPROXY" ] && EXTRA="$EXTRA,\"noProxy\":\"$(json "$NOPROXY")\""
+rm -f revoked   # installed again: a removed agent's mark no longer applies
 ( umask 077; printf '{"token":"%s","agentId":"%s","server":"%s","allowInsecure":%s%s}\n' "$(json "$TOKEN")" "$(json "$AGENT_ID")" "$(json "$SERVER")" "$INSECURE" "$EXTRA" > config.json )
 # Trust the system's certificates too: a company network that inspects HTTPS re-signs
 # KubeEZ's certificate with its own CA, which Node's built-in list does not have
@@ -183,7 +184,8 @@ fi
 # ── Anything else: background process + cron watchdog ────────────────────────
 if [ -z "$MODE" ]; then
   # [a]gent: the pattern must not match this cron command line itself
-  START="pgrep -f '$AGENT_DIR/[a]gent-bundle.js' >/dev/null || nohup $NODE_BIN $RUN_ARGS >> $AGENT_DIR/agent.log 2>&1 &"
+  # a removed agent leaves 'revoked' behind: cron does not start it again
+  START="[ -e '$AGENT_DIR/revoked' ] || pgrep -f '$AGENT_DIR/[a]gent-bundle.js' >/dev/null || nohup $NODE_BIN $RUN_ARGS >> $AGENT_DIR/agent.log 2>&1 &"
   nohup $NODE_BIN $RUN_ARGS >> agent.log 2>&1 &
   echo $! > agent.pid
   MODE=background

@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed — project checks
+- **ESLint** for the backend and the frontend (`npm run lint`, also in CI). Errors are real bugs and fail the check; leftovers (unused names, missing effect dependencies) are warnings.
+- **Dependency advisories fixed** — `npm audit` now reports nothing for the backend or the frontend, dev tools included: Vite 7.3.8 (the 7.3.7 dev server, when reachable on the network, allowed remote code execution — `npm run dev` only, not the built console), jsdom 31 for the frontend tests (parse5 denial of service), `semver` and `postcss-selector-parser` (moderate).
+- **Gateway Agent, cron fallback:** a removed agent leaves a `revoked` mark beside its config, so the 5-minute cron check no longer starts it again; installing again clears the mark.
+- `QUICKSTART_VPS.sh` points to this repository and to `deploy.sh` (it named a placeholder repository and started the development stack).
+- `IMPROVEMENTS.md`: known gaps brought up to date (the agent runs on Node 24, the console has a Content-Security-Policy, the frontend has tests and a linter).
+
+
 ### Fixed — Gateway Agent connects from more networks
 - **Company proxy:** the agent now goes out through an HTTP proxy (a CONNECT tunnel, TLS still checked end to end). The installer saves the proxy in the agent's config, so the service still uses it after a reboot. Linux / macOS read `HTTPS_PROXY` / `HTTP_PROXY` / `NO_PROXY` (or `--proxy`); Windows takes `-Proxy`, the environment, or the Windows system proxy. A login in the proxy address works; a wrong login is reported as HTTP 407. The proxy password is never logged.
 - **Old Linux:** on systems too old for Node.js 24 (glibc below 2.28, e.g. CentOS 7, Amazon Linux 2), the installer stops with a clear message instead of reporting success.

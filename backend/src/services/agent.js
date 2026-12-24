@@ -336,6 +336,9 @@ function connect() {
                 return;
             }
             log('Install a new agent from the KubeEZ "Gateway agents" page. Stopping.');
+            // a mark for a watchdog that is not a service manager (the cron fallback):
+            // it does not start a removed agent again. Installing again clears it.
+            try { fs.writeFileSync(path.join(path.dirname(cfgPath), 'revoked'), `${new Date().toISOString()} ${why || 'invalid token'}\n`); } catch (_) { /* read-only: harmless */ }
             process.exit(EXIT_REVOKED);
         }
         if (code === 4000) {

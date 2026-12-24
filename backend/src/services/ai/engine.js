@@ -84,9 +84,9 @@ export function routeFor(orgId, task) {
 // asked for, and checked: an answer in Hindi / Hinglish, or one that only repeats the
 // question (small models do), is asked again once and otherwise not used
 const HINGLISH_WORDS = /\b(kya|kyu|kyun|kyon|hai|hain|kaise|karo|kare|karna|karein|nahi|nahin|mein|aur|hota|hoti|aata|aati|aate|jaata|jata|jati|raha|rahi|theek|thik|chahiye|abhi|wala|wali|bhi|lekin|agar|toh|tha|thi|apna|apne|sakte|sakta)\b/g
-const norm = (t) => String(t || '').toLowerCase().replace(/[^a-z0-9ऀ-ॿ]+/g, ' ').trim()
+const norm = (t) => String(t || '').toLowerCase().replace(/[^\u0900-\u097Fa-z0-9]+/g, ' ').trim()
 /** Is this question not in English? (then the model is told again to answer in English) */
-export const nonEnglishQuestion = (q) => /[ऀ-ॿ]/.test(q) || (String(q).toLowerCase().match(HINGLISH_WORDS) || []).length >= 1
+export const nonEnglishQuestion = (q) => /[\u0900-\u097F]/.test(q) || (String(q).toLowerCase().match(HINGLISH_WORDS) || []).length >= 1
 /** Why an answer is not acceptable English, or null. */
 export function notEnglish(answer, question = '') {
     const a = String(answer || '')

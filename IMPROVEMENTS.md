@@ -1,6 +1,6 @@
 # Engineering Notes — Safety, Reliability and Known Gaps
 
-*Version 2.3.0 · November 2026.* How KubeEZ is built to be safe to run against production clusters, and what is still missing. For features see [README.md](README.md); for changes, [CHANGELOG.md](CHANGELOG.md).
+*Version 2.3.0 · updated December 2026.* How KubeEZ is built to be safe to run against production clusters, and what is still missing. For features see [README.md](README.md); for changes, [CHANGELOG.md](CHANGELOG.md).
 
 ---
 
@@ -53,7 +53,7 @@
 
 ## 7. Testing
 
-About 750 backend tests (`node:test`) cover the API gates for every role, auto-healing, backups, AI safety and the delivery features, using in-process servers and fake cluster connections. End-to-end runs install real clusters on 7 Linux distributions in Docker. See [TESTING_GUIDE.md](TESTING_GUIDE.md).
+About 900 backend tests (`node:test`) and Vitest component tests for the frontend cover the API gates for every role, auto-healing, backups, AI safety and the delivery features, using in-process servers and fake cluster connections. ESLint checks both (`npm run lint`; errors fail CI, leftovers are warnings). End-to-end runs install real clusters on 7 Linux distributions in Docker. See [TESTING_GUIDE.md](TESTING_GUIDE.md).
 
 ---
 
@@ -63,10 +63,8 @@ About 750 backend tests (`node:test`) cover the API gates for every role, auto-h
 |---|---|---|
 | **Not yet run on real clusters:** features from 2026-10-30 on (GitOps actions, Helm apps, delivery, previews, chat deploy, signature gate, drift, certificates) | Bugs that simulated clusters, registries and Git providers cannot show | Run each against a real cluster, real registries and real GitHub / GitLab / Bitbucket accounts |
 | **JSON-file storage** | One backend instance per installation; no horizontal scaling | A database (PostgreSQL) |
-| **No Content-Security-Policy header** | Less defence in depth against XSS | Enable CSP once the frontend's needs are mapped |
-| **No frontend tests or linter** | UI regressions are caught only by building and manual checks | Component tests and ESLint |
+| **Few frontend tests** | Vitest covers some components and helpers; most pages are checked only by building and by hand | Tests for pages and flows |
 | **Cosign: key-based only** | No keyless (Fulcio) signatures, no Rekor transparency-log check | Add keyless verification |
 | **Bitbucket: Cloud only** | Bitbucket Server / Data Center promotions are not supported | A Server adapter |
 | **Helm drift scope** | Only fields the chart sets count; fields added by hand outside the chart are not shown; up to 40 releases per check | Accept, or add a three-way comparison |
-| **Gateway Agent bundles Node 18** | Node 18 is end-of-life | Move the portable runtime to Node 22 |
-| **Older docs** | Some guides in the repository (e.g. DEPLOY.md, DOCKER_GUIDE.md) predate 2.3.0 | Keep README, SETUP, USER_GUIDE and the in-app Docs as the reference |
+| **Overlapping guides** | About 20 Markdown files at the top level; several cover the same ground (DOCKER_QUICKSTART, DOCKER_GUIDE, SETUP, DEPLOY) and can drift apart | README, SETUP, USER_GUIDE and the in-app Docs are the reference; merge the overlapping ones |

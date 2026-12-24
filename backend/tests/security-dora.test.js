@@ -410,7 +410,7 @@ describe('API: who sees security and DORA', () => {
         const v = await raw('viewer', '/api/clusters/s1/security/export.csv?kind=vulnerabilities')
         assert.equal(v.status, 200); assert.match(v.type, /text\/csv/); assert.match(v.disp, /attachment; filename="kubeez-security-vulnerabilities-prod-\d{4}-\d\d-\d\d-\d{4}\.csv"/)
         const text = v.buf.toString('utf8')
-        assert.match(text, /^﻿Namespace,Kind,Workload,Container,Image,Severity,CVE/)
+        assert.match(text, /^\uFEFFNamespace,Kind,Workload,Container,Image,Severity,CVE/)
         assert.match(text, /"shop","Deployment","web","web","nginx:1\.25","HIGH","CVE-2026-2","7\.5","libssl3","3\.0\.1","3\.0\.9"/)
         assert.match(text, /"zlib","1\.2","no fix yet"/)
         assert.match(text, /https:\/\/nvd\.nist\.gov\/vuln\/detail\/CVE-2026-1/)

@@ -126,6 +126,13 @@ test('a removed agent stops for good (exit 78), instead of retrying forever', as
     assert.equal((await api('DELETE', `/api/agent/${agentId}`, admin.token)).status, 200)
     assert.equal(await exitWithin(a, 15000), 78, a.out)
     assert.match(a.out, /removed|token/i)
+    // ...and leaves a mark beside its config, so the cron watchdog does not start it again
+    const mark = path.join(AGENT_HOME, 'revoked')
+    assert.ok(fs.existsSync(mark), 'revoked mark written')
+    fs.rmSync(mark)
+    const sh = fs.readFileSync(path.join(BACKEND, 'src/automation/agent/agent-install.sh'), 'utf8')
+    assert.match(sh, /START="\[ -e '\$AGENT_DIR\/revoked' \] \|\| pgrep/, 'cron skips a removed agent')
+    assert.match(sh, /^rm -f revoked/m, 'installing again clears the mark')
 })
 
 test('under launchd (macOS) a removed agent exits 0, so KeepAlive (after a failure only) leaves it stopped', async () => {
@@ -185,10 +192,10 @@ test('a proxy from the environment is not used for a KubeEZ on this machine, nor
         assert.ok(await waitStatus(agentId, 'online'), a.out)
         assert.equal(proxy.seen.length, 0, 'loopback is never proxied from the environment')
         a.kill()
-        assert.ok(await waitStatus(agentId, 'offline'))
-        // a proxy that is set, but the host is in NO_PROXY
-        const b = runAgent(['--token', token, '--agent-id', agentId, '--server', URL.replace('http', 'ws'), '--proxy', proxy.url, '--no-proxy', 'example.org, 127.0.0.1'])
-        assert.ok(await waitStatus(agentId, 'online'), b.out)
+        // a proxy that is set, but the host is in NO_PROXY (an agent of its own: no wait for the first to go offline)
+        const { agentId: id2, token: t2 } = (await api('POST', '/api/agent/token', admin.token, { label: 'no-proxy-2' })).data
+        const b = runAgent(['--token', t2, '--agent-id', id2, '--server', URL.replace('http', 'ws'), '--proxy', proxy.url, '--no-proxy', 'example.org, 127.0.0.1'])
+        assert.ok(await waitStatus(id2, 'online'), b.out)
         assert.equal(proxy.seen.length, 0, 'NO_PROXY is honoured')
         b.kill()
     } finally { await proxy.close() }
