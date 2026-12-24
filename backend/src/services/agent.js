@@ -65,6 +65,65 @@ if (process.env.NODE_TLS_REJECT_UNAUTHORIZED === '0') {
 
 const log = (...m) => console.log(new Date().toISOString(), '[Gateway Agent]', ...m);
 
+// ── A network that lets traffic out only through an HTTP proxy ───────────────
+// The proxy comes from config.json (the installer saves the one it was run with —
+// a service does not get the user's environment), else HTTPS_PROXY / HTTP_PROXY.
+// NO_PROXY is honoured. The link goes through the proxy as a CONNECT tunnel, so
+// TLS still runs end to end with KubeEZ and its certificate is still checked.
+const http = require('http');
+const https = require('https');
+const tls = require('tls');
+const serverUrl = new URL(String(server).replace(/^ws/i, 'http'));
+const secureLink = serverUrl.protocol === 'https:';
+function proxyFor() {
+    const env = (k) => process.env[k] || process.env[k.toLowerCase()];
+    const given = argMap.proxy || fileCfg.proxy;
+    const host = serverUrl.hostname.toLowerCase();
+    // a KubeEZ on this machine is never reached through a proxy from the environment
+    if (!given && /^(localhost|127\.\d+\.\d+\.\d+|\[::1\])$/.test(host)) return null;
+    const raw = given || (secureLink ? env('HTTPS_PROXY') || env('HTTP_PROXY') : env('HTTP_PROXY') || env('HTTPS_PROXY')) || env('ALL_PROXY');
+    if (!raw) return null;
+    const no = String(argMap['no-proxy'] || fileCfg.noProxy || env('NO_PROXY') || '').split(',').map(x => x.trim().toLowerCase()).filter(Boolean);
+    if (no.some(n => n === '*' || host === n.replace(/^\*?\./, '') || host.endsWith(n.startsWith('.') ? n : `.${n.replace(/^\*\./, '')}`))) return null;
+    try {
+        const u = new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(raw) ? raw : `http://${raw}`);
+        if (u.protocol === 'http:' || u.protocol === 'https:') return u;
+        log(`Proxy ${u.protocol}// is not supported (only http:// and https:// proxies) - connecting directly.`);
+    } catch (_) { log(`The proxy setting "${raw}" is not an address - connecting directly.`); }
+    return null;
+}
+const proxy = proxyFor();
+let reachHintShown = false;
+const proxyName = proxy ? `${proxy.hostname}:${proxy.port || (proxy.protocol === 'https:' ? 443 : 80)}` : '';
+// an http(s).Agent whose connections are tunnels through the proxy
+function proxyAgent() {
+    const agent = secureLink ? new https.Agent() : new http.Agent();
+    agent.createConnection = (opts, done) => {
+        const target = `${serverUrl.hostname}:${serverUrl.port || (secureLink ? 443 : 80)}`;
+        const auth = proxy.username ? { 'Proxy-Authorization': 'Basic ' + Buffer.from(`${decodeURIComponent(proxy.username)}:${decodeURIComponent(proxy.password)}`).toString('base64') } : {};
+        const req = (proxy.protocol === 'https:' ? https : http).request({
+            host: proxy.hostname, port: proxy.port || (proxy.protocol === 'https:' ? 443 : 80),
+            method: 'CONNECT', path: target, headers: { Host: target, ...auth }, timeout: 20000
+        });
+        let finished = false;
+        const fail = (e) => { if (!finished) { finished = true; done(e); } };
+        req.once('connect', (res, socket) => {
+            if (res.statusCode !== 200) {
+                socket.destroy();
+                return fail(new Error(`the proxy ${proxyName} refused the tunnel to ${target} (HTTP ${res.statusCode}${res.statusCode === 407 ? ': it wants a login - put it in the proxy address, http://user:password@proxy:port' : ''})`));
+            }
+            if (!secureLink) { finished = true; return done(null, socket); }
+            const t = tls.connect({ socket, servername: serverUrl.hostname, rejectUnauthorized: true });
+            t.once('secureConnect', () => { finished = true; done(null, t); });
+            t.once('error', fail);
+        });
+        req.once('timeout', () => req.destroy(new Error(`the proxy ${proxyName} did not answer`)));
+        req.once('error', (e) => fail(/the proxy/.test(e.message) ? e : new Error(`proxy ${proxyName}: ${e.message}`)));
+        req.end();
+    };
+    return agent;
+}
+
 // A bug or an unexpected library error must never take the tunnel down for good.
 process.on('uncaughtException', (e) => log('Unexpected error (continuing):', e && e.stack || e));
 process.on('unhandledRejection', (e) => log('Unhandled rejection (continuing):', e && e.message || e));
@@ -165,7 +224,8 @@ function connect() {
     const ws = new WebSocket(`${server}/ws/agent/${agentId}`, {
         handshakeTimeout: 20000,
         headers: { Authorization: `Bearer ${token}` },
-        rejectUnauthorized: true
+        rejectUnauthorized: true,
+        ...(proxy ? { agent: proxyAgent() } : {})
     });
     let pingTimer = null;
     let lastHeard = Date.now();
@@ -294,9 +354,12 @@ function connect() {
         // a network that inspects HTTPS (a company proxy or firewall) re-signs KubeEZ's certificate
         if (/UNABLE_TO_GET_ISSUER_CERT|SELF_SIGNED_CERT_IN_CHAIN|unable to get local issuer|self[- ]signed certificate in/i.test(`${e.code || ''} ${e.message}`)) {
             log('  The certificate is not KubeEZ\'s own: this network inspects HTTPS. Install the agent again (it then also trusts the certificates this computer trusts), or ask IT to let ' + String(server).replace(/^wss?:\/\//, '').split('/')[0] + ' through without inspection.');
+        } else if (!proxy && /ENOTFOUND|EAI_AGAIN|ETIMEDOUT|ECONNREFUSED|ENETUNREACH|EHOSTUNREACH|handshake has timed out/i.test(`${e.code || ''} ${e.message}`) && !reachHintShown) {
+            reachHintShown = true;   // once: it retries for ever
+            log(`  This machine cannot reach ${serverUrl.host}. Check its internet / DNS and that outbound port ${serverUrl.port || (secureLink ? 443 : 80)} is open. If this network goes out only through a proxy, run the install command again with the proxy set (Linux / macOS: export HTTPS_PROXY=http://proxy:port first; Windows: the system proxy is used).`);
         }
     });
 }
 
-log(`Starting (agent ${agentId.slice(0, 8)}..., server ${server})`);
+log(`Starting (agent ${agentId.slice(0, 8)}..., server ${server}${proxy ? `, through the proxy ${proxyName}` : ''})`);
 connect();

@@ -140,6 +140,60 @@ test('under launchd (macOS) a removed agent exits 0, so KeepAlive (after a failu
     assert.match(sh, /<key>KUBEEZ_AGENT_REVOKED_EXIT<\/key><string>0<\/string>/)
 })
 
+// A tiny HTTP proxy (CONNECT only), like a company proxy; with a login when asked
+async function startProxy({ login = null } = {}) {
+    const http = await import('node:http'); const net = await import('node:net')
+    const seen = []
+    const srv = http.createServer((req, res) => { res.statusCode = 405; res.end() })
+    srv.on('connect', (req, client, head) => {
+        seen.push({ target: req.url, auth: req.headers['proxy-authorization'] || null })
+        if (login && req.headers['proxy-authorization'] !== 'Basic ' + Buffer.from(login).toString('base64')) {
+            client.end('HTTP/1.1 407 Proxy Authentication Required\r\nProxy-Authenticate: Basic\r\n\r\n'); return
+        }
+        const [host, port] = req.url.split(':')
+        const up = net.connect(Number(port), host, () => { client.write('HTTP/1.1 200 Connection Established\r\n\r\n'); up.write(head); up.pipe(client); client.pipe(up) })
+        up.on('error', () => client.destroy()); client.on('error', () => up.destroy())
+    })
+    await new Promise(r => srv.listen(0, '127.0.0.1', r))
+    return { url: `http://127.0.0.1:${srv.address().port}`, seen, close: () => new Promise(r => { srv.closeAllConnections?.(); srv.close(r) }) }
+}
+
+test('behind a company proxy: the agent tunnels through it (with its login); a wrong login says so', async () => {
+    const proxy = await startProxy({ login: 'kz:p@ss' })
+    try {
+        const { agentId, token } = (await api('POST', '/api/agent/token', admin.token, { label: 'proxy' })).data
+        const a = runAgent(['--token', token, '--agent-id', agentId, '--server', URL.replace('http', 'ws'), '--proxy', proxy.url.replace('://', '://kz:p%40ss@')])
+        assert.ok(await waitStatus(agentId, 'online'), 'online through the proxy:\n' + a.out)
+        assert.match(a.out, /through the proxy 127\.0\.0\.1:\d+/)
+        assert.ok(proxy.seen.some(x => x.target === `127.0.0.1:${PORT}` && x.auth), 'the tunnel went through the proxy, with its login')
+        assert.doesNotMatch(a.out, /p@ss|p%40ss/, 'the proxy password is not logged')
+        a.kill()
+
+        const { agentId: id2, token: t2 } = (await api('POST', '/api/agent/token', admin.token, { label: 'proxy-bad' })).data
+        const b = runAgent(['--token', t2, '--agent-id', id2, '--server', URL.replace('http', 'ws'), '--proxy', proxy.url.replace('://', '://kz:wrong@')])
+        for (let i = 0; i < 40 && !/407/.test(b.out); i++) await sleep(250)
+        assert.match(b.out, /refused the tunnel .*HTTP 407: it wants a login/)
+        b.kill()
+    } finally { await proxy.close() }
+})
+
+test('a proxy from the environment is not used for a KubeEZ on this machine, nor for NO_PROXY hosts', async () => {
+    const proxy = await startProxy()
+    try {
+        const { agentId, token } = (await api('POST', '/api/agent/token', admin.token, { label: 'no-proxy' })).data
+        const a = runAgent(['--token', token, '--agent-id', agentId, '--server', URL.replace('http', 'ws')], undefined, { HTTPS_PROXY: proxy.url, HTTP_PROXY: proxy.url })
+        assert.ok(await waitStatus(agentId, 'online'), a.out)
+        assert.equal(proxy.seen.length, 0, 'loopback is never proxied from the environment')
+        a.kill()
+        assert.ok(await waitStatus(agentId, 'offline'))
+        // a proxy that is set, but the host is in NO_PROXY
+        const b = runAgent(['--token', token, '--agent-id', agentId, '--server', URL.replace('http', 'ws'), '--proxy', proxy.url, '--no-proxy', 'example.org, 127.0.0.1'])
+        assert.ok(await waitStatus(agentId, 'online'), b.out)
+        assert.equal(proxy.seen.length, 0, 'NO_PROXY is honoured')
+        b.kill()
+    } finally { await proxy.close() }
+})
+
 test('a connection that goes silent is dropped by the server and shown offline', async () => {
     const { agentId, token } = (await api('POST', '/api/agent/token', admin.token, { label: 'silent' })).data
     const ws = new WebSocket(`${URL.replace('http', 'ws')}/ws/agent/${agentId}?token=${token}`)

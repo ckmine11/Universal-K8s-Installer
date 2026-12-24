@@ -10,7 +10,8 @@ param (
     [Parameter(Mandatory = $true)][string]$Token,
     [Parameter(Mandatory = $true)][string]$AgentId,
     [Parameter(Mandatory = $true)][string]$ServerUrl,
-    [string]$AllowInsecure = "no"
+    [string]$AllowInsecure = "no",
+    [string]$Proxy = ""   # http://[user:password@]proxy:port - else HTTPS_PROXY / HTTP_PROXY, else the Windows proxy
 )
 $ErrorActionPreference = 'Stop'
 # Windows PowerShell 5.1: its progress bar slows Invoke-WebRequest to a crawl (the
@@ -19,6 +20,29 @@ $ProgressPreference = 'SilentlyContinue'
 [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
 $TaskName = 'KubeEZ Gateway Agent'
 function Say($m, $c = 'Cyan') { Write-Host "[KubeEZ Gateway] $m" -ForegroundColor $c }
+
+# -- Proxy: a network that lets traffic out only through one. The agent runs as a task
+# without this window's environment, so the proxy is saved in its config.json.
+$HttpUrl = $ServerUrl -replace '^ws', 'http'
+if (-not $Proxy) { $Proxy = @($env:HTTPS_PROXY, $env:https_proxy, $env:HTTP_PROXY, $env:http_proxy) | Where-Object { $_ } | Select-Object -First 1 }
+$NoProxy = @($env:NO_PROXY, $env:no_proxy) | Where-Object { $_ } | Select-Object -First 1
+$web = @{}   # Invoke-WebRequest uses the Windows proxy by itself; one from the environment is given to it
+if ($Proxy) {
+    if ($Proxy -notmatch '^[a-z][a-z0-9+.-]*://') { $Proxy = "http://$Proxy" }
+    $pu = [Uri]$Proxy
+    $web.Proxy = "$($pu.Scheme)://$($pu.Authority)"
+    if ($pu.UserInfo) {
+        $ui = $pu.UserInfo.Split(':', 2)
+        $web.ProxyCredential = New-Object Management.Automation.PSCredential ([Uri]::UnescapeDataString($ui[0]), (ConvertTo-SecureString ([Uri]::UnescapeDataString($ui[-1])) -AsPlainText -Force))
+    }
+} else {
+    # the Windows / browser proxy (also a PAC file) - the agent needs it written down
+    try {
+        $sys = [Net.WebRequest]::GetSystemWebProxy().GetProxy([Uri]$HttpUrl)
+        if ($sys -and $sys.Authority -ne ([Uri]$HttpUrl).Authority) { $Proxy = "http://$($sys.Authority)" }
+    } catch { }
+}
+if ($Proxy) { Say "Using the proxy $(([Uri]$Proxy).Authority)" 'Gray' }
 
 $AgentDir = Join-Path $HOME '.kubeez-agent'
 New-Item -ItemType Directory -Force -Path $AgentDir | Out-Null
@@ -43,7 +67,7 @@ if (-not $NodeBin) {
     $NodeBin = Join-Path $AgentDir 'bin\node.exe'
     if (-not (Test-Path $NodeBin) -or ((& $NodeBin -v) 2>$null) -ne $NodeVer) {
         Say "Downloading Node.js $NodeVer (portable, for the agent only)..." 'Gray'
-        Invoke-WebRequest -Uri "https://nodejs.org/dist/$NodeVer/node-$NodeVer-win-x64.zip" -OutFile 'node.zip' -UseBasicParsing
+        Invoke-WebRequest -Uri "https://nodejs.org/dist/$NodeVer/node-$NodeVer-win-x64.zip" -OutFile 'node.zip' -UseBasicParsing @web
         # the official SHA-256 (nodejs.org SHASUMS256.txt) — a different file is not run
         if ((Get-FileHash 'node.zip' -Algorithm SHA256).Hash.ToLower() -ne $NodeSha) {
             Remove-Item 'node.zip' -Force
@@ -70,11 +94,12 @@ Get-CimInstance Win32_Process -ErrorAction SilentlyContinue |
 Start-Sleep -Seconds 1
 
 # -- Agent + settings ---------------------------------------------------------
-$HttpUrl = $ServerUrl -replace '^ws', 'http'
-Invoke-WebRequest -Uri "$HttpUrl/agent-bundle.js" -OutFile 'agent-bundle.js' -UseBasicParsing
+Invoke-WebRequest -Uri "$HttpUrl/agent-bundle.js" -OutFile 'agent-bundle.js' -UseBasicParsing @web
 # The bundle is CommonJS - pin it so a parent package.json cannot turn it into an ES module
 Set-Content -Path (Join-Path $AgentDir 'package.json') -Value '{"type":"commonjs"}' -Encoding ascii
-@{ token = $Token; agentId = $AgentId; server = $ServerUrl; allowInsecure = ($AllowInsecure -eq "yes") } | ConvertTo-Json -Compress |
+$cfg = [ordered]@{ token = $Token; agentId = $AgentId; server = $ServerUrl; allowInsecure = ($AllowInsecure -eq "yes") }
+if ($Proxy) { $cfg.proxy = $Proxy; if ($NoProxy) { $cfg.noProxy = $NoProxy } }
+$cfg | ConvertTo-Json -Compress |
     Set-Content -Path (Join-Path $AgentDir 'config.json') -Encoding ascii
 
 # Keeps the agent running: restarts it whenever it exits (except 78 = removed in KubeEZ)

@@ -9,6 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed — Gateway Agent connects from more networks
+- **Company proxy:** the agent now goes out through an HTTP proxy (a CONNECT tunnel, TLS still checked end to end). The installer saves the proxy in the agent's config, so the service still uses it after a reboot. Linux / macOS read `HTTPS_PROXY` / `HTTP_PROXY` / `NO_PROXY` (or `--proxy`); Windows takes `-Proxy`, the environment, or the Windows system proxy. A login in the proxy address works; a wrong login is reported as HTTP 407. The proxy password is never logged.
+- **Old Linux:** on systems too old for Node.js 24 (glibc below 2.28, e.g. CentOS 7, Amazon Linux 2), the installer stops with a clear message instead of reporting success.
+- **Cannot reach KubeEZ:** the agent log now explains a DNS failure or timeout (check outbound 443, or set a proxy).
+- **Agents page:** an agent still "Pending" after a minute shows what to check and where its log is.
+
+
 ### Fixed — Gateway Agent install on Windows, Linux and macOS
 Tested end to end: generate the token, install, online, crash, Install / Reconnect, reboot, remove. Linux on Ubuntu 22.04 and 24.04, Debian 12, Rocky 9, Amazon Linux 2023 and Fedora (root and non-root). Windows 11 as a normal user. macOS only in a stand-in (bash 3.2, launchd simulated), not on a Mac.
 - **Linux / macOS command**: the installer is downloaded first, then run. Before, a failed download (KubeEZ unreachable, DNS, a proxy) ran an empty script and said nothing; now it stops with curl's error. The downloaded file is private (`mktemp`) and the installer deletes it.

@@ -16,13 +16,14 @@ set -euo pipefail
 # reading the open file)
 case "$0" in */tmp.*) rm -f -- "$0" ;; esac
 
-TOKEN=""; AGENT_ID=""; SERVER=""; INSECURE=false
+TOKEN=""; AGENT_ID=""; SERVER=""; INSECURE=false; PROXY=""
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --token) TOKEN="${2:-}"; shift 2 ;;
     --agent-id) AGENT_ID="${2:-}"; shift 2 ;;
     --server) SERVER="${2:-}"; shift 2 ;;
     --allow-insecure) [ "${2:-}" = yes ] && INSECURE=true; shift 2 ;;   # KubeEZ without HTTPS (labs only)
+    --proxy) PROXY="${2:-}"; shift 2 ;;   # http://[user:password@]proxy:port (else HTTPS_PROXY / HTTP_PROXY)
     *) shift ;;
   esac
 done
@@ -65,6 +66,14 @@ if [ -z "$NODE_BIN" ]; then
     tar -xzf node.tar.gz && mkdir -p bin && mv -f "$NODE_DIR/bin/node" bin/node && rm -rf "$NODE_DIR" node.tar.gz
   fi
   NODE_BIN="$AGENT_DIR/bin/node"
+  # Node.js $NODE_VER needs glibc 2.28+: RHEL / CentOS 7, Amazon Linux 2 and the like are too old
+  if ! "$NODE_BIN" -v >/dev/null 2>&1; then
+    echo "ERROR: Node.js $NODE_VER does not run on this system:"
+    { "$NODE_BIN" -v 2>&1 || true; } | head -3 | sed 's/^/   /'
+    echo "It needs glibc 2.28 or newer (RHEL / Rocky / Alma 8+, Ubuntu 20.04+, Debian 10+, Amazon Linux 2023)."
+    echo "Install the agent on a newer machine in the same network - it only needs to reach the servers over SSH."
+    exit 1
+  fi
 fi
 
 # ── Agent + settings ─────────────────────────────────────────────────────────
@@ -75,7 +84,16 @@ mv -f agent-bundle.js.new agent-bundle.js
 # parent folder (e.g. $HOME) cannot make Node load it as an ES module.
 echo '{"type":"commonjs"}' > package.json
 json() { printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g'; }
-( umask 077; printf '{"token":"%s","agentId":"%s","server":"%s","allowInsecure":%s}\n' "$(json "$TOKEN")" "$(json "$AGENT_ID")" "$(json "$SERVER")" "$INSECURE" > config.json )
+# The proxy this was run with (a service does not get this shell's environment): saved
+# for the agent, which tunnels through it. NO_PROXY too.
+case "$SERVER" in wss://*) PROXY="${PROXY:-${HTTPS_PROXY:-${https_proxy:-${HTTP_PROXY:-${http_proxy:-}}}}}" ;;
+                  *)       PROXY="${PROXY:-${HTTP_PROXY:-${http_proxy:-${HTTPS_PROXY:-${https_proxy:-}}}}}" ;; esac
+NOPROXY="${NO_PROXY:-${no_proxy:-}}"
+EXTRA=""
+P_SHOW="${PROXY#*://}"; P_SHOW="${P_SHOW##*@}"; P_SHOW="${P_SHOW%%/*}"   # host:port, never the login
+[ -n "$PROXY" ] && EXTRA="$EXTRA,\"proxy\":\"$(json "$PROXY")\"" && say "Using the proxy $P_SHOW"
+[ -n "$PROXY" ] && [ -n "$NOPROXY" ] && EXTRA="$EXTRA,\"noProxy\":\"$(json "$NOPROXY")\""
+( umask 077; printf '{"token":"%s","agentId":"%s","server":"%s","allowInsecure":%s%s}\n' "$(json "$TOKEN")" "$(json "$AGENT_ID")" "$(json "$SERVER")" "$INSECURE" "$EXTRA" > config.json )
 # Trust the system's certificates too: a company network that inspects HTTPS re-signs
 # KubeEZ's certificate with its own CA, which Node's built-in list does not have
 # (Node >= 22.15; an older one does not know the option and keeps its own list)

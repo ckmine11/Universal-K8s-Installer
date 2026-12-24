@@ -332,6 +332,16 @@ function AgentCard({ agent, onDelete, canManage = true }) {
                 </div>
             )}
 
+            {agent.status === 'pending' && Date.now() - new Date(agent.createdAt) > 60e3 && (
+                <div className="mb-4 rounded-2xl border border-amber-500/15 bg-amber-500/5 p-3 text-[11px] text-amber-100/80 leading-relaxed space-y-1">
+                    <p className="font-bold text-amber-200">Not connected yet? On the machine where you ran the command:</p>
+                    <p>1. The command must end with <b>[SUCCESS]</b> — if it stopped with an error, that error says what is missing.</p>
+                    <p>2. It must reach <b>{window.location.host}</b> outbound on port 443 (nothing is opened towards it).</p>
+                    <p>3. Behind a company proxy: on Linux / macOS run <code className="text-amber-50">export HTTPS_PROXY=http://proxy:port</code> first, then the command again. Windows uses its system proxy by itself.</p>
+                    <p>4. The agent's log says why it cannot connect: Linux <code className="text-amber-50">journalctl -u kubeez-agent -n 30</code> or <code className="text-amber-50">~/.kubeez-agent/agent.log</code>, macOS <code className="text-amber-50">~/.kubeez-agent/agent.log</code>, Windows <code className="text-amber-50">%USERPROFILE%\.kubeez-agent\agent.log</code>.</p>
+                </div>
+            )}
+
             {agent.status === 'offline' && (
                 <div className="mb-4 rounded-2xl border border-rose-500/15 bg-rose-500/5 p-3 text-[11px] text-rose-200/80 leading-relaxed">
                     The agent reconnects by itself as soon as its machine is up and online — no new token needed.
