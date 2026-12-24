@@ -49,8 +49,8 @@ async function waitStatus(agentId, want, ms = 15000) {
     for (let t = 0; t < ms; t += 250) { if (await statusOf(agentId) === want) return true; await sleep(250) }
     return false
 }
-function runAgent(args, cwd) {
-    const p = spawn(process.execPath, [BUNDLE, ...args], { cwd, env: AGENT_ENV, stdio: ['ignore', 'pipe', 'pipe'] })
+function runAgent(args, cwd, env = {}) {
+    const p = spawn(process.execPath, [BUNDLE, ...args], { cwd, env: { ...AGENT_ENV, ...env }, stdio: ['ignore', 'pipe', 'pipe'] })
     p.out = ''; p.stdout.on('data', d => { p.out += d }); p.stderr.on('data', d => { p.out += d })
     p.exited = new Promise(r => p.once('exit', code => r(code)))
     kids.push(p)
@@ -90,9 +90,14 @@ test('the install command for an existing agent reuses its token; other workspac
     const r = await api('GET', `/api/agent/${agentId}/install-command`, admin.token)
     assert.equal(r.status, 200)
     assert.match(r.data.installCommandLinux, new RegExp(`--token ${token} --agent-id ${agentId}`))
+    // downloaded first: a failed download stops with curl's error instead of running an empty script
+    assert.match(r.data.installCommandLinux, /^f=\$\(mktemp\) && curl -fsSL "[^"]+\/agent-install\.sh\?v=\d+" -o "\$f" && bash "\$f" --token /)
     const ps = Buffer.from(r.data.installCommandWindows.split(' ').pop(), 'base64').toString('utf16le')
     assert.match(ps, new RegExp(`-Token ${token} -AgentId ${agentId}`))
     assert.match(ps, /\$env:TEMP\\kbagent\.ps1/)
+    // Windows PowerShell 5.1: TLS 1.2, no progress bar (slow downloads), no IE engine
+    assert.match(ps, /^\$ErrorActionPreference='Stop'; \$ProgressPreference='SilentlyContinue'; \[Net\.ServicePointManager\]::SecurityProtocol=.* -bor 3072;/)
+    assert.match(ps, /Invoke-WebRequest -UseBasicParsing /)
     assert.equal((await api('GET', `/api/agent/${agentId}/install-command`, outsider.token)).status, 404)
 })
 
@@ -121,6 +126,18 @@ test('a removed agent stops for good (exit 78), instead of retrying forever', as
     assert.equal((await api('DELETE', `/api/agent/${agentId}`, admin.token)).status, 200)
     assert.equal(await exitWithin(a, 15000), 78, a.out)
     assert.match(a.out, /removed|token/i)
+})
+
+test('under launchd (macOS) a removed agent exits 0, so KeepAlive (after a failure only) leaves it stopped', async () => {
+    const { agentId, token } = (await api('POST', '/api/agent/token', admin.token, { label: 'gone-mac' })).data
+    const a = runAgent(['--token', token, '--agent-id', agentId, '--server', URL.replace('http', 'ws')], undefined, { KUBEEZ_AGENT_REVOKED_EXIT: '0' })
+    assert.ok(await waitStatus(agentId, 'online'))
+    assert.equal((await api('DELETE', `/api/agent/${agentId}`, admin.token)).status, 200)
+    assert.equal(await exitWithin(a, 15000), 0, a.out)
+    // the macOS installer asks for exactly that
+    const sh = fs.readFileSync(path.join(BACKEND, 'src/automation/agent/agent-install.sh'), 'utf8')
+    assert.match(sh, /<key>KeepAlive<\/key><dict><key>SuccessfulExit<\/key><false\/><\/dict>/)
+    assert.match(sh, /<key>KUBEEZ_AGENT_REVOKED_EXIT<\/key><string>0<\/string>/)
 })
 
 test('a connection that goes silent is dropped by the server and shown offline', async () => {

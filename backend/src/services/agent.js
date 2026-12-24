@@ -15,12 +15,14 @@
 //
 // Exit codes: 78 = this agent was removed / its token revoked in KubeEZ (a
 // service manager must NOT restart it); 0 = replaced by another copy of itself.
+// launchd cannot spare one exit code, so on macOS the installer sets
+// KUBEEZ_AGENT_REVOKED_EXIT=0 and restarts the agent only after a failure.
 const WebSocket = require('ws');
 const { NodeSSH } = require('node-ssh');
 const fs = require('fs');
 const path = require('path');
 
-const EXIT_REVOKED = 78;
+const EXIT_REVOKED = /^\d+$/.test(process.env.KUBEEZ_AGENT_REVOKED_EXIT || '') ? Number(process.env.KUBEEZ_AGENT_REVOKED_EXIT) : 78;
 const PING_EVERY_MS = Number(process.env.KUBEEZ_AGENT_PING_MS) || 20000;   // heartbeat (server drops after 60 s of silence)
 const DEAD_AFTER_MS = 60000;   // no answer for this long → the link is dead, reconnect
 const MAX_BACKOFF_MS = 60000;
@@ -273,7 +275,7 @@ function connect() {
                 setInterval(() => { }, 3600e3);
                 return;
             }
-            log('Install a new agent from the KubeEZ "Tunnels" page. Stopping.');
+            log('Install a new agent from the KubeEZ "Gateway agents" page. Stopping.');
             process.exit(EXIT_REVOKED);
         }
         if (code === 4000) {

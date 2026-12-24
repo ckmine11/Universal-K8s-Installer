@@ -9,6 +9,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed — Gateway Agent install on Windows, Linux and macOS
+Tested end to end: generate the token, install, online, crash, Install / Reconnect, reboot, remove. Linux on Ubuntu 22.04 and 24.04, Debian 12, Rocky 9, Amazon Linux 2023 and Fedora (root and non-root). Windows 11 as a normal user. macOS only in a stand-in (bash 3.2, launchd simulated), not on a Mac.
+- **Linux / macOS command**: the installer is downloaded first, then run. Before, a failed download (KubeEZ unreachable, DNS, a proxy) ran an empty script and said nothing; now it stops with curl's error. The downloaded file is private (`mktemp`) and the installer deletes it.
+- **macOS**: launchd started a removed agent again every 15 seconds, without end. It now restarts the agent only after a crash.
+- **Windows**:
+  - The command stops on a failed download.
+  - No progress bar, so the Node.js download is not slowed to a crawl.
+  - TLS 1.2 on for older Windows Server.
+  - The agent log shows dashes, not `ΓÇö`.
+  - A task first set up from an Administrator PowerShell can't be changed by a normal user. The installer now says to run the command as Administrator to keep it.
+- Messages name the **Gateway agents** page (it was called Tunnels).
+
 ### Removed — KubeEZ no longer ships an AI model of its own
 
 KubeEZ AI stays: Ask AI, explanations, fixes, Create YAML, ChatOps and the rest work with the AI each workspace connects (OpenRouter sign-in, a cloud API key, or a model on your own machine or network). What is gone is the model KubeEZ itself provided:

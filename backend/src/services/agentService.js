@@ -439,7 +439,7 @@ class AgentService {
             return Promise.reject(Object.assign(new Error('This Gateway Agent is too old to reach a cluster added with a kubeconfig — reinstall it from the Gateway Agents page (one command, same token).'), { code: 'AGENT_OUTDATED' }))
         }
         if (!this.agentSupports(agentId, 'tcp')) {
-            return Promise.reject(Object.assign(new Error('This Gateway Agent is too old for in-cluster web tools — reinstall it from the Tunnels page (one command, same token).'), { code: 'AGENT_OUTDATED' }))
+            return Promise.reject(Object.assign(new Error('This Gateway Agent is too old for in-cluster web tools — reinstall it from the Gateway agents page (one command, same token).'), { code: 'AGENT_OUTDATED' }))
         }
         const streamId = uuidv4()
         const send = (o) => { try { if (ws.readyState === 1) ws.send(JSON.stringify(o)) } catch { } }

@@ -12,6 +12,9 @@
 #   anything else                     → background process + cron (@reboot, every 5 min)
 # Safe to run again: it replaces the running agent — never two copies.
 set -euo pipefail
+# Started from the file the KubeEZ command downloaded with mktemp: remove it (bash keeps
+# reading the open file)
+case "$0" in */tmp.*) rm -f -- "$0" ;; esac
 
 TOKEN=""; AGENT_ID=""; SERVER=""; INSECURE=false
 while [ "$#" -gt 0 ]; do
@@ -24,7 +27,7 @@ while [ "$#" -gt 0 ]; do
   esac
 done
 if [ -z "$TOKEN" ] || [ -z "$AGENT_ID" ] || [ -z "$SERVER" ]; then
-  echo "ERROR: missing --token, --agent-id or --server (copy the full command from the KubeEZ Tunnels page)"
+  echo "ERROR: missing --token, --agent-id or --server (copy the full command from the KubeEZ Gateway agents page)"
   exit 1
 fi
 
@@ -106,7 +109,10 @@ if [ "$(uname -s)" = Darwin ]; then
     <string>--config</string><string>$AGENT_DIR/config.json</string>
   </array>
   <key>RunAtLoad</key><true/>
-  <key>KeepAlive</key><true/>
+  <!-- restarted after a crash only: a removed agent (or one replaced by another copy)
+       exits 0 and stays stopped - launchd cannot spare one exit code like systemd's 78 -->
+  <key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>
+  <key>EnvironmentVariables</key><dict><key>KUBEEZ_AGENT_REVOKED_EXIT</key><string>0</string></dict>
   <key>ThrottleInterval</key><integer>15</integer>
   <key>StandardOutPath</key><string>$AGENT_DIR/agent.log</string>
   <key>StandardErrorPath</key><string>$AGENT_DIR/agent.log</string>

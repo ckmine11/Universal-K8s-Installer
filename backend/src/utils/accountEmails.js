@@ -41,7 +41,7 @@ export function welcomeEmail(user) {
             'Welcome to KubeEZ — your account is ready.', '',
             'Get started:',
             '1. Sign in' + (url ? ` at ${url}` : ''),
-            '2. Servers in a private network? Start a Gateway Agent (Tunnels page) — no inbound ports needed.',
+            '2. Servers in a private network? Start a Gateway Agent (Gateway agents page) — no inbound ports needed.',
             '3. Deploy New Cluster: add your nodes, pick the Kubernetes version and add-ons.',
             '4. Alerts: get told on Telegram, Slack, Teams, WhatsApp or email.', '',
             `Your username: ${user.username}`, '',
@@ -52,7 +52,7 @@ export function welcomeEmail(user) {
             heading: `Welcome, ${name} 👋`,
             intro: 'Your KubeEZ account is ready. Install, upgrade, back up and run Kubernetes clusters on your own servers — from one console.',
             body: `<p style="margin:16px 0 0;font-weight:bold">Get started in a few minutes</p>` + li([
-                '<b>Servers in a private network?</b> Start a Gateway Agent on the Tunnels page — no inbound ports needed.',
+                '<b>Servers in a private network?</b> Start a Gateway Agent on the Gateway agents page — no inbound ports needed.',
                 '<b>Deploy New Cluster</b> — add your nodes, pick the Kubernetes version and add-ons; every step shows a live log.',
                 '<b>Alerts</b> — get told on Telegram, Slack, Teams, WhatsApp or email.'
             ]) + `<p style="margin:16px 0 0;color:#374151">Your username: <b>${name}</b></p>`,

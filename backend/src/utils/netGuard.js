@@ -47,6 +47,6 @@ export async function assertDirectConnectAllowed(host) {
     if (!addrs.length || addrs.some(isPrivateAddress)) {
         throw new Error(
             `${host} is a private/internal address. KubeEZ cloud reaches private servers only through your ` +
-            `Gateway Agent — start it on the Tunnels page (it must be online), then try again.`)
+            `Gateway Agent — start it on the Gateway agents page (it must be online), then try again.`)
     }
 }

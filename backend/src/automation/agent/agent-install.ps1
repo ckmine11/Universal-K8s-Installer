@@ -13,6 +13,10 @@ param (
     [string]$AllowInsecure = "no"
 )
 $ErrorActionPreference = 'Stop'
+# Windows PowerShell 5.1: its progress bar slows Invoke-WebRequest to a crawl (the
+# Node.js download), and older Windows Server offers only TLS 1.0 unless asked
+$ProgressPreference = 'SilentlyContinue'
+[Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
 $TaskName = 'KubeEZ Gateway Agent'
 function Say($m, $c = 'Cyan') { Write-Host "[KubeEZ Gateway] $m" -ForegroundColor $c }
 
@@ -74,7 +78,9 @@ Set-Content -Path (Join-Path $AgentDir 'package.json') -Value '{"type":"commonjs
     Set-Content -Path (Join-Path $AgentDir 'config.json') -Encoding ascii
 
 # Keeps the agent running: restarts it whenever it exits (except 78 = removed in KubeEZ)
+# (the agent writes UTF-8: read it as UTF-8, or its log shows mangled dashes)
 $Runner = @"
+[Console]::OutputEncoding = [Text.Encoding]::UTF8
 Set-Location '$AgentDir'
 while (`$true) {
     & '$NodeBin' $NodeFlags agent-bundle.js --config config.json *>> agent.log
@@ -144,7 +150,12 @@ try {
     Remove-ItemProperty -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -Name 'KubeEZGatewayAgent' -ErrorAction SilentlyContinue
 } catch {
     # No Task Scheduler access, or its task does not run: start now and add a per-user Run key for logins
-    Say "Could not run the agent as a Scheduled Task ($($_.Exception.Message)) - using a login entry instead." 'Yellow'
+    $why = "$($_.Exception.Message)".Trim()
+    Say "Could not run the agent as a Scheduled Task ($why) - using a login entry instead." 'Yellow'
+    # typical: the task was made from an Administrator PowerShell before - a normal user cannot change it
+    if ($why -match 'Access is denied' -and -not $isAdmin -and (Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue)) {
+        Say "The task '$TaskName' was set up as Administrator. To keep it (starts at boot), run this command again in an Administrator PowerShell." 'Yellow'
+    }
     Unregister-ScheduledTask -TaskName $TaskName -Confirm:$false -ErrorAction SilentlyContinue
     $cmd = "powershell.exe -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$AgentDir\run-agent.ps1`""
     Set-ItemProperty -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -Name 'KubeEZGatewayAgent' -Value $cmd

@@ -16,8 +16,14 @@ function installCommands(req, record) {
     const insecure = !/^https:/i.test(host)
     // Quote the URL — zsh (default on macOS) treats the '?' in the query string
     // as a glob and errors with "no matches found" if left unquoted.
-    const installCommandLinux = `curl -sfL "${host}/agent-install.sh?v=${ts}" | bash -s -- --token ${record.token} --agent-id ${record.agentId} --server ${wsHost}${insecure ? ' --allow-insecure yes' : ''}`
-    const psCmd = `$t="$env:TEMP\\kbagent.ps1"; Invoke-WebRequest -Uri "${host}/agent-install.ps1?v=${ts}" -OutFile $t; & $t -Token ${record.token} -AgentId ${record.agentId} -ServerUrl ${wsHost}${insecure ? ' -AllowInsecure yes' : ''}`
+    // Download first, then run: "curl | bash" runs an empty script and says nothing when
+    // the download fails (KubeEZ unreachable, a proxy, DNS) — this stops with curl's error.
+    // mktemp: a private file (no /tmp race); the installer removes it when it starts.
+    const installCommandLinux = `f=$(mktemp) && curl -fsSL "${host}/agent-install.sh?v=${ts}" -o "$f" && bash "$f" --token ${record.token} --agent-id ${record.agentId} --server ${wsHost}${insecure ? ' --allow-insecure yes' : ''}`
+    // Windows PowerShell 5.1: no progress bar (it slows downloads to a crawl), TLS 1.2 on
+    // (older Windows Server offers only TLS 1.0 by default), no Internet Explorer engine needed
+    // Stop on a failed download instead of running an older copy of the installer
+    const psCmd = `$ErrorActionPreference='Stop'; $ProgressPreference='SilentlyContinue'; [Net.ServicePointManager]::SecurityProtocol=[Net.ServicePointManager]::SecurityProtocol -bor 3072; $t="$env:TEMP\\kbagent.ps1"; Invoke-WebRequest -UseBasicParsing -Uri "${host}/agent-install.ps1?v=${ts}" -OutFile $t; & $t -Token ${record.token} -AgentId ${record.agentId} -ServerUrl ${wsHost}${insecure ? ' -AllowInsecure yes' : ''}`
     const installCommandWindows = `powershell -ExecutionPolicy Bypass -EncodedCommand ${Buffer.from(psCmd, 'utf16le').toString('base64')}`
     return {
         installCommandLinux, installCommandWindows,
