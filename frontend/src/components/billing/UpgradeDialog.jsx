@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom'
 import { X, Loader2, Zap, ShieldCheck } from 'lucide-react'
 import { apiFetch } from '../../context/AuthContext'
 import useBackdropClose from '../ui/useBackdropClose'
+import { savedCoupon, rememberCoupon, forgetCoupon } from '../../utils/coupon'
 
 // Buying Pro with Cashfree Subscriptions: the customer approves a mandate
 // (UPI Autopay or card in rupees, an international card in dollars) on
@@ -57,7 +58,30 @@ export default function UpgradeDialog({ onClose, onUpgraded, initialCycle = 'mon
     const [phone, setPhone] = useState('')
     const [busy, setBusy] = useState(false)
     const [error, setError] = useState(null)
+    // promo code: what is typed, and the one applied ({ code, pct, prices })
+    const [promoOpen, setPromoOpen] = useState(false)
+    const [promo, setPromo] = useState('')
+    const [applied, setApplied] = useState(null)
+    const [promoError, setPromoError] = useState(null)
+    const [promoBusy, setPromoBusy] = useState(false)
     const backdrop = useBackdropClose(onClose, { keepOpen: () => busy || !!phone })
+
+    const applyPromo = async (code, { quiet = false } = {}) => {
+        if (!code?.trim()) return
+        setPromoBusy(true); setPromoError(null)
+        try {
+            const r = await apiFetch(`/api/cashfree/coupon?code=${encodeURIComponent(code.trim())}`)
+            const j = await r.json().catch(() => ({}))
+            if (!r.ok) throw new Error(j.error || 'This promo code is not valid.')
+            setApplied(j); rememberCoupon(j.code); setPromoOpen(false)
+        } catch (e) {
+            setApplied(null)
+            if (quiet) forgetCoupon()          // a saved code that no longer works: drop it quietly
+            else setPromoError(e.message)
+        } finally { setPromoBusy(false) }
+    }
+    // a code from a launch link
+    useEffect(() => { const c = savedCoupon(); if (c) { setPromo(c); applyPromo(c, { quiet: true }) } }, [])
 
     const loadOptions = () => apiFetch('/api/cashfree/options').then(r => r.ok ? r.json() : null).then(o => {
         setOptions(o || { available: false, prices: {}, currencies: [] })
@@ -66,7 +90,8 @@ export default function UpgradeDialog({ onClose, onUpgraded, initialCycle = 'mon
 
     const currencies = options?.currencies || []
     const cur = currencies.includes(currency) ? currency : defaultCurrency(currencies)
-    const prices = options?.prices?.[cur] || {}
+    const listPrices = options?.prices?.[cur] || {}
+    const prices = applied?.prices?.[cur] || listPrices      // with the promo code, if one is applied
     const cycles = CYCLES.filter(c => prices[c.key])
     const cyc = prices[cycle] ? cycle : (cycles[0]?.key || 'monthly')
     const amount = prices[cyc]
@@ -77,10 +102,11 @@ export default function UpgradeDialog({ onClose, onUpgraded, initialCycle = 'mon
     const start = async () => {
         setBusy(true); setError(null)
         try {
-            const r = await apiFetch('/api/cashfree/checkout', { method: 'POST', body: JSON.stringify({ cycle: cyc, currency: cur, phone, amount }) })
+            const r = await apiFetch('/api/cashfree/checkout', { method: 'POST', body: JSON.stringify({ cycle: cyc, currency: cur, phone, amount, ...(applied ? { coupon: applied.code } : {}) }) })
             const j = await r.json().catch(() => ({}))
             // the rupee price moved with the exchange rate: show the new one, the customer decides
-            if (r.status === 409 && j.priceChanged) { await loadOptions(); throw new Error(`${j.error} New price: ${formatPrice(j.amount, j.currency)}.`) }
+            if (r.status === 409 && j.priceChanged) { await loadOptions(); if (applied) await applyPromo(applied.code); throw new Error(`${j.error} New price: ${formatPrice(j.amount, j.currency)}.`) }
+            if (j.couponInvalid) { setApplied(null); forgetCoupon() }
             if (!r.ok) throw new Error(j.error || 'Could not start the checkout')
             if (j.mock) { onUpgraded?.(); onClose(); return }
             const Cashfree = await loadCashfree()
@@ -132,7 +158,7 @@ export default function UpgradeDialog({ onClose, onUpgraded, initialCycle = 'mon
                                         <button key={c} type="button" role="radio" aria-checked={cyc === c} onClick={() => setCycle(c)}
                                             className={`rounded-xl border px-3 py-2.5 text-left transition-colors ${cyc === c ? 'border-sky-400/60 bg-sky-500/10' : 'border-white/10 bg-white/[0.03] hover:border-white/20'}`}>
                                             <div className="text-[10px] font-black uppercase tracking-widest text-slate-400">{label}</div>
-                                            <div className="text-white font-bold">{money(prices[c])}</div>
+                                            <div className="text-white font-bold">{money(prices[c])}{applied && listPrices[c] !== prices[c] && <span className="ml-1.5 text-[11px] text-slate-500 line-through font-medium">{money(listPrices[c])}</span>}</div>
                                             <div className="text-[11px] text-slate-500">
                                                 /{perLabel(c)}
                                                 {savingPct(prices, c) > 0 && <span className="ml-1 text-emerald-400 font-semibold">save {savingPct(prices, c)}%</span>}
@@ -142,8 +168,28 @@ export default function UpgradeDialog({ onClose, onUpgraded, initialCycle = 'mon
                                     ))}
                                 </div>
                             ) : amount ? (
-                                <div className="text-white font-bold text-2xl">{money(amount)}<span className="text-slate-500 text-sm font-medium"> /{perLabel(cyc)}</span></div>
+                                <div className="text-white font-bold text-2xl">{money(amount)}<span className="text-slate-500 text-sm font-medium"> /{perLabel(cyc)}</span>{applied && listPrices[cyc] !== amount && <span className="ml-2 text-sm text-slate-500 line-through font-medium">{money(listPrices[cyc])}</span>}</div>
                             ) : null}
+
+                            {applied ? (
+                                <div className="flex items-center justify-between gap-2 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3 py-2">
+                                    <span className="text-[12px] text-emerald-200"><b>{applied.code}</b> — {applied.pct}% off{prepaid(cyc) ? ' this payment' : ' for as long as you stay subscribed'}</span>
+                                    <button type="button" onClick={() => { setApplied(null); forgetCoupon() }} className="text-[11px] text-slate-400 hover:text-white underline">Remove</button>
+                                </div>
+                            ) : promoOpen ? (
+                                <div>
+                                    <div className="flex gap-2">
+                                        <input className={inputCls} placeholder="Promo code" value={promo} autoFocus aria-label="Promo code"
+                                            onChange={e => { setPromo(e.target.value); setPromoError(null) }} onKeyDown={e => { if (e.key === 'Enter') applyPromo(promo) }} />
+                                        <button type="button" onClick={() => applyPromo(promo)} disabled={promoBusy || !promo.trim()} className="kz-btn-ghost !px-4 !rounded-xl disabled:opacity-50">
+                                            {promoBusy ? <Loader2 className="w-4 h-4 animate-spin" /> : 'Apply'}
+                                        </button>
+                                    </div>
+                                    {promoError && <p className="text-[11px] text-rose-300 mt-1" role="alert">{promoError}</p>}
+                                </div>
+                            ) : (
+                                <button type="button" onClick={() => setPromoOpen(true)} className="text-[12px] text-sky-300 hover:text-sky-200 underline">Have a promo code?</button>
+                            )}
 
                             {cur === 'INR' && options.inrFollowsUsd?.discountPct > 0 && (
                                 <p className="text-[11px] text-emerald-300/90">India price — {options.inrFollowsUsd.discountPct}% lower than the international price.</p>

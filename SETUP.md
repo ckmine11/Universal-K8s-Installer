@@ -51,6 +51,7 @@ openssl rand -hex 32        # paste the result as APP_SECRET in .env
 | `KUBEEZ_VENDOR_ACCOUNTS` | vendor only | Super Admin email(s)/username(s) that see the Vendor Portal; empty = nobody. Never set it on a customer's server. |
 | `TURNSTILE_SITE_KEY`, `TURNSTILE_SECRET_KEY` | optional | Cloudflare Turnstile on sign-up and forgot password. |
 | `CASHFREE_CLIENT_ID`, `CASHFREE_CLIENT_SECRET`, `CASHFREE_ENV`, `CASHFREE_PRO_{MONTHLY,HALFYEARLY,YEARLY}_{INR,USD}` | hosted edition | Billing with Cashfree Subscriptions: in rupees (UPI Autopay or card) and/or in dollars (international card). Each price that is set is offered; customers choose the currency and monthly, every 6 months or yearly. With `CASHFREE_INR_FROM_USD=true` the rupee prices follow the dollar prices and the exchange rate, less `CASHFREE_INR_DISCOUNT_PCT`. Rupee 6-month and yearly plans are paid once and renewed by the customer. `CASHFREE_ENV` is `sandbox` until you go live. Webhook: see [DEPLOY.md](DEPLOY.md#5-security-checklist--do-not-skip). |
+| `KUBEEZ_COUPONS` | hosted edition | Promo codes: `LAUNCH30:30:100:2027-03-31` (code, percent off, number of customers, last day), comma-separated. Share as `https://<domain>/?coupon=LAUNCH30`. |
 | `JWT_EXPIRES_IN` | optional | How long a sign-in lasts: `30m`, `12h`, `7d` (default `24h`, 5 minutes to 30 days). |
 | `ALERT_EMAILS_PER_DAY_FREE`, `ALERT_EMAILS_PER_DAY_PAID` | optional | Daily alert-email allowance per workspace (default 20 / 200). |
 

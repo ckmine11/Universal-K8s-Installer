@@ -12,6 +12,7 @@ import { PLAN_LIMITS } from '../services/plans.js'
 import { cashfreeConfig, cashfreeClient, checkoutOptions, verifyWebhookSignature, normalizePhone, CURRENCIES, cycleOf, isPrepaid } from '../services/cashfree.js'
 import { applyCashfreeSubscription, applyCashfreeOrder, subscriberId, subscriptionsToCheck } from '../services/cashfreeBilling.js'
 import { startFxRefresh } from '../services/fxRate.js'
+import { checkCoupon, discounted, discountedPrices, redeemCoupon } from '../services/coupons.js'
 
 const router = express.Router()
 const config = cashfreeConfig()
@@ -26,6 +27,8 @@ const publicUrl = () => (process.env.KUBEEZ_PUBLIC_URL || process.env.FRONTEND_U
 async function sync(sub) {
     const r = applyCashfreeSubscription(sub, { users: authService.users })
     if (r.changed) authService.saveUsers()
+    // a promo code counts once Pro is paid for
+    if (String(sub?.subscription_status).toUpperCase() === 'ACTIVE' && sub?.subscription_tags?.coupon) redeemCoupon(sub.subscription_tags.coupon, sub.subscription_id)
     console.log(`[Cashfree] ${r.message}`)
     if (r.replaced) {
         // a second paid subscription for the same workspace must not keep charging
@@ -54,6 +57,7 @@ async function syncOrder(order) {
         r.changed = true
     }
     if (r.changed) authService.saveUsers()
+    if (st === 'PAID' && order?.order_tags?.coupon) redeemCoupon(order.order_tags.coupon, order.order_id)
     console.log(`[Cashfree] ${r.message}`)
     if (r.replaced) {
         cashfree.cancelSubscription(r.replaced)
@@ -64,6 +68,14 @@ async function syncOrder(order) {
 }
 
 router.get('/options', requireAuth, (req, res) => res.json(checkoutOptions()))
+
+// a promo code: valid now? and the prices with it
+router.get('/coupon', requireAuth, (req, res) => {
+    const c = checkCoupon(req.query.code)
+    if (!c.ok) return res.status(404).json({ error: c.error })
+    const { code, pct, lastDay } = c.coupon
+    res.json({ code, pct, lastDay, prices: discountedPrices(cashfreeConfig().prices, pct) })
+})
 
 router.post('/checkout', express.json(), requireAuth, async (req, res) => {
     try {
@@ -93,8 +105,17 @@ router.post('/checkout', express.json(), requireAuth, async (req, res) => {
             return res.json({ mock: true })
         }
         if (!prices[currency]) return res.status(400).json({ error: `Pro is not sold in ${currency} on this server.` })
-        const amount = prices[currency][cycle]
-        if (!amount) return res.status(400).json({ error: `Pro is not sold ${cycle === 'halfyearly' ? 'every 6 months' : cycle} in ${currency} on this server.` })
+        const listPrice = prices[currency][cycle]
+        if (!listPrice) return res.status(400).json({ error: `Pro is not sold ${cycle === 'halfyearly' ? 'every 6 months' : cycle} in ${currency} on this server.` })
+
+        // a promo code lowers the price the customer agrees to
+        let coupon = null
+        if (req.body?.coupon) {
+            const c = checkCoupon(req.body.coupon)
+            if (!c.ok) return res.status(400).json({ error: c.error, couponInvalid: true })
+            coupon = c.coupon
+        }
+        const amount = coupon ? discounted(listPrice, coupon.pct, currency) : listPrice
 
         const phone = normalizePhone(req.body?.phone, currency)
         if (!phone) {
@@ -116,7 +137,7 @@ router.post('/checkout', express.json(), requireAuth, async (req, res) => {
         if (Date.now() - last < 15e3) return res.status(429).json({ error: 'A checkout was just started — wait a few seconds and try again.' })
         lastCheckout.set(owner.id, Date.now())
 
-        const tags = { kubeez_user: String(owner.id), kubeez_org: String(owner.orgId || ''), plan: 'PRO', cycle, currency }
+        const tags = { kubeez_user: String(owner.id), kubeez_org: String(owner.orgId || ''), plan: 'PRO', cycle, currency, ...(coupon ? { coupon: coupon.code } : {}) }
         if (prepaid) {
             const orderId = `kzo_${String(owner.id).replace(/[^A-Za-z0-9]/g, '').slice(0, 12)}_${Date.now().toString(36)}`
             const base = publicUrl()

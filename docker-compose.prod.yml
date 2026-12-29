@@ -58,6 +58,8 @@ services:
       - CASHFREE_PRO_HALFYEARLY_USD=${CASHFREE_PRO_HALFYEARLY_USD:-245}
       - CASHFREE_PRO_YEARLY_USD=${CASHFREE_PRO_YEARLY_USD:-490}
       - CASHFREE_PAYMENT_METHODS=${CASHFREE_PAYMENT_METHODS:-}
+      # Promo codes, e.g. LAUNCH30:30:100:2027-03-31 (code:percent:uses:last day), comma-separated
+      - KUBEEZ_COUPONS=${KUBEEZ_COUPONS:-}
       # "I am human" check on sign-up / forgot password (Cloudflare Turnstile; empty = off)
       - TURNSTILE_SITE_KEY=${TURNSTILE_SITE_KEY:-}
       - TURNSTILE_SECRET_KEY=${TURNSTILE_SECRET_KEY:-}

@@ -31,31 +31,58 @@ function layout({ heading, intro, body = '', button, footer, preheader = '' }) {
 
 const li = (items) => `<ol style="margin:8px 0 0 18px;padding:0">${items.map(i => `<li style="margin:6px 0">${i}</li>`).join('')}</ol>`
 
-export function welcomeEmail(user) {
+// Where people write for help (also the welcome email's Reply-To)
+export const supportEmail = () => process.env.KUBEEZ_SUPPORT_EMAIL || 'trenddecoded769@gmail.com'
+
+/**
+ * The first email after sign-up: what to do first, the Pro trial if the
+ * workspace has one, and a person to write to.
+ */
+export function welcomeEmail(user, { now = Date.now() } = {}) {
     const url = siteUrl()
     const name = esc(user.username)
+    const help = supportEmail()
+    const trialEnds = user.subscription?.trialEndsAt ? Date.parse(user.subscription.trialEndsAt) : NaN
+    const trialDays = Number.isFinite(trialEnds) && trialEnds > now ? Math.ceil((trialEnds - now) / 864e5) : 0
+    const trialDate = trialDays ? new Date(trialEnds).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' }) : ''
+    const link = (path, label) => url ? `<a href="${esc(url + path)}" style="color:#2563eb">${label}</a>` : label
+
+    const steps = [
+        ['Add your first cluster', `<b>Deploy a new cluster</b> on your own servers (Ubuntu, Debian, Rocky, RHEL…) — add the nodes, pick the version, watch every step live. Already run one on EKS, AKS, GKE or k3s? ${link('/connect', '<b>Connect it</b>')} instead.`],
+        ['Servers in a private network?', `Start a ${link('/agents', '<b>Gateway Agent</b>')} there — it connects out to KubeEZ, so no inbound port is opened.`],
+        ['Turn on alerts', 'Get told on Telegram, Slack, Teams, WhatsApp or email when something breaks — before your users notice.'],
+        ['Explore', `Apps with Helm, GitOps, backups, security scans, costs and Ask AI. The ${link('/docs', 'guide')} shows each in a few minutes.`],
+    ]
+    const textSteps = [
+        `1. Add your first cluster: deploy a new one on your servers, or connect EKS / AKS / GKE / k3s${url ? ` (${url}/connect)` : ''}.`,
+        `2. Servers in a private network? Start a Gateway Agent${url ? ` (${url}/agents)` : ''} — no inbound port needed.`,
+        '3. Turn on alerts: Telegram, Slack, Teams, WhatsApp or email.',
+        `4. Explore apps, GitOps, backups, security scans and Ask AI${url ? ` — guide: ${url}/docs` : ''}.`,
+    ]
     return {
-        subject: 'Welcome to KubeEZ — your account is ready',
+        subject: 'Welcome to KubeEZ — your first cluster in a few minutes',
+        replyTo: help,
         text: [
             `Hi ${user.username},`, '',
-            'Welcome to KubeEZ — your account is ready.', '',
-            'Get started:',
-            '1. Sign in' + (url ? ` at ${url}` : ''),
-            '2. Servers in a private network? Start a Gateway Agent (Gateway agents page) — no inbound ports needed.',
-            '3. Deploy New Cluster: add your nodes, pick the Kubernetes version and add-ons.',
-            '4. Alerts: get told on Telegram, Slack, Teams, WhatsApp or email.', '',
-            `Your username: ${user.username}`, '',
-            'If you did not create this account, ignore this email.'
+            'Welcome to KubeEZ! Your account is ready.', '',
+            ...(trialDays ? [`Your workspace has Pro free for ${trialDays} days (until ${trialDate}): every feature, no card needed. After that it stays on Free unless you upgrade — nothing is deleted.`, ''] : []),
+            'Where to start:', ...textSteps, '',
+            `Stuck anywhere, or missing something? Just reply to this email (or write to ${help}). I read every message and I'm happy to help you set up your first cluster.`, '',
+            'Chandan', 'Founder, KubeEZ', '',
+            `Your username: ${user.username}`,
+            ...(url ? [`Sign in: ${url}`, `How we protect your servers: ${url}/security`] : []), '',
+            'If you did not create this account, you can ignore this email.',
         ].join('\n'),
         html: layout({
-            preheader: "Your KubeEZ account is ready — get started in a few minutes.",
-            heading: `Welcome, ${name} 👋`,
-            intro: 'Your KubeEZ account is ready. Install, upgrade, back up and run Kubernetes clusters on your own servers — from one console.',
-            body: `<p style="margin:16px 0 0;font-weight:bold">Get started in a few minutes</p>` + li([
-                '<b>Servers in a private network?</b> Start a Gateway Agent on the Gateway agents page — no inbound ports needed.',
-                '<b>Deploy New Cluster</b> — add your nodes, pick the Kubernetes version and add-ons; every step shows a live log.',
-                '<b>Alerts</b> — get told on Telegram, Slack, Teams, WhatsApp or email.'
-            ]) + `<p style="margin:16px 0 0;color:#374151">Your username: <b>${name}</b></p>`,
+            preheader: trialDays ? `Pro is free for ${trialDays} days — here is where to start.` : 'Your account is ready — here is where to start.',
+            heading: `Welcome to KubeEZ, ${name} 👋`,
+            intro: 'Your account is ready. KubeEZ installs, upgrades, backs up and watches Kubernetes on <b>your own servers</b> — from one console, without a DevOps team.',
+            body: (trialDays ? `<div style="margin:16px 0;padding:12px 14px;border-radius:10px;background:#ecfdf5;border:1px solid #a7f3d0;color:#065f46"><b>Pro is free for ${trialDays} days</b> (until ${esc(trialDate)}) — every feature, no card needed. After that your workspace stays on Free unless you upgrade; nothing is deleted.</div>` : '')
+                + `<p style="margin:16px 0 0;font-weight:bold">Where to start</p>`
+                + li(steps.map(([t, d]) => `<b>${t}</b><br><span style="color:#374151">${d}</span>`))
+                + `<p style="margin:20px 0 0">Stuck anywhere, or missing something? <b>Just reply to this email</b>. I read every message and I'm happy to help you set up your first cluster.</p>`
+                + `<p style="margin:12px 0 0">Chandan<br><span style="color:#6b7280">Founder, KubeEZ</span></p>`
+                + `<p style="margin:16px 0 0;color:#6b7280;font-size:13px">Your username: <b>${name}</b>${url ? ` · ${link('/security', 'How we protect your servers')}` : ''}</p>`,
             button: url ? { url: `${url}/`, label: 'Open KubeEZ' } : null,
             footer: 'If you did not create this account, you can ignore this email.'
         })

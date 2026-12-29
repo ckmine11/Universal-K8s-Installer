@@ -3,6 +3,7 @@ import { BorderBeam } from '@/components/lightswind/border-beam'
 import { CheckCircle2, Zap, Shield, ArrowRight, X, Loader2, Mail, ChevronDown, Lock, Sparkles } from 'lucide-react'
 import { apiFetch } from '../context/AuthContext'
 import UpgradeDialog, { formatPrice, defaultCurrency, CYCLES, savingPct } from '../components/billing/UpgradeDialog'
+import { savedCoupon } from '../utils/coupon'
 
 // Plans, and what THIS workspace can use: GET /api/billing/plan lists every
 // feature and paid capability as included or not (the same checks the server
@@ -12,6 +13,7 @@ export default function Pricing() {
     const [upgrade, setUpgrade] = useState(null)   // the billing period the Upgrade dialog opens with
     const [mine, setMine] = useState(null)
     const [currency, setCurrency] = useState(null)
+    const [promo, setPromo] = useState(null)     // a promo code from a launch link: { code, pct, prices }
     const loading = false
 
     // Pro's price comes from the server (Cashfree: CASHFREE_PRO_{MONTHLY,HALFYEARLY,YEARLY}_{INR,USD})
@@ -19,7 +21,8 @@ export default function Pricing() {
     const currencies = mine?.checkout?.currencies || []
     const cur = currencies.includes(currency) ? currency : defaultCurrency(currencies)
     const money = (n) => formatPrice(n, cur)
-    const prices = mine?.checkout?.prices?.[cur] || {}
+    const listPrices = mine?.checkout?.prices?.[cur] || {}
+    const prices = promo?.prices?.[cur] || listPrices
     const monthly = prices.monthly || null
     const periods = CYCLES.filter(c => prices[c.key])
     const shown = periods.find(c => c.key === period) || periods[0] || CYCLES[0]
@@ -30,6 +33,8 @@ export default function Pricing() {
 
     useEffect(() => {
         apiFetch('/api/billing/plan').then(r => r.ok ? r.json() : null).then(setMine).catch(() => { })
+        const code = savedCoupon()
+        if (code) apiFetch(`/api/cashfree/coupon?code=${encodeURIComponent(code)}`).then(r => r.ok ? r.json() : null).then(setPromo).catch(() => { })
     }, [])
 
     const trial = mine?.trial?.daysLeft ? mine.trial : null
@@ -59,6 +64,14 @@ export default function Pricing() {
 
             {mine && <YourPlan mine={mine} trial={trial} onUpgrade={handleUpgrade} loading={loading} />}
             {upgrade && <UpgradeDialog initialCycle={upgrade} initialCurrency={cur} onClose={() => setUpgrade(null)} onUpgraded={() => apiFetch('/api/billing/plan').then(r => r.ok ? r.json() : null).then(setMine).catch(() => { })} />}
+
+            {promo && (
+                <div className="flex justify-center mb-5 relative z-10">
+                    <span className="px-4 py-1.5 rounded-full border border-emerald-500/30 bg-emerald-500/10 text-emerald-300 text-xs font-bold">
+                        Promo code {promo.code}: {promo.pct}% off Pro — applied at checkout
+                    </span>
+                </div>
+            )}
 
             {/* Rupees / dollars — when Pro is sold in both */}
             {currencies.length > 1 && (
@@ -143,9 +156,9 @@ export default function Pricing() {
                             {price ? <>
                                 <span className="text-4xl font-black text-white">{money(cur === 'INR' ? Math.round(price) : Math.round(price * 100) / 100)}</span>
                                 <span className="text-slate-500 text-sm">/month</span>
-                                {shown.months > 1 && monthly && (
-                                    <span className="text-slate-500 text-xs line-through ml-1">{money(monthly)}</span>
-                                )}
+                                {(promo ? listPrices[shown.key] / shown.months : shown.months > 1 && monthly) ? (
+                                    <span className="text-slate-500 text-xs line-through ml-1">{money(promo ? Math.round(listPrices[shown.key] / shown.months) : monthly)}</span>
+                                ) : null}
                             </> : <span className="text-2xl font-black text-white">Contact sales</span>}
                         </div>
                         {cur === 'INR' && mine?.checkout?.inrFollowsUsd?.discountPct > 0 && (

@@ -8,10 +8,13 @@ import '@fontsource/instrument-serif/latin-400.css'
 import '@fontsource/instrument-serif/latin-400-italic.css'
 import './index.css'
 import { applyTheme, applyAccent } from './utils/theme'
+import { rememberCouponFromUrl } from './utils/coupon'
 
 // the theme before the first paint (no flash of the other one)
 applyTheme()
 applyAccent()
+// a promo code from a launch link (…?coupon=LAUNCH30), kept for checkout
+rememberCouponFromUrl()
 
 ReactDOM.createRoot(document.getElementById('root')).render(
     <React.StrictMode>

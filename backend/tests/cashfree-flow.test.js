@@ -9,7 +9,7 @@ import crypto from 'node:crypto'
 import { startServer, client } from './helpers/server.js'
 
 const SECRET = 'cf-test-secret'
-let fake, srv, api, alice, bob
+let fake, srv, api, alice, bob, carol, dave
 const seen = []                       // requests the fake Cashfree received
 const orders = new Map()              // order_id → order (status set by the test)
 const subs = new Map()
@@ -72,10 +72,13 @@ before(async () => {
         CASHFREE_PRO_MONTHLY_USD: '49', CASHFREE_PRO_HALFYEARLY_USD: '245', CASHFREE_PRO_YEARLY_USD: '490',
         CASHFREE_PRO_MONTHLY_INR: '3699',
         KUBEEZ_PUBLIC_URL: 'https://k8scluster.example',
+        KUBEEZ_COUPONS: 'LAUNCH30:30:1:2099-12-31',
     })
     api = client(srv)
     alice = await register('alice')
     bob = await register('bob')
+    carol = await register('carol')
+    dave = await register('dave')
 })
 after(() => { srv?.stop(); fake?.close() })
 
@@ -192,4 +195,39 @@ test('dollars, yearly: a renewing subscription, international card only, phone w
     const s = (await api('GET', '/api/license/status', bob.token)).data
     assert.equal(s.autoRenew, true)
     assert.equal(s.billingCycle, 'yearly')
+})
+
+test('a promo code: lower prices shown, the discounted plan charged, counted once paid, then used up', async () => {
+    assert.equal((await api('GET', '/api/cashfree/coupon?code=NOPE', carol.token)).status, 404)
+    const c = (await api('GET', '/api/cashfree/coupon?code=launch30', carol.token)).data
+    assert.equal(c.code, 'LAUNCH30')
+    assert.equal(c.pct, 30)
+    assert.deepEqual(c.prices.USD, { monthly: 34, halfyearly: 172, yearly: 343 })
+    assert.equal(c.prices.INR.monthly, 2599)
+
+    // the list price with the code: refused as a price the customer did not see
+    let r = await api('POST', '/api/cashfree/checkout', carol.token, { currency: 'USD', cycle: 'monthly', phone: '+14155550100', amount: 49, coupon: 'LAUNCH30' })
+    assert.equal(r.status, 409)
+    assert.equal(r.data.amount, 34)
+
+    r = await api('POST', '/api/cashfree/checkout', carol.token, { currency: 'USD', cycle: 'monthly', phone: '+14155550100', amount: 34, coupon: 'launch30' })
+    assert.equal(r.status, 200, JSON.stringify(r.data))
+    const plan = last('POST', '/pg/plans').body
+    assert.equal(plan.plan_recurring_amount, 34)
+    assert.equal(plan.plan_id, 'kubeez-pro-monthly-usd-34')
+    const sub = last('POST', '/pg/subscriptions').body
+    assert.equal(sub.subscription_tags.coupon, 'LAUNCH30')
+
+    // not used until paid: someone else can still start with it
+    assert.equal((await api('GET', '/api/cashfree/coupon?code=LAUNCH30', dave.token)).status, 200)
+    Object.assign(subs.get(r.data.subscriptionId), { subscription_status: 'ACTIVE', next_schedule_date: new Date(Date.now() + 30 * 864e5).toISOString() })
+    assert.equal(await webhook({ type: 'SUBSCRIPTION_STATUS_CHANGED', data: { subscription_details: { subscription_id: r.data.subscriptionId } } }), 200)
+    // the same event again does not use it twice; the limit (1) is reached
+    assert.equal(await webhook({ type: 'SUBSCRIPTION_STATUS_CHANGED', data: { subscription_details: { subscription_id: r.data.subscriptionId } } }), 200)
+    const used = await api('GET', '/api/cashfree/coupon?code=LAUNCH30', dave.token)
+    assert.equal(used.status, 404)
+    assert.match(used.data.error, /fully used/)
+    r = await api('POST', '/api/cashfree/checkout', dave.token, { currency: 'USD', cycle: 'monthly', phone: '+14155550100', amount: 34, coupon: 'LAUNCH30' })
+    assert.equal(r.status, 400)
+    assert.equal(r.data.couponInvalid, true)
 })
