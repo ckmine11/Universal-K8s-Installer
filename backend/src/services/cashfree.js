@@ -67,7 +67,9 @@ export function cashfreeConfig(env = process.env, { rate = usdInrRate } = {}) {
     return {
         configured: !!(clientId && clientSecret),
         clientId, clientSecret, mode,
-        baseUrl: mode === 'production' ? 'https://api.cashfree.com/pg' : 'https://sandbox.cashfree.com/pg',
+        // CASHFREE_TEST_BASE_URL: a fake Cashfree for the tests (tests/cashfree-flow.test.js); never in production
+        baseUrl: env.CASHFREE_TEST_BASE_URL && env.NODE_ENV !== 'production' ? env.CASHFREE_TEST_BASE_URL
+            : mode === 'production' ? 'https://api.cashfree.com/pg' : 'https://sandbox.cashfree.com/pg',
         webhookSecret: env.CASHFREE_WEBHOOK_SECRET || clientSecret,
         // prices[currency][cycle]; only currencies with at least one price
         prices: Object.fromEntries(Object.entries(pricesFrom(env, inr)).filter(([, p]) => Object.values(p).some(Boolean))),

@@ -106,15 +106,15 @@ router.post('/checkout', express.json(), requireAuth, async (req, res) => {
         }
         if (!owner.email) return res.status(400).json({ error: 'The workspace owner needs an email address before subscribing.' })
 
-        const last = lastCheckout.get(owner.id) || 0
-        if (Date.now() - last < 15e3) return res.status(429).json({ error: 'A checkout was just started — wait a few seconds and try again.' })
-        lastCheckout.set(owner.id, Date.now())
-
         // never charge a price the customer did not see
         const seen = Number(req.body?.amount)
         if (seen && seen !== amount) {
             return res.status(409).json({ error: 'The price has just been updated. Please check the new price and continue.', priceChanged: true, amount, currency, cycle })
         }
+
+        const last = lastCheckout.get(owner.id) || 0
+        if (Date.now() - last < 15e3) return res.status(429).json({ error: 'A checkout was just started — wait a few seconds and try again.' })
+        lastCheckout.set(owner.id, Date.now())
 
         const tags = { kubeez_user: String(owner.id), kubeez_org: String(owner.orgId || ''), plan: 'PRO', cycle, currency }
         if (prepaid) {

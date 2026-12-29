@@ -30,7 +30,9 @@ export function nextRate(current, market, thresholdPct = 3) {
 
 /** Ask Frankfurter for 1 USD in rupees. */
 export async function fetchUsdInr(fetchImpl = globalThis.fetch) {
-    const res = await fetchImpl(SOURCE, { headers: { accept: 'application/json' }, signal: AbortSignal.timeout(15000) })
+    // CASHFREE_TEST_FX_URL: a fake rate source for the tests; never in production
+    const url = process.env.CASHFREE_TEST_FX_URL && process.env.NODE_ENV !== 'production' ? process.env.CASHFREE_TEST_FX_URL : SOURCE
+    const res = await fetchImpl(url, { headers: { accept: 'application/json' }, signal: AbortSignal.timeout(15000) })
     if (!res.ok) throw new Error(`exchange rate: HTTP ${res.status}`)
     const rate = saneRate(Number((await res.json())?.rates?.INR))
     if (!rate) throw new Error('exchange rate: no believable USD → INR rate in the answer')
