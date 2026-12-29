@@ -9,6 +9,7 @@ import express from 'express'
 import crypto from 'crypto'
 import { authService } from '../services/authService.js'
 import { auditLog } from '../services/auditLog.js'
+import { SESSION_MS } from '../utils/sessionTtl.js'
 
 const router = express.Router()
 
@@ -184,7 +185,7 @@ router.get('/:provider/callback', async (req, res) => {
         }
         const who = authService.verifyToken(token)
         auditLog.record({ orgId: who?.orgId || null, actor: who, ip: req.ip, action: 'auth.login', detail })
-        res.cookie('token', token, { httpOnly: true, secure: process.env.NODE_ENV === 'production', sameSite: 'strict', maxAge: 24 * 60 * 60 * 1000 })
+        res.cookie('token', token, { httpOnly: true, secure: process.env.NODE_ENV === 'production', sameSite: 'strict', maxAge: SESSION_MS })
         res.redirect(`${baseUrl(req)}/?signed_in=1`)
     } catch (e) {
         fail(req, res, e.code || 'FAILED', e.code ? e.message : `${cfg.name} sign-in failed — please try again.`)

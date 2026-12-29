@@ -26,7 +26,7 @@
 
 | | `docker-compose.yml` (development) | `docker-compose.prod.yml` (production) |
 |---|---|---|
-| Ports | backend `3000`, console `5173` | proxy `80` and `8090` (backend and frontend not published) |
+| Ports | backend `3000`, console `5173` | proxy `80`, and `8090` on `127.0.0.1` only (backend and frontend not published) |
 | Mode | `KUBEEZ_MODE` from `.env`, default `saas` | same |
 | Settings | `KUBEEZ_MODE`, `APP_SECRET` and fixed dev values | every setting from `.env` (see `.env.example`) |
 | Code | `./backend/src` mounted (edit and restart) | baked into the image |

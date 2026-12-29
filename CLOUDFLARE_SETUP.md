@@ -2,7 +2,7 @@
 
 *Version 2.3.0 · November 2026.* How to serve KubeEZ on your own domain over HTTPS with Cloudflare. Server setup first: [DEPLOY.md](DEPLOY.md).
 
-KubeEZ's production stack (`docker-compose.prod.yml`) answers plain HTTP on **port 80** and **port 8090** (the same proxy on both). Cloudflare adds HTTPS in front. Two ways:
+KubeEZ's production stack (`docker-compose.prod.yml`) answers plain HTTP on **port 80** (open to the network) and **port 8090** (the same proxy, on `127.0.0.1` only — for a tunnel or a host proxy on the same server). Cloudflare adds HTTPS in front. Two ways:
 
 | | Cloudflare Tunnel (recommended) | Proxied DNS |
 |---|---|---|
@@ -28,9 +28,9 @@ KubeEZ's production stack (`docker-compose.prod.yml`) answers plain HTTP on **po
    - Service: **HTTP**, URL **`localhost:8090`**
 4. Save. Cloudflare creates the DNS record and the certificate by itself.
 
-Because the tunnel connects out, you can close ports 80 / 8090 to the internet entirely (keep SSH for yourself).
+Because the tunnel connects out, you can close port 80 to the internet entirely (keep SSH for yourself); 8090 is only reachable from the server itself.
 
-**Visitor IPs:** KubeEZ's proxy restores the real visitor IP only for requests that come from Cloudflare's address ranges. Through a tunnel, requests arrive from `cloudflared` on the server, so the audit trail and login lockout see the local address. To restore visitor IPs, add the address requests come from (with `cloudflared` on the host: the Docker bridge, e.g. `set_real_ip_from 172.16.0.0/12;`) to `nginx/production.conf` next to the other `set_real_ip_from` lines, then `docker compose -f docker-compose.prod.yml restart proxy`.
+**Visitor IPs:** through a tunnel, requests arrive from `cloudflared` on the server (loopback or the Docker bridge). `nginx/production.conf` trusts those addresses as well as Cloudflare's ranges and takes the visitor IP from `CF-Connecting-IP`, so rate limits, login lockout and the audit trail see each visitor's own IP. Check after deploying: sign in from two networks and look for two different IPs under **Compliance → Audit trail**.
 
 ## 2b. With proxied DNS
 

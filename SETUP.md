@@ -51,6 +51,7 @@ openssl rand -hex 32        # paste the result as APP_SECRET in .env
 | `KUBEEZ_VENDOR_ACCOUNTS` | vendor only | Super Admin email(s)/username(s) that see the Vendor Portal; empty = nobody. Never set it on a customer's server. |
 | `TURNSTILE_SITE_KEY`, `TURNSTILE_SECRET_KEY` | optional | Cloudflare Turnstile on sign-up and forgot password. |
 | `STRIPE_*` | hosted edition | Billing. |
+| `JWT_EXPIRES_IN` | optional | How long a sign-in lasts: `30m`, `12h`, `7d` (default `24h`, 5 minutes to 30 days). |
 | `ALERT_EMAILS_PER_DAY_FREE`, `ALERT_EMAILS_PER_DAY_PAID` | optional | Daily alert-email allowance per workspace (default 20 / 200). |
 
 The full list with comments is in [.env.example](.env.example).

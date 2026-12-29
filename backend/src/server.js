@@ -2,6 +2,7 @@
 import { kubeezMode } from './utils/mode.js'
 import express from 'express'
 import { sessionTokenBody } from './utils/sessionToken.js'
+import { SESSION_MS } from './utils/sessionTtl.js'
 import { WebSocketServer } from 'ws'
 import { createServer } from 'http'
 import path from 'path';
@@ -225,7 +226,7 @@ app.post('/api/auth/setup', async (req, res) => {
             httpOnly: true,
             secure: process.env.NODE_ENV === 'production',
             sameSite: 'strict',
-            maxAge: 24 * 60 * 60 * 1000
+            maxAge: SESSION_MS
         })
         res.json({ ...sessionTokenBody(req, token), user: { id: decoded?.id, username: decoded?.username || username, email: decoded?.email, role: decoded?.role || 'admin', orgId: decoded?.orgId } })
     } catch (e) {
@@ -260,7 +261,7 @@ app.post('/api/auth/register', requireCaptcha, async (req, res) => {
             httpOnly: true,
             secure: process.env.NODE_ENV === 'production',
             sameSite: 'strict',
-            maxAge: 24 * 60 * 60 * 1000
+            maxAge: SESSION_MS
         })
         res.json({ ...sessionTokenBody(req, token), user: { id: decoded?.id, username: decoded?.username || username, email: decoded?.email, role: decoded?.role || 'user', orgId: decoded?.orgId } })
     } catch (e) {
@@ -322,7 +323,7 @@ app.post('/api/auth/login', async (req, res) => {
             httpOnly: true,
             secure: process.env.NODE_ENV === 'production',
             sameSite: 'strict',
-            maxAge: 24 * 60 * 60 * 1000
+            maxAge: SESSION_MS
         })
         res.json({ ...sessionTokenBody(req, token), user: { id: decoded?.id, username: decoded?.username, email: decoded?.email, role: decoded?.role, orgId: decoded?.orgId, weakPassword: !!authService.getUserById(decoded?.id)?.weakPassword, vendor: licenseService.isVendor(authService.getUserById(decoded?.id)) } })
     } catch (e) {
@@ -346,7 +347,7 @@ app.post('/api/auth/verify-email', authLimiter, (req, res) => {
         const token = authService.verifyEmail(identifier, code)
         const decoded = authService.verifyToken(token)
         auditLog.record({ orgId: decoded?.orgId || null, actor: decoded, ip: req.ip, action: 'auth.email_verified' })
-        res.cookie('token', token, { httpOnly: true, secure: process.env.NODE_ENV === 'production', sameSite: 'strict', maxAge: 24 * 60 * 60 * 1000 })
+        res.cookie('token', token, { httpOnly: true, secure: process.env.NODE_ENV === 'production', sameSite: 'strict', maxAge: SESSION_MS })
         res.json({ ...sessionTokenBody(req, token), user: { id: decoded?.id, username: decoded?.username, email: decoded?.email, role: decoded?.role, orgId: decoded?.orgId } })
     } catch (e) {
         res.status(400).json({ error: e.message, code: e.code, attemptsLeft: e.attemptsLeft })

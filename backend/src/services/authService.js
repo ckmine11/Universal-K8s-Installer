@@ -11,6 +11,7 @@ import crypto from 'crypto';
 import dotenv from 'dotenv';
 import { DATA_DIR } from '../utils/paths.js';
 import { writeFileAtomicSync } from '../utils/atomicWrite.js'
+import { SESSION_SECONDS } from '../utils/sessionTtl.js'
 import { licensedPlan } from './licensePlan.js'
 import { passwordProblem } from '../utils/passwordPolicy.js'
 import { newSubscription, effectiveSubscription } from './plans.js';
@@ -47,7 +48,7 @@ class AuthService {
     }
 
     // ─── Signed-out sessions ──────────────────────────────────────────
-    // A token stays valid until it expires (24h); signing out lists its hash
+    // A token stays valid until it expires (JWT_EXPIRES_IN, default 24h); signing out lists its hash
     // here until then, so a copied token stops working at once. Kept on disk
     // (survives a restart), pruned as the tokens expire.
     _loadRevoked() {
@@ -356,7 +357,7 @@ class AuthService {
         return jwt.sign(
             { id: user.id, username: user.username, email: user.email, role: user.role, orgId: user.orgId, pv: user.passwordVersion || 0 },
             JWT_SECRET,
-            { expiresIn: '24h' }
+            { expiresIn: SESSION_SECONDS }
         );
     }
 

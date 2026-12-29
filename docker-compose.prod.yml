@@ -6,8 +6,11 @@ services:
     image: nginx:alpine
     container_name: kubeez-proxy
     ports:
+      # Cloudflare (proxied DNS) or your own HTTPS proxy comes in on 80 — firewall it
+      # to Cloudflare's IP ranges. Cloudflare Tunnel uses 8090, on this server only.
+      # No Cloudflare Tunnel? Use "127.0.0.1:80:80" too if a host proxy sits in front.
       - "80:80"
-      - "8090:80"
+      - "127.0.0.1:8090:80"
     volumes:
       - ./nginx/production.conf:/etc/nginx/conf.d/default.conf:ro
     depends_on:

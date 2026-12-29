@@ -12,6 +12,7 @@ import bcrypt from 'bcryptjs'
 import { passwordProblem } from '../utils/passwordPolicy.js'
 import { memberAddedEmail, sendAccountEmailLater } from '../utils/accountEmails.js'
 import { sessionTokenBody } from '../utils/sessionToken.js'
+import { SESSION_MS } from '../utils/sessionTtl.js'
 
 const router = express.Router()
 
@@ -90,7 +91,7 @@ router.post('/auth/change-password', requireAuth, async (req, res) => {
             httpOnly: true,
             secure: process.env.NODE_ENV === 'production',
             sameSite: 'strict',
-            maxAge: 24 * 60 * 60 * 1000
+            maxAge: SESSION_MS
         })
         res.json({ success: true, message: 'Password changed — other sessions were logged out', ...sessionTokenBody(req, token) })
     } catch (err) {
