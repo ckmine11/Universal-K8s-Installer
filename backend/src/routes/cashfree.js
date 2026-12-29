@@ -49,7 +49,7 @@ router.post('/checkout', express.json(), requireAuth, async (req, res) => {
 
         if (!config.configured || !config.prices.monthly) {
             // never a free upgrade — unless the mock is switched on outside production
-            if (!mockAllowed()) return res.status(503).json({ error: 'Billing is not configured yet. Please contact sales@k8scluster.space to upgrade.' })
+            if (!mockAllowed()) return res.status(503).json({ error: 'Billing is not configured yet. Please contact trenddecoded769@gmail.com to upgrade.' })
             const renewsAt = new Date(Date.now() + (cycle === 'yearly' ? 365 : 30) * 864e5).toISOString()
             owner.subscription = { plan: 'PRO', ...PLAN_LIMITS.PRO, provider: 'mock', billingCycle: cycle, renewsAt, paymentStatus: 'active' }
             authService.saveUsers()

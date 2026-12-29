@@ -665,7 +665,7 @@ export default function LandingPage() {
             </section>
 
             <footer className="relative mt-32 border-t border-white/[0.06]">
-                <div className="mx-auto max-w-6xl px-4 py-14 grid gap-10 sm:grid-cols-2 lg:grid-cols-4 text-sm">
+                <div className="mx-auto max-w-6xl px-4 py-14 grid gap-10 sm:grid-cols-2 lg:grid-cols-5 text-sm">
                     <div className="lg:col-span-2">
                         <div className="flex items-center gap-2"><LogoMark className="w-7 h-7" /><LogoWord className="text-base" /></div>
                         <p className="mt-3 max-w-sm text-slate-500 leading-relaxed">Production Kubernetes on servers you own — installed, upgraded, backed up, healed and audited.</p>
@@ -675,6 +675,12 @@ export default function LandingPage() {
                         <div className="text-xs font-semibold uppercase tracking-[0.18em] text-slate-500">Product</div>
                         <ul className="mt-4 space-y-2.5 text-slate-400">
                             {[['#product', 'Live demo'], ['#features', 'Features'], ['#connect', 'Connect any cluster'], ['#addons', 'Add-ons']].map(([h, l]) => <li key={h}><a href={h} className="hover:text-white transition-colors">{l}</a></li>)}
+                        </ul>
+                    </div>
+                    <div>
+                        <div className="text-xs font-semibold uppercase tracking-[0.18em] text-slate-500">Legal</div>
+                        <ul className="mt-4 space-y-2.5 text-slate-400">
+                            {[['/terms', 'Terms and Conditions'], ['/privacy', 'Privacy Policy'], ['/refund-policy', 'Refund and Cancellation'], ['/shipping-policy', 'Delivery Policy'], ['/contact', 'Contact Us']].map(([h, l]) => <li key={h}><a href={h} className="hover:text-white transition-colors">{l}</a></li>)}
                         </ul>
                     </div>
                     <div>
@@ -689,7 +695,7 @@ export default function LandingPage() {
                 </div>
                 <div className="border-t border-white/[0.05]">
                     <div className="mx-auto max-w-6xl px-4 py-6 flex flex-col sm:flex-row items-center justify-between gap-2 text-xs text-slate-600">
-                        <span>© {new Date().getFullYear()} KubeEZ — Kubernetes made easy</span>
+                        <span>© {new Date().getFullYear()} KubeEZ — owned and operated by Chandan Kumar</span>
                         <span className="inline-flex items-center gap-1.5"><Compass className="w-3.5 h-3.5" />Made for platform teams who like to sleep</span>
                     </div>
                 </div>

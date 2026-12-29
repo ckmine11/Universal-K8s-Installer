@@ -833,7 +833,7 @@ export default function Settings() {
                                                         </button>
                                                         {/* ENTERPRISE */}
                                                         <a
-                                                            href="mailto:sales@k8scluster.space"
+                                                            href="mailto:trenddecoded769@gmail.com"
                                                             className="kz-btn-ghost w-full !py-3.5 !rounded-2xl flex-col !gap-0.5"
                                                         >
                                                             <span>Enterprise</span>

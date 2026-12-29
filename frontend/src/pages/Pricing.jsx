@@ -201,7 +201,7 @@ export default function Pricing() {
                     </div>
 
                     <a
-                        href="mailto:sales@k8scluster.space"
+                        href="mailto:trenddecoded769@gmail.com"
                         className="w-full py-3.5 rounded-2xl bg-blue-500/10 hover:bg-blue-500/20 border border-blue-500/30 text-blue-400 font-black text-xs uppercase tracking-wider transition-all active:scale-95 flex items-center justify-center gap-2"
                     >
                         <Mail className="w-4 h-4" /> Contact Sales
@@ -227,7 +227,14 @@ export default function Pricing() {
 
             {/* Bottom note */}
             <p className="mt-12 text-center text-slate-600 text-sm">
-                Questions? <a href="mailto:sales@k8scluster.space" className="text-blue-400 hover:underline">Talk to us</a>.
+                Questions? <a href="mailto:trenddecoded769@gmail.com" className="text-blue-400 hover:underline">Talk to us</a>.
+            </p>
+            <p className="mt-3 text-center text-slate-600 text-xs">
+                Prices in INR. KubeEZ is operated by Chandan Kumar ·{' '}
+                <a href="/terms" className="hover:text-slate-400 underline">Terms</a> ·{' '}
+                <a href="/privacy" className="hover:text-slate-400 underline">Privacy</a> ·{' '}
+                <a href="/refund-policy" className="hover:text-slate-400 underline">Refunds and cancellation</a> ·{' '}
+                <a href="/contact" className="hover:text-slate-400 underline">Contact</a>
             </p>
         </div>
     )

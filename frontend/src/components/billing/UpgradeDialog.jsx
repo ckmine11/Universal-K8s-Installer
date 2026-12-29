@@ -78,7 +78,7 @@ export default function UpgradeDialog({ onClose, onUpgraded, initialCycle = 'mon
                     {!options ? (
                         <div className="flex justify-center py-6"><Loader2 className="w-5 h-5 animate-spin text-slate-400" /></div>
                     ) : !options.available ? (
-                        <p className="text-sm text-slate-300">Online payment is not set up on this server yet. Write to <a className="text-sky-300 underline" href="mailto:sales@k8scluster.space">sales@k8scluster.space</a> to upgrade.</p>
+                        <p className="text-sm text-slate-300">Online payment is not set up on this server yet. Write to <a className="text-sky-300 underline" href="mailto:trenddecoded769@gmail.com">trenddecoded769@gmail.com</a> to upgrade.</p>
                     ) : (
                         <>
                             {prices.yearly ? (
@@ -112,6 +112,10 @@ export default function UpgradeDialog({ onClose, onUpgraded, initialCycle = 'mon
                             </button>
                             <p className="flex items-center justify-center gap-1.5 text-[11px] text-slate-500">
                                 <ShieldCheck className="w-3.5 h-3.5" /> Payments by Cashfree. KubeEZ never sees your card or UPI details.
+                            </p>
+                            <p className="text-center text-[11px] text-slate-500">
+                                By subscribing you agree to the <a className="underline hover:text-slate-300" href="/terms" target="_blank" rel="noopener">Terms</a> and
+                                the <a className="underline hover:text-slate-300" href="/refund-policy" target="_blank" rel="noopener">Refund and Cancellation Policy</a>.
                             </p>
                         </>
                     )}
