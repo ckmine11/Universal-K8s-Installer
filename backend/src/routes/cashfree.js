@@ -1,15 +1,16 @@
 // Billing with Cashfree Subscriptions (hosted edition).
-//   POST /api/cashfree/checkout   start: a subscription + the session for Cashfree's mandate page
-//   POST /api/cashfree/confirm    back from Cashfree: read the subscription now (no waiting for the webhook)
+//   POST /api/cashfree/checkout   start: a subscription (renews) or, for 6 months / yearly in rupees,
+//                                 a one-time order — and the session for Cashfree's page
+//   POST /api/cashfree/confirm    back from Cashfree: read the subscription or order now (no waiting for the webhook)
 //   POST /api/cashfree/cancel     stop renewing (Pro stays until the period paid for ends)
-//   POST /api/cashfree/webhook    Cashfree's events, signed (x-webhook-signature)
+//   POST /api/cashfree/webhook    Cashfree's events, signed (x-webhook-signature): subscription and payment events
 // Mounted before express.json(): the webhook signature covers the raw body.
 import express from 'express'
 import { authService } from '../services/authService.js'
 import { requireAuth } from '../middleware/authMiddleware.js'
 import { PLAN_LIMITS } from '../services/plans.js'
-import { cashfreeConfig, cashfreeClient, checkoutOptions, verifyWebhookSignature, normalizePhone, CURRENCIES, cycleOf } from '../services/cashfree.js'
-import { applyCashfreeSubscription, subscriberId, subscriptionsToCheck } from '../services/cashfreeBilling.js'
+import { cashfreeConfig, cashfreeClient, checkoutOptions, verifyWebhookSignature, normalizePhone, CURRENCIES, cycleOf, isPrepaid } from '../services/cashfree.js'
+import { applyCashfreeSubscription, applyCashfreeOrder, subscriberId, subscriptionsToCheck } from '../services/cashfreeBilling.js'
 import { startFxRefresh } from '../services/fxRate.js'
 
 const router = express.Router()
@@ -35,6 +36,33 @@ async function sync(sub) {
     return r
 }
 
+// one-time orders not confirmed yet: checked again for 3 days (a webhook can be missed)
+const PENDING_DAYS = 3
+function rememberOrder(owner, id) {
+    const keep = (owner.cashfreePendingOrders || []).filter(o => Date.now() - Date.parse(o.at) < PENDING_DAYS * 864e5)
+    owner.cashfreePendingOrders = [...keep, { id, at: new Date().toISOString() }].slice(-5)
+}
+
+/** Apply Cashfree's current view of a one-time order; save; cancel a subscription it took over. */
+async function syncOrder(order) {
+    const r = applyCashfreeOrder(order, { users: authService.users })
+    const owner = r.user
+    const st = String(order?.order_status || '').toUpperCase()
+    // paid, expired or terminated: no need to check it again
+    if (owner?.cashfreePendingOrders && st && st !== 'ACTIVE') {
+        owner.cashfreePendingOrders = owner.cashfreePendingOrders.filter(o => o.id !== order.order_id)
+        r.changed = true
+    }
+    if (r.changed) authService.saveUsers()
+    console.log(`[Cashfree] ${r.message}`)
+    if (r.replaced) {
+        cashfree.cancelSubscription(r.replaced)
+            .then(() => console.log(`[Cashfree] cancelled ${r.replaced}: a one-time payment took over`))
+            .catch(e => console.error(`[Cashfree] could not cancel ${r.replaced}: ${e.message} — cancel it in the Cashfree dashboard`))
+    }
+    return r
+}
+
 router.get('/options', requireAuth, (req, res) => res.json(checkoutOptions()))
 
 router.post('/checkout', express.json(), requireAuth, async (req, res) => {
@@ -49,7 +77,9 @@ router.post('/checkout', express.json(), requireAuth, async (req, res) => {
         // the currency asked for, else the first one this server sells in
         const currency = CURRENCIES.includes(wanted) ? wanted : (Object.keys(prices)[0] || 'INR')
         const sub = owner.subscription || {}
-        if (sub.cashfreeSubscriptionId && sub.paymentStatus && sub.paymentStatus !== 'canceled' && String(sub.plan).toUpperCase() !== 'FREE') {
+        const prepaid = isPrepaid(currency, cycle)
+        // a one-time payment can always be added (it extends Pro); a second renewing subscription cannot
+        if (!prepaid && sub.cashfreeSubscriptionId && sub.paymentStatus && sub.paymentStatus !== 'canceled' && String(sub.plan).toUpperCase() !== 'FREE') {
             return res.status(409).json({ error: 'This workspace already has an active subscription.' })
         }
 
@@ -86,6 +116,25 @@ router.post('/checkout', express.json(), requireAuth, async (req, res) => {
             return res.status(409).json({ error: 'The price has just been updated. Please check the new price and continue.', priceChanged: true, amount, currency, cycle })
         }
 
+        const tags = { kubeez_user: String(owner.id), kubeez_org: String(owner.orgId || ''), plan: 'PRO', cycle, currency }
+        if (prepaid) {
+            const orderId = `kzo_${String(owner.id).replace(/[^A-Za-z0-9]/g, '').slice(0, 12)}_${Date.now().toString(36)}`
+            const base = publicUrl()
+            const order = await cashfree.createOrder({
+                orderId, amount, currency,
+                customer: { id: owner.id, name: String(owner.username).slice(0, 100), email: owner.email, phone },
+                returnUrl: `${base}/settings?tab=licensing&cf_order=${encodeURIComponent(orderId)}`,
+                // Cashfree's payment events for this order (https only)
+                notifyUrl: base.startsWith('https://') ? `${base}/api/cashfree/webhook` : undefined,
+                tags,
+                note: `KubeEZ Pro ${cycle === 'yearly' ? '1 year' : '6 months'}`,
+            })
+            if (!order?.payment_session_id) throw new Error('Cashfree did not return a checkout session')
+            rememberOrder(owner, orderId)
+            authService.saveUsers()
+            return res.json({ kind: 'order', paymentSessionId: order.payment_session_id, mode: config.mode, orderId })
+        }
+
         const planId = await cashfree.ensurePlan(cycle, currency, amount)
         const subscriptionId = `kz_${String(owner.id).replace(/[^A-Za-z0-9]/g, '').slice(0, 12)}_${Date.now().toString(36)}`
         const created = await cashfree.createSubscription({
@@ -94,12 +143,14 @@ router.post('/checkout', express.json(), requireAuth, async (req, res) => {
             currency,
             customer: { name: String(owner.username).slice(0, 100), email: owner.email, phone },
             returnUrl: `${publicUrl()}/settings?tab=licensing&cf_sub=${encodeURIComponent(subscriptionId)}`,
-            // UPI Autopay notifies the customer a day before each charge: the first one tomorrow
-            firstChargeAt: new Date(Date.now() + 26 * 3600e3).toISOString(),
-            tags: { kubeez_user: String(owner.id), kubeez_org: String(owner.orgId || ''), plan: 'PRO', cycle, currency },
+            // UPI Autopay notifies the customer a day before each charge: the first one tomorrow —
+            // or, with Pro paid once still running, when that ends
+            firstChargeAt: new Date(Math.max(Date.now() + 26 * 3600e3,
+                sub.endsAt && String(sub.plan).toUpperCase() !== 'FREE' ? Date.parse(sub.endsAt) || 0 : 0)).toISOString(),
+            tags,
         })
         if (!created?.subscription_session_id) throw new Error('Cashfree did not return a checkout session')
-        res.json({ subsSessionId: created.subscription_session_id, mode: config.mode, subscriptionId })
+        res.json({ kind: 'subscription', subsSessionId: created.subscription_session_id, mode: config.mode, subscriptionId })
     } catch (e) {
         console.error('[Cashfree] checkout failed:', e.message, e.body ? JSON.stringify(e.body).slice(0, 500) : '')
         res.status(e.status && e.status < 500 ? 400 : 503).json({ error: e.message || 'Could not start the checkout' })
@@ -108,9 +159,17 @@ router.post('/checkout', express.json(), requireAuth, async (req, res) => {
 
 router.post('/confirm', express.json(), requireAuth, async (req, res) => {
     try {
+        const owner = authService.getOrgOwner(req.user.orgId) || authService.getUserById(req.user.id)
+        const orderId = String(req.body?.orderId || '')
+        if (orderId && config.configured) {
+            const order = await cashfree.getOrder(orderId)
+            if (!owner || order?.order_tags?.kubeez_user !== String(owner.id)) return res.status(404).json({ error: 'Payment not found' })
+            await syncOrder(order)
+            const s = authService.orgSubscription(owner.orgId)
+            return res.json({ kind: 'order', status: order.order_status, plan: s.plan, endsAt: owner.subscription?.endsAt || null })
+        }
         const id = String(req.body?.subscriptionId || '')
         if (!id || !config.configured) return res.status(400).json({ error: 'Nothing to confirm' })
-        const owner = authService.getOrgOwner(req.user.orgId) || authService.getUserById(req.user.id)
         const sub = await cashfree.getSubscription(id)
         // only this workspace's own subscription
         if (!owner || subscriberId(sub) !== String(owner.id)) return res.status(404).json({ error: 'Subscription not found' })
@@ -148,6 +207,18 @@ router.post('/webhook', express.raw({ type: '*/*', limit: '1mb' }), async (req, 
     try { event = JSON.parse(req.body.toString('utf8')) } catch { return res.status(400).json({ error: 'Not JSON' }) }
     const d = event?.data || {}
     const id = d.subscription_details?.subscription_id || d.subscription_id
+    const orderId = !id && d.order?.order_id
+    if (orderId) {
+        // a one-time payment: Cashfree's order now, not the event's copy
+        try {
+            await syncOrder(await cashfree.getOrder(orderId))
+            res.json({ received: true })
+        } catch (e) {
+            console.error(`[Cashfree] webhook ${event.type} for order ${orderId} failed: ${e.message}`)
+            res.status(500).json({ error: 'Could not process the event' })
+        }
+        return
+    }
     if (!id) return res.json({ received: true })
     try {
         // Cashfree's state now, not the event's copy (late or repeated events change nothing)
@@ -174,13 +245,26 @@ export function startCashfreeSync({ everyMs = 6 * 3600e3 } = {}) {
         for (const u of authService.users) {
             const s = u.subscription
             if (s?.provider === 'cashfree' && s.endsAt && Date.parse(s.endsAt) <= now && String(s.plan).toUpperCase() !== 'FREE') {
-                u.subscription = { plan: 'FREE', ...PLAN_LIMITS.FREE, provider: 'cashfree', cashfreeSubscriptionId: s.cashfreeSubscriptionId, paymentStatus: 'canceled' }
+                // paidOrders stays: an old order must never count again
+                u.subscription = { plan: 'FREE', ...PLAN_LIMITS.FREE, provider: 'cashfree', cashfreeSubscriptionId: s.cashfreeSubscriptionId, paymentStatus: 'canceled', ...(s.paidOrders ? { paidOrders: s.paidOrders } : {}) }
                 ended++
             }
         }
         if (ended) authService.saveUsers()
         for (const id of subscriptionsToCheck(authService.users)) {
             try { await sync(await cashfree.getSubscription(id)) } catch (e) { console.error(`[Cashfree] could not check ${id}: ${e.message}`) }
+        }
+        // one-time payments whose webhook may have been missed
+        for (const u of authService.users) {
+            for (const o of u.cashfreePendingOrders || []) {
+                if (Date.now() - Date.parse(o.at) > PENDING_DAYS * 864e5) continue
+                try { await syncOrder(await cashfree.getOrder(o.id)) } catch (e) { console.error(`[Cashfree] could not check order ${o.id}: ${e.message}`) }
+            }
+            const before = u.cashfreePendingOrders?.length
+            if (before) {
+                u.cashfreePendingOrders = u.cashfreePendingOrders.filter(o => Date.now() - Date.parse(o.at) <= PENDING_DAYS * 864e5)
+                if (u.cashfreePendingOrders.length !== before) authService.saveUsers()
+            }
         }
     }
     const first = setTimeout(run, 60e3)

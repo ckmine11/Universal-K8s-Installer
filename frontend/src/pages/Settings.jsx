@@ -108,12 +108,25 @@ export default function Settings() {
         fetchConfig()
     }, [])
 
-    // Back from Cashfree's payment page: confirm the subscription with the server
+    // Back from Cashfree's payment page: confirm the subscription (cf_sub) or the
+    // one-time payment (cf_order) with the server
     useEffect(() => {
+        const orderId = searchParams.get('cf_order')
         const id = searchParams.get('cf_sub')
-        if (!id || !user) return
-        const next = new URLSearchParams(searchParams); next.delete('cf_sub')
+        if ((!id && !orderId) || !user) return
+        const next = new URLSearchParams(searchParams); next.delete('cf_sub'); next.delete('cf_order')
         setSearchParams(next, { replace: true })
+        if (orderId) {
+            confirmCashfreeReturn({ orderId }).then(r => {
+                const status = String(r.status || '').toUpperCase()
+                const until = r.endsAt ? new Date(r.endsAt).toLocaleDateString(undefined, { year: 'numeric', month: 'long', day: 'numeric' }) : null
+                if (r.ok && status === 'PAID') toast({ title: 'Payment received — thank you', message: until ? `Pro is on until ${until}.` : 'Pro is on.', type: 'success' })
+                else if (r.ok && status === 'ACTIVE') toast({ title: 'Payment not finished', message: 'Cashfree has not received the payment yet. If money left your account, Pro turns on within a few minutes — reload this page to check.', type: 'info' })
+                else toast({ title: 'Payment not completed', message: r.error || `Cashfree reports: ${status || 'unknown'}. Nothing was charged.`, type: 'error' })
+                fetchLicenseStatus()
+            })
+            return
+        }
         confirmCashfreeReturn(id).then(r => {
             const status = String(r.status || '').toUpperCase()
             if (r.ok && status === 'ACTIVE') toast({ title: 'Welcome to Pro', message: 'Your payment mandate is approved and Pro is on.', type: 'success' })
@@ -802,7 +815,7 @@ export default function Settings() {
                                                     </div>
                                                 ) : licenseStatus.expiresAt ? (
                                                     <div className="flex items-center justify-between pb-2">
-                                                        <span className="text-slate-500 font-bold uppercase tracking-[0.15em] text-[10px]">Expires On</span>
+                                                        <span className="text-slate-500 font-bold uppercase tracking-[0.15em] text-[10px]">{licenseStatus.prepaid ? 'Paid until' : 'Expires On'}</span>
                                                         <span className="font-bold text-slate-300 tracking-wide text-xs">
                                                             {new Date(licenseStatus.expiresAt).toLocaleDateString(undefined, { year: 'numeric', month: 'long', day: 'numeric' })}
                                                         </span>
@@ -839,6 +852,20 @@ export default function Settings() {
                                                             <span>Enterprise</span>
                                                             <span className="text-[11px] text-slate-400 font-medium">Custom · unlimited · contact sales</span>
                                                         </a>
+                                                    </div>
+                                                )}
+                                                {licenseStatus.billingProvider === 'cashfree' && !licenseStatus.autoRenew && licenseStatus.expiresAt && (
+                                                    <div className={`rounded-2xl border p-4 ${licenseStatus.daysLeft <= 14 ? 'border-amber-500/30 bg-amber-500/10' : 'border-white/10 bg-white/[0.03]'}`}>
+                                                        <p className={`text-[12px] font-semibold ${licenseStatus.daysLeft <= 14 ? 'text-amber-200' : 'text-slate-200'}`}>
+                                                            {licenseStatus.daysLeft <= 14
+                                                                ? `Pro ends in ${licenseStatus.daysLeft} day${licenseStatus.daysLeft === 1 ? '' : 's'} — renew to keep it.`
+                                                                : `Pro is paid until ${new Date(licenseStatus.expiresAt).toLocaleDateString(undefined, { year: 'numeric', month: 'long', day: 'numeric' })}.`}
+                                                        </p>
+                                                        <p className="text-[11px] text-slate-400 mt-1">
+                                                            {licenseStatus.prepaid ? 'Paid once — it does not renew by itself. ' : 'Your subscription is cancelled. '}
+                                                            Renew any time: the new period starts when this one ends, so you never lose days.
+                                                        </p>
+                                                        <button onClick={() => setUpgradeOpen(true)} className="kz-btn-light w-full !py-3 !rounded-xl mt-3">Renew Pro</button>
                                                     </div>
                                                 )}
                                                 {licenseStatus.paymentStatus === 'past_due' && (

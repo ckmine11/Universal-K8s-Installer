@@ -4,7 +4,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import crypto from 'node:crypto'
-import { applyCashfreeSubscription, subscriptionsToCheck } from '../src/services/cashfreeBilling.js'
+import { applyCashfreeSubscription, applyCashfreeOrder, subscriptionsToCheck } from '../src/services/cashfreeBilling.js'
 import { verifyWebhookSignature, cashfreeConfig, cashfreeClient, checkoutOptions, normalizePhone, planIdFor, paymentMethodsFor, niceRupees, setUsdInrRate, API_VERSION } from '../src/services/cashfree.js'
 import { nextRate, saneRate, fetchUsdInr } from '../src/services/fxRate.js'
 import { effectiveSubscription } from '../src/services/plans.js'
@@ -172,9 +172,11 @@ test('rupees and dollars: each currency with a price is offered; dollars are car
         CASHFREE_PRO_MONTHLY_USD: '49', CASHFREE_PRO_HALFYEARLY_USD: '245', CASHFREE_PRO_YEARLY_USD: '490',
     }
     const c = cashfreeConfig(env, { rate: null })
-    // ₹15,000 or more is not offered (every charge would need the customer's approval)
-    assert.deepEqual(c.prices, { INR: { monthly: 4900, halfyearly: 14000, yearly: null }, USD: { monthly: 49, halfyearly: 245, yearly: 490 } })
-    assert.equal(cashfreeConfig({ ...env, CASHFREE_INR_ABOVE_15000: 'true' }, { rate: null }).prices.INR.yearly, 49000)
+    // 6 months / yearly in rupees are paid once: any amount
+    assert.deepEqual(c.prices, { INR: { monthly: 4900, halfyearly: 14000, yearly: 49000 }, USD: { monthly: 49, halfyearly: 245, yearly: 490 } })
+    // a renewing monthly rupee subscription of ₹15,000 or more is not offered (each charge would need approval)
+    assert.equal(cashfreeConfig({ ...env, CASHFREE_PRO_MONTHLY_INR: '16000' }, { rate: null }).prices.INR.monthly, null)
+    assert.equal(cashfreeConfig({ ...env, CASHFREE_PRO_MONTHLY_INR: '16000', CASHFREE_INR_ABOVE_15000: 'true' }, { rate: null }).prices.INR.monthly, 16000)
     // 0 = not sold that way
     assert.deepEqual(cashfreeConfig({ ...env, CASHFREE_PRO_HALFYEARLY_USD: '0' }, { rate: null }).prices.USD, { monthly: 49, halfyearly: null, yearly: 490 })
     const o = checkoutOptions(env)
@@ -182,6 +184,8 @@ test('rupees and dollars: each currency with a price is offered; dollars are car
     assert.deepEqual(o.currencies, ['INR', 'USD'])
     assert.deepEqual(paymentMethodsFor(c, 'INR'), ['upi', 'card'])
     assert.deepEqual(paymentMethodsFor(c, 'USD'), ['card'])
+    // rupees 6 months / yearly: paid once; everything else renews
+    assert.deepEqual(o.prepaid, { INR: ['halfyearly', 'yearly'], USD: [] })
     // dollars only
     assert.deepEqual(checkoutOptions({ CASHFREE_CLIENT_ID: 'i', CASHFREE_CLIENT_SECRET: 's', CASHFREE_PRO_MONTHLY_USD: '49' }).currencies, ['USD'])
 })
@@ -205,20 +209,21 @@ test('phone numbers: 10-digit Indian mobiles, with or without +91 / 0', () => {
     assert.equal(normalizePhone(''), null)
 })
 
-test('rupee price from the dollar price: rate, India discount, tidy …99, monthly only', () => {
+test('rupee prices from the dollar prices: rate, India discount, tidy …99', () => {
     const env = {
         CASHFREE_CLIENT_ID: 'i', CASHFREE_CLIENT_SECRET: 's',
         CASHFREE_INR_FROM_USD: 'true', CASHFREE_INR_DISCOUNT_PCT: '20',
         CASHFREE_PRO_MONTHLY_INR: '3699', CASHFREE_PRO_YEARLY_INR: '9999',
         CASHFREE_PRO_MONTHLY_USD: '49', CASHFREE_PRO_YEARLY_USD: '490',
     }
-    // 49 × 93.5 × 0.8 = 3,665.2 → ₹3,699
-    assert.deepEqual(cashfreeConfig(env, { rate: 93.5 }).prices.INR, { monthly: 3699, halfyearly: null, yearly: null })
+    // 49 × 93.5 × 0.8 = 3,665.2 → ₹3,699; 490 × 93.5 × 0.8 = 36,652 → ₹36,699; no 6-month dollar price → none
+    assert.deepEqual(cashfreeConfig(env, { rate: 93.5 }).prices.INR, { monthly: 3699, halfyearly: null, yearly: 36699 })
+    assert.equal(cashfreeConfig({ ...env, CASHFREE_PRO_HALFYEARLY_USD: '245' }, { rate: 93.5 }).prices.INR.halfyearly, 18299)
     // 49 × 84 × 0.8 = 3,292.8 → ₹3,299; no discount: 4,116 → ₹4,099
     assert.equal(cashfreeConfig(env, { rate: 84 }).prices.INR.monthly, 3299)
     assert.equal(cashfreeConfig({ ...env, CASHFREE_INR_DISCOUNT_PCT: '' }, { rate: 84 }).prices.INR.monthly, 4099)
-    // rate not known yet: the fixed monthly rupee price
-    assert.deepEqual(cashfreeConfig(env, { rate: null }).prices.INR, { monthly: 3699, halfyearly: null, yearly: null })
+    // rate not known yet: the fixed rupee prices
+    assert.deepEqual(cashfreeConfig(env, { rate: null }).prices.INR, { monthly: 3699, halfyearly: null, yearly: 9999 })
     // dollars are untouched
     assert.equal(cashfreeConfig(env, { rate: 93.5 }).prices.USD.yearly, 490)
 
@@ -316,4 +321,69 @@ test('API calls: version, keys, plan made once (an existing one is fine), subscr
 
     await assert.rejects(cf.getSubscription('nope'), e => e.status === 404 && /subscription not found/.test(e.message))
     assert.ok(calls.at(-1).url.endsWith('/subscriptions/nope'))
+})
+
+
+// ── one-time payments (6 months / yearly in rupees) ──
+const order = (status, extra = {}) => ({
+    order_id: 'kzo_u1_a', order_status: status, order_currency: 'INR', order_amount: 36699,
+    order_tags: { kubeez_user: 'u1', plan: 'PRO', cycle: 'yearly', currency: 'INR' }, ...extra,
+})
+const applyOrder = (o, users, now = NOW) => applyCashfreeOrder(o, { users, now })
+
+test('a paid order → Pro for 12 (or 6) months, not renewing; unpaid or someone else\'s changes nothing', () => {
+    const users = [owner()]
+    assert.equal(applyOrder(order('ACTIVE'), users).changed, false)
+    assert.equal(applyOrder(order('EXPIRED'), users).changed, false)
+    assert.equal(applyOrder(order('PAID', { order_tags: { kubeez_user: 'nobody' } }), users).changed, false)
+    assert.equal(users[0].subscription.plan, 'FREE')
+
+    const r = applyOrder(order('PAID'), users)
+    assert.equal(r.changed, true)
+    const s = users[0].subscription
+    assert.equal(s.plan, 'PRO')
+    assert.equal(s.maxClusters, 10)
+    assert.equal(s.prepaid, true)
+    assert.equal(s.billingCycle, 'yearly')
+    assert.equal(s.endsAt, '2028-01-01T00:00:00.000Z')
+    assert.equal(s.renewsAt, undefined)
+    assert.equal(s.trialEndsAt, undefined)
+
+    const half = [owner()]
+    applyOrder(order('PAID', { order_id: 'kzo_h', order_tags: { kubeez_user: 'u1', plan: 'PRO', cycle: 'halfyearly' } }), half)
+    assert.equal(half[0].subscription.endsAt, '2027-07-01T00:00:00.000Z')
+})
+
+test('the same order counts once — even after Pro has ended and the webhook comes again', () => {
+    const users = [owner()]
+    applyOrder(order('PAID'), users)
+    const once = JSON.stringify(users)
+    assert.equal(applyOrder(order('PAID'), users).changed, false)
+    assert.equal(JSON.stringify(users), once)
+    // ended → Free; paidOrders is kept, so the old order gives nothing
+    users[0].subscription = { plan: 'FREE', maxClusters: 1, provider: 'cashfree', paymentStatus: 'canceled', paidOrders: users[0].subscription.paidOrders }
+    assert.equal(applyOrder(order('PAID'), users, Date.parse('2028-02-01T00:00:00Z')).changed, false)
+    assert.equal(users[0].subscription.plan, 'FREE')
+})
+
+test('renewing early adds the new period after the one already paid for; a renewing subscription is taken over', () => {
+    const users = [owner()]
+    applyOrder(order('PAID'), users)                                    // to 2028-01-01
+    applyOrder(order('PAID', { order_id: 'kzo_u1_b' }), users, Date.parse('2027-12-01T00:00:00Z'))
+    assert.equal(users[0].subscription.endsAt, '2029-01-01T00:00:00.000Z')
+    assert.deepEqual(users[0].subscription.paidOrders, ['kzo_u1_a', 'kzo_u1_b'])
+
+    // on a monthly subscription paid to 2027-02-01: the year starts then, the subscription is cancelled
+    const subbed = [owner()]
+    applyCashfreeSubscription(sub('ACTIVE'), { users: subbed, now: NOW })
+    const r = applyOrder(order('PAID', { order_id: 'kzo_c' }), subbed)
+    assert.equal(r.replaced, 'kz_u1_a')
+    assert.equal(subbed[0].subscription.endsAt, '2028-02-01T04:30:00.000Z')
+})
+
+test('a paid-once plan runs to its end date, then Free', () => {
+    const users = [owner()]
+    applyOrder(order('PAID'), users)
+    assert.equal(effectiveSubscription(users[0].subscription, Date.parse('2027-12-31T00:00:00Z')).plan, 'PRO')
+    assert.equal(effectiveSubscription(users[0].subscription, Date.parse('2028-01-02T00:00:00Z')).plan, 'FREE')
 })

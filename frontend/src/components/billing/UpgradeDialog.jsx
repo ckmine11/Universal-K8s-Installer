@@ -72,6 +72,7 @@ export default function UpgradeDialog({ onClose, onUpgraded, initialCycle = 'mon
     const amount = prices[cyc]
     const money = (n) => formatPrice(n, cur)
     const perLabel = (c) => CYCLES.find(x => x.key === c)?.per || 'month'
+    const prepaid = (c) => (options?.prepaid?.[cur] || []).includes(c)
 
     const start = async () => {
         setBusy(true); setError(null)
@@ -85,7 +86,9 @@ export default function UpgradeDialog({ onClose, onUpgraded, initialCycle = 'mon
             const Cashfree = await loadCashfree()
             const cf = Cashfree({ mode: j.mode === 'production' ? 'production' : 'sandbox' })
             // this tab goes to Cashfree and comes back to Settings (return_url)
-            const result = await cf.subscriptionsCheckout({ subsSessionId: j.subsSessionId, redirectTarget: '_self' })
+            const result = j.kind === 'order'
+                ? await cf.checkout({ paymentSessionId: j.paymentSessionId, redirectTarget: '_self' })      // paid once
+                : await cf.subscriptionsCheckout({ subsSessionId: j.subsSessionId, redirectTarget: '_self' })
             if (result?.error) throw new Error(result.error.message || 'Cashfree could not open the checkout')
         } catch (e) {
             setError(e.message)
@@ -100,7 +103,7 @@ export default function UpgradeDialog({ onClose, onUpgraded, initialCycle = 'mon
                     <Zap className="w-5 h-5 text-sky-300 mt-0.5" />
                     <div className="flex-1">
                         <h3 className="text-white font-black">Upgrade to Pro</h3>
-                        <p className="text-xs text-slate-400 mt-0.5">Approve automatic payments once — UPI Autopay or a card in rupees, or an international card in dollars. Cancel any time — Pro stays until the end of the period you paid for.</p>
+                        <p className="text-xs text-slate-400 mt-0.5">Pay in rupees (UPI, card, net banking) or US dollars (international card). Cancel any time — Pro stays until the end of the period you paid for.</p>
                     </div>
                     <button onClick={onClose} className="text-slate-500 hover:text-white" aria-label="Close"><X className="w-5 h-5" /></button>
                 </div>
@@ -134,6 +137,7 @@ export default function UpgradeDialog({ onClose, onUpgraded, initialCycle = 'mon
                                                 /{perLabel(c)}
                                                 {savingPct(prices, c) > 0 && <span className="ml-1 text-emerald-400 font-semibold">save {savingPct(prices, c)}%</span>}
                                             </div>
+                                            {cycles.length > 1 && <div className="text-[10px] text-slate-500 mt-0.5">{prepaid(c) ? 'Pay once' : 'Auto-renews'}</div>}
                                         </button>
                                     ))}
                                 </div>
@@ -144,9 +148,13 @@ export default function UpgradeDialog({ onClose, onUpgraded, initialCycle = 'mon
                             {cur === 'INR' && options.inrFollowsUsd?.discountPct > 0 && (
                                 <p className="text-[11px] text-emerald-300/90">India price — {options.inrFollowsUsd.discountPct}% lower than the international price.</p>
                             )}
-                            {cur === 'INR' && cycles.length === 1 && currencies.includes('USD') && CYCLES.some(c => c.key !== 'monthly' && options.prices?.USD?.[c.key]) && (
-                                <p className="text-[11px] text-slate-500">In rupees Pro is billed monthly, so UPI Autopay can renew it without asking you each time. 6-month and yearly plans are in US dollars.</p>
-                            )}
+                            <p className="text-[11px] text-slate-400">
+                                {prepaid(cyc)
+                                    ? `One payment of ${money(amount)} by UPI, card or net banking — Pro for ${cyc === 'yearly' ? '12' : '6'} months. It does not renew by itself: Settings reminds you before it ends, and renewing early never loses days.`
+                                    : cur === 'INR'
+                                        ? 'Approve UPI Autopay or a card mandate once; Cashfree charges every month. Cancel any time.'
+                                        : 'Approve an international card once; Cashfree charges every period. Cancel any time.'}
+                            </p>
 
                             <label className="block">
                                 <span className="block text-[11px] font-bold uppercase tracking-wider text-slate-400 mb-1.5">Mobile number</span>
@@ -185,9 +193,11 @@ export default function UpgradeDialog({ onClose, onUpgraded, initialCycle = 'mon
  * Back from Cashfree's page (Settings?cf_sub=…): ask the server to read the
  * subscription now. Resolves to { ok, status, plan } or { ok: false, error }.
  */
-export async function confirmCashfreeReturn(subscriptionId) {
+export async function confirmCashfreeReturn(ref) {
     try {
-        const r = await apiFetch('/api/cashfree/confirm', { method: 'POST', body: JSON.stringify({ subscriptionId }) })
+        // a subscription id, or { orderId } for a one-time payment
+        const body = typeof ref === 'object' && ref ? { orderId: ref.orderId } : { subscriptionId: ref }
+        const r = await apiFetch('/api/cashfree/confirm', { method: 'POST', body: JSON.stringify(body) })
         const j = await r.json().catch(() => ({}))
         return r.ok ? { ok: true, ...j } : { ok: false, error: j.error || 'Could not check the payment' }
     } catch (e) {

@@ -46,12 +46,14 @@ services:
       - CASHFREE_ENV=${CASHFREE_ENV:-sandbox}
       - CASHFREE_WEBHOOK_SECRET=${CASHFREE_WEBHOOK_SECRET:-}
       # Pro prices (a value in .env wins; set one to 0 there to stop selling that way)
-      # Rupees: monthly only, the dollar price × today's rate − 20 % (services/fxRate.js);
-      # CASHFREE_PRO_MONTHLY_INR is used until the first rate is known
+      # Rupees: each dollar price × today's rate − 20 % (services/fxRate.js); monthly renews by
+      # itself, 6 months / yearly are paid once. The fixed _INR prices are used until the first rate is known
       - CASHFREE_INR_FROM_USD=${CASHFREE_INR_FROM_USD:-true}
       - CASHFREE_INR_DISCOUNT_PCT=${CASHFREE_INR_DISCOUNT_PCT:-20}
       - CASHFREE_FX_THRESHOLD_PCT=${CASHFREE_FX_THRESHOLD_PCT:-3}
       - CASHFREE_PRO_MONTHLY_INR=${CASHFREE_PRO_MONTHLY_INR:-3699}
+      - CASHFREE_PRO_HALFYEARLY_INR=${CASHFREE_PRO_HALFYEARLY_INR:-18299}
+      - CASHFREE_PRO_YEARLY_INR=${CASHFREE_PRO_YEARLY_INR:-36699}
       - CASHFREE_PRO_MONTHLY_USD=${CASHFREE_PRO_MONTHLY_USD:-49}
       - CASHFREE_PRO_HALFYEARLY_USD=${CASHFREE_PRO_HALFYEARLY_USD:-245}
       - CASHFREE_PRO_YEARLY_USD=${CASHFREE_PRO_YEARLY_USD:-490}

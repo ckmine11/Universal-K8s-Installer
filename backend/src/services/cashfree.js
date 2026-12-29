@@ -9,13 +9,17 @@
 //   CASHFREE_PRO_MONTHLY_USD, CASHFREE_PRO_HALFYEARLY_USD, CASHFREE_PRO_YEARLY_USD   Pro price in US dollars
 //       Set any of them: a currency is offered once it has a price, and a billing
 //       period (monthly, every 6 months, yearly) once that currency has a price for it.
-//   CASHFREE_INR_FROM_USD=true                   the monthly rupee price follows the monthly dollar
-//                                                price and the exchange rate (services/fxRate.js);
-//                                                rupees are then sold monthly only
+//   CASHFREE_INR_FROM_USD=true                   rupee prices follow the dollar prices and the
+//                                                exchange rate (services/fxRate.js)
 //   CASHFREE_INR_DISCOUNT_PCT                    with it: percent off for India (e.g. 20)
-//   CASHFREE_INR_ABOVE_15000=true                allow rupee prices of ₹15,000 or more. Off by default:
-//                                                RBI rules make the customer approve each such charge
+//   CASHFREE_INR_ABOVE_15000=true                allow a monthly rupee subscription of ₹15,000 or more. Off by
+//                                                default: RBI rules make the customer approve each such charge
 //                                                again (UPI Autopay / card), so renewals would fail
+//
+// How each is paid: monthly in rupees and everything in dollars is a Cashfree
+// Subscription (renews by itself). 6 months and yearly in rupees are one-time
+// payments (a Cashfree order: UPI, card, net banking): too large for UPI Autopay,
+// so Pro runs to the end of the period and the customer renews in Settings.
 //   CASHFREE_PAYMENT_METHODS                     mandate methods for rupees (default upi,card);
 //                                                dollars are always card only (international Visa / Mastercard)
 import crypto from 'crypto'
@@ -31,6 +35,8 @@ export const CYCLES = {
 export const CURRENCIES = ['INR', 'USD']
 /** A billing period from a request, or monthly. */
 export const cycleOf = (v) => Object.hasOwn(CYCLES, v) ? v : 'monthly'
+/** Paid once (a Cashfree order) rather than a renewing subscription. */
+export const isPrepaid = (currency, cycle) => currency === 'INR' && cycle !== 'monthly'
 
 const price = (v) => {
     const n = Number(v)
@@ -75,16 +81,15 @@ function pricesFrom(env, inr) {
     const fixed = Object.fromEntries(CURRENCIES.map(cur =>
         [cur, Object.fromEntries(Object.entries(CYCLES).map(([cycle, c]) => [cycle, price(env[`CASHFREE_PRO_${c.env}_${cur}`])]))]))
     if (inr.fromUsd) {
-        // monthly only; until the rate is known, the fixed monthly rupee price (if any)
-        const usd = fixed.USD.monthly
-        fixed.INR = {
-            monthly: usd && inr.rate ? niceRupees(usd * inr.rate * (1 - inr.discountPct / 100)) : fixed.INR.monthly,
-            halfyearly: null,
-            yearly: null,
+        // each period from its dollar price; until the rate is known, the fixed rupee price (if any)
+        for (const cycle of Object.keys(CYCLES)) {
+            const usd = fixed.USD[cycle]
+            fixed.INR[cycle] = usd && inr.rate ? niceRupees(usd * inr.rate * (1 - inr.discountPct / 100)) : fixed.INR[cycle]
         }
     }
+    // a renewing rupee subscription must stay under the e-mandate limit (one-time payments need not)
     if (!inr.aboveLimit) {
-        for (const cycle of Object.keys(CYCLES)) if (fixed.INR[cycle] >= INR_AUTOPAY_LIMIT) fixed.INR[cycle] = null
+        for (const cycle of Object.keys(CYCLES)) if (!isPrepaid('INR', cycle) && fixed.INR[cycle] >= INR_AUTOPAY_LIMIT) fixed.INR[cycle] = null
     }
     return fixed
 }
@@ -101,7 +106,9 @@ export function checkoutOptions(env = process.env) {
         currencies,                    // e.g. ['INR', 'USD']
         prices: c.prices,              // { INR: { monthly, halfyearly, yearly }, USD: { … } }
         // the rupee price follows the dollar price (shown to customers: "20% lower in India")
-        inrFollowsUsd: c.inr.fromUsd && c.inr.rate && c.prices.INR?.monthly ? { discountPct: c.inr.discountPct, rate: c.inr.rate } : null,
+        inrFollowsUsd: c.inr.fromUsd && c.inr.rate && c.prices.INR ? { discountPct: c.inr.discountPct, rate: c.inr.rate } : null,
+        // periods paid once (no auto-renewal), per currency
+        prepaid: Object.fromEntries(currencies.map(cur => [cur, Object.keys(CYCLES).filter(cy => c.prices[cur][cy] && isPrepaid(cur, cy))])),
     }
 }
 
@@ -206,6 +213,27 @@ export function cashfreeClient(config = cashfreeConfig(), fetchImpl = globalThis
                 subscription_tags: tags,
             })
         },
+
+        /** A one-time payment (6 months / yearly in rupees): a Cashfree order for its checkout page. */
+        async createOrder({ orderId, amount, currency = 'INR', customer, returnUrl, notifyUrl, tags, note }) {
+            return call('POST', '/orders', {
+                order_id: orderId,
+                order_amount: amount,
+                order_currency: currency,
+                customer_details: {
+                    // alphanumeric, 3–50
+                    customer_id: `kz${String(customer.id).replace(/[^A-Za-z0-9]/g, '')}`.slice(0, 50),
+                    customer_name: customer.name && customer.name.length >= 3 ? customer.name : undefined,
+                    customer_email: customer.email,
+                    customer_phone: customer.phone,
+                },
+                order_meta: { return_url: returnUrl, ...(notifyUrl ? { notify_url: notifyUrl } : {}) },
+                order_note: note,
+                order_tags: tags,
+            })
+        },
+
+        getOrder: (id) => call('GET', `/orders/${encodeURIComponent(id)}`),
 
         getSubscription: (id) => call('GET', `/subscriptions/${encodeURIComponent(id)}`),
 

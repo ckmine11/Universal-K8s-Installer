@@ -26,6 +26,7 @@ export default function Pricing() {
     const total = prices[shown.key] || null          // what one billing period costs
     const price = total ? total / shown.months : null  // per month
     const saving = savingPct(prices, shown.key)
+    const payOnce = (mine?.checkout?.prepaid?.[cur] || []).includes(shown.key)   // one-time payment, no auto-renewal
 
     useEffect(() => {
         apiFetch('/api/billing/plan').then(r => r.ok ? r.json() : null).then(setMine).catch(() => { })
@@ -65,7 +66,7 @@ export default function Pricing() {
                     <div className="inline-flex rounded-full border border-white/10 bg-white/[0.03] p-1" role="radiogroup" aria-label="Currency">
                         {currencies.map(c => (
                             <button key={c} type="button" role="radio" aria-checked={cur === c} onClick={() => setCurrency(c)}
-                                className={`px-4 py-1.5 rounded-full text-xs font-bold transition-colors ${cur === c ? 'bg-white text-[#0b0b0f]' : 'text-slate-400 hover:text-white'}`}>
+                                className={`px-4 py-1.5 rounded-full text-xs font-bold transition-colors ${cur === c ? 'bg-sky-500 text-white shadow' : 'text-slate-400 hover:text-white'}`}>
                                 {c === 'INR' ? '₹ INR' : c === 'USD' ? '$ USD' : c}
                             </button>
                         ))}
@@ -85,9 +86,8 @@ export default function Pricing() {
                             </button>
                         ))}
                     </div>
+                    {payOnce && <p className="text-xs text-slate-500">Pay once by UPI, card or net banking — no auto-renewal. Renew in Settings when it ends.</p>}
                 </div>
-            ) : currencies.length > 1 && cur === 'INR' && Object.keys(mine?.checkout?.prices?.USD || {}).some(k => k !== 'monthly' && mine.checkout.prices.USD[k]) ? (
-                <p className="text-center text-xs text-slate-500 mb-12 relative z-10">In rupees Pro is billed monthly (UPI Autopay or card). 6-month and yearly plans are available in US dollars.</p>
             ) : <div className="mb-12" />}
 
             {/* 3-tier grid */}
@@ -152,7 +152,7 @@ export default function Pricing() {
                             <p className="text-emerald-400 text-xs font-bold mb-1">India price: {mine.checkout.inrFollowsUsd.discountPct}% lower</p>
                         )}
                         {shown.months > 1
-                            ? <p className="text-emerald-400 text-xs font-bold">Billed as {money(total)} {shown.key === 'yearly' ? 'a year' : 'every 6 months'}{saving > 0 ? ` — save ${saving}%` : ''}</p>
+                            ? <p className="text-emerald-400 text-xs font-bold">{payOnce ? `${money(total)} once for ${shown.key === 'yearly' ? '12' : '6'} months` : `Billed as ${money(total)} ${shown.key === 'yearly' ? 'a year' : 'every 6 months'}`}{saving > 0 ? ` — save ${saving}%` : ''}</p>
                             : <p className="text-slate-500 text-sm">For teams running production.</p>
                         }
                     </div>
@@ -191,7 +191,7 @@ export default function Pricing() {
 
                     {/* Trust signals */}
                     <p className="text-center text-slate-600 text-[11px] mt-3">
-                        ✓ New workspaces get {trialDays} days of Pro free &nbsp;·&nbsp; ✓ {cur === 'INR' ? 'UPI Autopay or card' : 'International card'}, by Cashfree
+                        ✓ New workspaces get {trialDays} days of Pro free &nbsp;·&nbsp; ✓ {cur !== 'INR' ? 'International card' : payOnce ? 'UPI, card or net banking' : 'UPI Autopay or card'}, by Cashfree
                     </p>
                 </div>
 

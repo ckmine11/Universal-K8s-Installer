@@ -53,6 +53,7 @@ export function applyCashfreeSubscription(sub, { users, now = Date.now() }) {
             renewsAt: isoOrNull(sub.next_schedule_date) || (current && prev.renewsAt) || new Date(now + CYCLE_DAYS[cycle] * DAY).toISOString(),
             cashfreeSubscriptionId: id,
             paymentStatus: 'active',
+            ...(prev.paidOrders ? { paidOrders: prev.paidOrders } : {}),   // one-time payments already counted
         }
         const same = current && prev.plan === next.plan && prev.renewsAt === next.renewsAt && prev.paymentStatus === 'active' && !prev.endsAt
         user.subscription = next
@@ -74,7 +75,7 @@ export function applyCashfreeSubscription(sub, { users, now = Date.now() }) {
         const paidUntil = prev.paymentStatus !== 'past_due' && prev.renewsAt && Date.parse(prev.renewsAt) > now ? prev.renewsAt : null
         user.subscription = paidUntil
             ? { ...prev, paymentStatus: 'canceled', endsAt: paidUntil }
-            : { plan: 'FREE', ...PLAN_LIMITS.FREE, provider: 'cashfree', cashfreeSubscriptionId: id, paymentStatus: 'canceled' }
+            : { plan: 'FREE', ...PLAN_LIMITS.FREE, provider: 'cashfree', cashfreeSubscriptionId: id, paymentStatus: 'canceled', ...(prev.paidOrders ? { paidOrders: prev.paidOrders } : {}) }
         return { user, changed: true, message: `subscription ${id} of ${user.username} ${status} → ${paidUntil ? `Pro until ${paidUntil}` : 'Free'}` }
     }
 
@@ -85,3 +86,58 @@ export function applyCashfreeSubscription(sub, { users, now = Date.now() }) {
 export const subscriptionsToCheck = (users) => users
     .filter(u => u.subscription?.cashfreeSubscriptionId && String(u.subscription.plan).toUpperCase() !== 'FREE')
     .map(u => u.subscription.cashfreeSubscriptionId)
+
+// ── One-time payments (6 months / yearly in rupees: a Cashfree order) ──────────
+//
+//   PAID                         Pro for the months paid for, added after any Pro
+//                                still paid for (renewing early loses nothing)
+//   ACTIVE                       not paid yet: no change
+//   EXPIRED, TERMINATED…         never paid: no change
+// The same order applied twice (webhook, return, periodic check) counts once.
+const MONTHS = { halfyearly: 6, yearly: 12 }
+const ORDERS_KEPT = 50
+
+const addMonths = (t, months) => { const d = new Date(t); d.setUTCMonth(d.getUTCMonth() + months); return d.getTime() }
+
+/**
+ * Apply a Cashfree order as Cashfree reports it now. Returns
+ *   { user, changed, message, replaced? } — replaced: a renewing subscription of this
+ *   user that the prepaid period takes over (cancel it at Cashfree)
+ */
+export function applyCashfreeOrder(order, { users, now = Date.now() }) {
+    const id = order?.order_id
+    const status = String(order?.order_status || '').toUpperCase()
+    if (!id) return { changed: false, message: 'no order id' }
+    const user = users.find(u => u.id === order?.order_tags?.kubeez_user)
+    if (!user) return { changed: false, message: `order ${id}: no KubeEZ user ${order?.order_tags?.kubeez_user || '(untagged)'}` }
+    if (status !== 'PAID') return { user, changed: false, message: `order ${id} of ${user.username} is ${status || 'unknown'} — not paid` }
+
+    const prev = user.subscription || {}
+    const paidOrders = prev.paidOrders || []
+    if (paidOrders.includes(id)) return { user, changed: false, message: `order ${id} already counted` }
+
+    const cycle = Object.hasOwn(MONTHS, order.order_tags?.cycle) ? order.order_tags.cycle : 'yearly'
+    const plan = String(order.order_tags?.plan || 'PRO').toUpperCase()
+    // Pro already paid for runs first: a prepaid end date, or a subscription's next charge
+    const paidUntil = Math.max(
+        now,
+        prev.endsAt && String(prev.plan).toUpperCase() !== 'FREE' ? Date.parse(prev.endsAt) || 0 : 0,
+        prev.cashfreeSubscriptionId && prev.paymentStatus === 'active' && prev.renewsAt ? Date.parse(prev.renewsAt) || 0 : 0,
+    )
+    const endsAt = new Date(addMonths(paidUntil, MONTHS[cycle])).toISOString()
+    const replaced = prev.cashfreeSubscriptionId && prev.paymentStatus !== 'canceled' ? prev.cashfreeSubscriptionId : null
+
+    user.subscription = {
+        plan,
+        ...(PLAN_LIMITS[plan] || PLAN_LIMITS.PRO),
+        provider: 'cashfree',
+        prepaid: true,
+        billingCycle: cycle,
+        currency: String(order.order_currency || order.order_tags?.currency || 'INR').toUpperCase(),
+        endsAt,
+        paymentStatus: 'paid',
+        cashfreeOrderId: id,
+        paidOrders: [...paidOrders, id].slice(-ORDERS_KEPT),
+    }
+    return { user, changed: true, replaced, message: `order ${id}: ${user.username} on ${plan} (${cycle}, paid once) until ${endsAt}` }
+}

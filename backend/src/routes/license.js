@@ -49,9 +49,13 @@ router.get('/license/status', requireAuth, async (req, res) => {
                 state.expiresAt = null;
                 state.autoRenew = false;
             } else if (sub.endsAt) {
-                // cancelled: Pro until the end of the period paid for
+                // paid once (6 months / yearly in rupees), or cancelled: Pro until the end of the period paid for
                 state.expiresAt = sub.endsAt;
                 state.autoRenew = false;
+                state.prepaid = !!sub.prepaid;
+                state.billingCycle = sub.billingCycle || null;
+                state.billingProvider = sub.provider || null;
+                state.daysLeft = Math.max(0, Math.ceil((Date.parse(sub.endsAt) - Date.now()) / 864e5));
             } else {
                 state.expiresAt = sub.renewsAt || null; // next billing date (if known)
                 state.autoRenew = true;
