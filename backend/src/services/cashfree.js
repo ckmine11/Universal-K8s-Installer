@@ -9,6 +9,13 @@
 //   CASHFREE_PRO_MONTHLY_USD, CASHFREE_PRO_HALFYEARLY_USD, CASHFREE_PRO_YEARLY_USD   Pro price in US dollars
 //       Set any of them: a currency is offered once it has a price, and a billing
 //       period (monthly, every 6 months, yearly) once that currency has a price for it.
+//   CASHFREE_INR_FROM_USD=true                   the monthly rupee price follows the monthly dollar
+//                                                price and the exchange rate (services/fxRate.js);
+//                                                rupees are then sold monthly only
+//   CASHFREE_INR_DISCOUNT_PCT                    with it: percent off for India (e.g. 20)
+//   CASHFREE_INR_ABOVE_15000=true                allow rupee prices of ₹15,000 or more. Off by default:
+//                                                RBI rules make the customer approve each such charge
+//                                                again (UPI Autopay / card), so renewals would fail
 //   CASHFREE_PAYMENT_METHODS                     mandate methods for rupees (default upi,card);
 //                                                dollars are always card only (international Visa / Mastercard)
 import crypto from 'crypto'
@@ -30,21 +37,56 @@ const price = (v) => {
     return Number.isFinite(n) && n >= 1 ? Math.round(n * 100) / 100 : null
 }
 
-export function cashfreeConfig(env = process.env) {
+// Above this, RBI's e-mandate rules need the customer's approval (OTP / UPI PIN) for every charge
+export const INR_AUTOPAY_LIMIT = 15000
+
+/** A tidy rupee price: to the nearest hundred, ending in 99 (₹3,665 → ₹3,699). */
+export const niceRupees = (n) => n < 150 ? Math.max(1, Math.round(n)) : Math.round(n / 100) * 100 - 1
+
+// 1 USD in rupees, kept up to date by services/fxRate.js (null until known)
+let usdInrRate = null
+export const setUsdInrRate = (r) => { usdInrRate = Number.isFinite(r) && r > 0 ? r : null }
+export const getUsdInrRate = () => usdInrRate
+
+export function cashfreeConfig(env = process.env, { rate = usdInrRate } = {}) {
     const mode = String(env.CASHFREE_ENV || '').toLowerCase() === 'production' ? 'production' : 'sandbox'
     const clientId = env.CASHFREE_CLIENT_ID || ''
     const clientSecret = env.CASHFREE_CLIENT_SECRET || ''
+    const inr = {
+        fromUsd: String(env.CASHFREE_INR_FROM_USD || '').toLowerCase() === 'true',
+        discountPct: Math.min(90, Math.max(0, Number(env.CASHFREE_INR_DISCOUNT_PCT) || 0)),
+        rate,
+        aboveLimit: String(env.CASHFREE_INR_ABOVE_15000 || '').toLowerCase() === 'true',
+    }
     return {
         configured: !!(clientId && clientSecret),
         clientId, clientSecret, mode,
         baseUrl: mode === 'production' ? 'https://api.cashfree.com/pg' : 'https://sandbox.cashfree.com/pg',
         webhookSecret: env.CASHFREE_WEBHOOK_SECRET || clientSecret,
         // prices[currency][cycle]; only currencies with at least one price
-        prices: Object.fromEntries(CURRENCIES
-            .map(cur => [cur, Object.fromEntries(Object.entries(CYCLES).map(([cycle, c]) => [cycle, price(env[`CASHFREE_PRO_${c.env}_${cur}`])]))])
-            .filter(([, p]) => Object.values(p).some(Boolean))),
+        prices: Object.fromEntries(Object.entries(pricesFrom(env, inr)).filter(([, p]) => Object.values(p).some(Boolean))),
+        inr,
         paymentMethods: String(env.CASHFREE_PAYMENT_METHODS || 'upi,card').split(',').map(s => s.trim().toLowerCase()).filter(Boolean),
     }
+}
+
+/** Every price from the settings: fixed, or (rupees, with CASHFREE_INR_FROM_USD) from the dollar price. */
+function pricesFrom(env, inr) {
+    const fixed = Object.fromEntries(CURRENCIES.map(cur =>
+        [cur, Object.fromEntries(Object.entries(CYCLES).map(([cycle, c]) => [cycle, price(env[`CASHFREE_PRO_${c.env}_${cur}`])]))]))
+    if (inr.fromUsd) {
+        // monthly only; until the rate is known, the fixed monthly rupee price (if any)
+        const usd = fixed.USD.monthly
+        fixed.INR = {
+            monthly: usd && inr.rate ? niceRupees(usd * inr.rate * (1 - inr.discountPct / 100)) : fixed.INR.monthly,
+            halfyearly: null,
+            yearly: null,
+        }
+    }
+    if (!inr.aboveLimit) {
+        for (const cycle of Object.keys(CYCLES)) if (fixed.INR[cycle] >= INR_AUTOPAY_LIMIT) fixed.INR[cycle] = null
+    }
+    return fixed
 }
 
 /** What the console may show (no secrets): can people buy, and at what price. */
@@ -58,6 +100,8 @@ export function checkoutOptions(env = process.env) {
         mode: c.mode,
         currencies,                    // e.g. ['INR', 'USD']
         prices: c.prices,              // { INR: { monthly, halfyearly, yearly }, USD: { … } }
+        // the rupee price follows the dollar price (shown to customers: "20% lower in India")
+        inrFollowsUsd: c.inr.fromUsd && c.inr.rate && c.prices.INR?.monthly ? { discountPct: c.inr.discountPct, rate: c.inr.rate } : null,
     }
 }
 
@@ -125,8 +169,7 @@ export function cashfreeClient(config = cashfreeConfig(), fetchImpl = globalThis
         call,
 
         /** Make the Pro plan for this cycle, currency and price once (an existing one is fine). */
-        async ensurePlan(cycle, currency = 'INR') {
-            const amount = config.prices[currency]?.[cycle]
+        async ensurePlan(cycle, currency = 'INR', amount = config.prices[currency]?.[cycle]) {
             if (!CYCLES[cycle] || !amount) throw new CashfreeError(`No ${cycle} ${currency} price is set for Pro`, 400)
             const planId = planIdFor(cycle, amount, currency)
             if (knownPlans.has(planId)) return planId

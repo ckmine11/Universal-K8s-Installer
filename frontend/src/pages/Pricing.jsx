@@ -86,6 +86,8 @@ export default function Pricing() {
                         ))}
                     </div>
                 </div>
+            ) : currencies.length > 1 && cur === 'INR' && Object.keys(mine?.checkout?.prices?.USD || {}).some(k => k !== 'monthly' && mine.checkout.prices.USD[k]) ? (
+                <p className="text-center text-xs text-slate-500 mb-12 relative z-10">In rupees Pro is billed monthly (UPI Autopay or card). 6-month and yearly plans are available in US dollars.</p>
             ) : <div className="mb-12" />}
 
             {/* 3-tier grid */}
@@ -146,6 +148,9 @@ export default function Pricing() {
                                 )}
                             </> : <span className="text-2xl font-black text-white">Contact sales</span>}
                         </div>
+                        {cur === 'INR' && mine?.checkout?.inrFollowsUsd?.discountPct > 0 && (
+                            <p className="text-emerald-400 text-xs font-bold mb-1">India price: {mine.checkout.inrFollowsUsd.discountPct}% lower</p>
+                        )}
                         {shown.months > 1
                             ? <p className="text-emerald-400 text-xs font-bold">Billed as {money(total)} {shown.key === 'yearly' ? 'a year' : 'every 6 months'}{saving > 0 ? ` — save ${saving}%` : ''}</p>
                             : <p className="text-slate-500 text-sm">For teams running production.</p>

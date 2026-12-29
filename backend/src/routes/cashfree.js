@@ -10,6 +10,7 @@ import { requireAuth } from '../middleware/authMiddleware.js'
 import { PLAN_LIMITS } from '../services/plans.js'
 import { cashfreeConfig, cashfreeClient, checkoutOptions, verifyWebhookSignature, normalizePhone, CURRENCIES, cycleOf } from '../services/cashfree.js'
 import { applyCashfreeSubscription, subscriberId, subscriptionsToCheck } from '../services/cashfreeBilling.js'
+import { startFxRefresh } from '../services/fxRate.js'
 
 const router = express.Router()
 const config = cashfreeConfig()
@@ -42,15 +43,17 @@ router.post('/checkout', express.json(), requireAuth, async (req, res) => {
         const owner = authService.getOrgOwner(req.user.orgId) || authService.getUserById(req.user.id)
         if (!owner) return res.status(404).json({ error: 'Workspace owner not found' })
         const cycle = cycleOf(req.body?.cycle)
+        // prices now: the rupee price can follow the exchange rate (services/fxRate.js)
+        const prices = cashfreeConfig().prices
         const wanted = String(req.body?.currency || '').toUpperCase()
         // the currency asked for, else the first one this server sells in
-        const currency = CURRENCIES.includes(wanted) ? wanted : (Object.keys(config.prices)[0] || 'INR')
+        const currency = CURRENCIES.includes(wanted) ? wanted : (Object.keys(prices)[0] || 'INR')
         const sub = owner.subscription || {}
         if (sub.cashfreeSubscriptionId && sub.paymentStatus && sub.paymentStatus !== 'canceled' && String(sub.plan).toUpperCase() !== 'FREE') {
             return res.status(409).json({ error: 'This workspace already has an active subscription.' })
         }
 
-        if (!config.configured || !Object.keys(config.prices).length) {
+        if (!config.configured || !Object.keys(prices).length) {
             // never a free upgrade — unless the mock is switched on outside production
             if (!mockAllowed()) return res.status(503).json({ error: 'Billing is not configured yet. Please contact trenddecoded769@gmail.com to upgrade.' })
             const renewsAt = new Date(Date.now() + ({ monthly: 30, halfyearly: 182, yearly: 365 }[cycle]) * 864e5).toISOString()
@@ -59,8 +62,9 @@ router.post('/checkout', express.json(), requireAuth, async (req, res) => {
             console.log(`[Cashfree mock — CASHFREE_MOCK=true] ${owner.username} upgraded to PRO`)
             return res.json({ mock: true })
         }
-        if (!config.prices[currency]) return res.status(400).json({ error: `Pro is not sold in ${currency} on this server.` })
-        if (!config.prices[currency][cycle]) return res.status(400).json({ error: `Pro is not sold ${cycle === 'halfyearly' ? 'every 6 months' : cycle} in ${currency} on this server.` })
+        if (!prices[currency]) return res.status(400).json({ error: `Pro is not sold in ${currency} on this server.` })
+        const amount = prices[currency][cycle]
+        if (!amount) return res.status(400).json({ error: `Pro is not sold ${cycle === 'halfyearly' ? 'every 6 months' : cycle} in ${currency} on this server.` })
 
         const phone = normalizePhone(req.body?.phone, currency)
         if (!phone) {
@@ -76,7 +80,13 @@ router.post('/checkout', express.json(), requireAuth, async (req, res) => {
         if (Date.now() - last < 15e3) return res.status(429).json({ error: 'A checkout was just started — wait a few seconds and try again.' })
         lastCheckout.set(owner.id, Date.now())
 
-        const planId = await cashfree.ensurePlan(cycle, currency)
+        // never charge a price the customer did not see
+        const seen = Number(req.body?.amount)
+        if (seen && seen !== amount) {
+            return res.status(409).json({ error: 'The price has just been updated. Please check the new price and continue.', priceChanged: true, amount, currency, cycle })
+        }
+
+        const planId = await cashfree.ensurePlan(cycle, currency, amount)
         const subscriptionId = `kz_${String(owner.id).replace(/[^A-Za-z0-9]/g, '').slice(0, 12)}_${Date.now().toString(36)}`
         const created = await cashfree.createSubscription({
             subscriptionId,
@@ -156,6 +166,7 @@ router.post('/webhook', express.raw({ type: '*/*', limit: '1mb' }), async (req, 
  * period is over.
  */
 export function startCashfreeSync({ everyMs = 6 * 3600e3 } = {}) {
+    startFxRefresh()   // the rupee price, when it follows the dollar price
     if (!config.configured) return null
     const run = async () => {
         const now = Date.now()

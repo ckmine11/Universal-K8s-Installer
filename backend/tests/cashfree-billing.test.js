@@ -5,7 +5,8 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import crypto from 'node:crypto'
 import { applyCashfreeSubscription, subscriptionsToCheck } from '../src/services/cashfreeBilling.js'
-import { verifyWebhookSignature, cashfreeConfig, cashfreeClient, checkoutOptions, normalizePhone, planIdFor, paymentMethodsFor, API_VERSION } from '../src/services/cashfree.js'
+import { verifyWebhookSignature, cashfreeConfig, cashfreeClient, checkoutOptions, normalizePhone, planIdFor, paymentMethodsFor, niceRupees, setUsdInrRate, API_VERSION } from '../src/services/cashfree.js'
+import { nextRate, saneRate, fetchUsdInr } from '../src/services/fxRate.js'
 import { effectiveSubscription } from '../src/services/plans.js'
 
 const NOW = Date.parse('2027-01-01T00:00:00Z')
@@ -167,13 +168,15 @@ test('settings: sandbox unless production; prices per currency; webhook key defa
 test('rupees and dollars: each currency with a price is offered; dollars are card only', () => {
     const env = {
         CASHFREE_CLIENT_ID: 'i', CASHFREE_CLIENT_SECRET: 's',
-        CASHFREE_PRO_MONTHLY_INR: '4900', CASHFREE_PRO_HALFYEARLY_INR: '24500', CASHFREE_PRO_YEARLY_INR: '49000',
+        CASHFREE_PRO_MONTHLY_INR: '4900', CASHFREE_PRO_HALFYEARLY_INR: '14000', CASHFREE_PRO_YEARLY_INR: '49000',
         CASHFREE_PRO_MONTHLY_USD: '49', CASHFREE_PRO_HALFYEARLY_USD: '245', CASHFREE_PRO_YEARLY_USD: '490',
     }
-    const c = cashfreeConfig(env)
-    assert.deepEqual(c.prices, { INR: { monthly: 4900, halfyearly: 24500, yearly: 49000 }, USD: { monthly: 49, halfyearly: 245, yearly: 490 } })
+    const c = cashfreeConfig(env, { rate: null })
+    // ₹15,000 or more is not offered (every charge would need the customer's approval)
+    assert.deepEqual(c.prices, { INR: { monthly: 4900, halfyearly: 14000, yearly: null }, USD: { monthly: 49, halfyearly: 245, yearly: 490 } })
+    assert.equal(cashfreeConfig({ ...env, CASHFREE_INR_ABOVE_15000: 'true' }, { rate: null }).prices.INR.yearly, 49000)
     // 0 = not sold that way
-    assert.deepEqual(cashfreeConfig({ ...env, CASHFREE_PRO_HALFYEARLY_USD: '0' }).prices.USD, { monthly: 49, halfyearly: null, yearly: 490 })
+    assert.deepEqual(cashfreeConfig({ ...env, CASHFREE_PRO_HALFYEARLY_USD: '0' }, { rate: null }).prices.USD, { monthly: 49, halfyearly: null, yearly: 490 })
     const o = checkoutOptions(env)
     assert.equal(o.available, true)
     assert.deepEqual(o.currencies, ['INR', 'USD'])
@@ -200,6 +203,54 @@ test('phone numbers: 10-digit Indian mobiles, with or without +91 / 0', () => {
     assert.equal(normalizePhone('1234567890'), null)
     assert.equal(normalizePhone('98765'), null)
     assert.equal(normalizePhone(''), null)
+})
+
+test('rupee price from the dollar price: rate, India discount, tidy …99, monthly only', () => {
+    const env = {
+        CASHFREE_CLIENT_ID: 'i', CASHFREE_CLIENT_SECRET: 's',
+        CASHFREE_INR_FROM_USD: 'true', CASHFREE_INR_DISCOUNT_PCT: '20',
+        CASHFREE_PRO_MONTHLY_INR: '3699', CASHFREE_PRO_YEARLY_INR: '9999',
+        CASHFREE_PRO_MONTHLY_USD: '49', CASHFREE_PRO_YEARLY_USD: '490',
+    }
+    // 49 × 93.5 × 0.8 = 3,665.2 → ₹3,699
+    assert.deepEqual(cashfreeConfig(env, { rate: 93.5 }).prices.INR, { monthly: 3699, halfyearly: null, yearly: null })
+    // 49 × 84 × 0.8 = 3,292.8 → ₹3,299; no discount: 4,116 → ₹4,099
+    assert.equal(cashfreeConfig(env, { rate: 84 }).prices.INR.monthly, 3299)
+    assert.equal(cashfreeConfig({ ...env, CASHFREE_INR_DISCOUNT_PCT: '' }, { rate: 84 }).prices.INR.monthly, 4099)
+    // rate not known yet: the fixed monthly rupee price
+    assert.deepEqual(cashfreeConfig(env, { rate: null }).prices.INR, { monthly: 3699, halfyearly: null, yearly: null })
+    // dollars are untouched
+    assert.equal(cashfreeConfig(env, { rate: 93.5 }).prices.USD.yearly, 490)
+
+    assert.equal(niceRupees(3665.2), 3699)
+    assert.equal(niceRupees(3649), 3599)
+    assert.equal(niceRupees(99.4), 99)
+
+    // what customers are told
+    setUsdInrRate(93.5)
+    try {
+        assert.deepEqual(checkoutOptions(env).inrFollowsUsd, { discountPct: 20, rate: 93.5 })
+        assert.equal(checkoutOptions(env).prices.INR.monthly, 3699)
+        assert.equal(checkoutOptions({ ...env, CASHFREE_INR_FROM_USD: 'false' }).inrFollowsUsd, null)
+    } finally { setUsdInrRate(null) }
+})
+
+test('exchange rate: believable values only; changes only when the market moves more than the threshold', async () => {
+    assert.equal(saneRate(93.456), 93.46)
+    assert.equal(saneRate(0.012), null)          // INR → USD by mistake
+    assert.equal(saneRate(NaN), null)
+    assert.equal(nextRate(null, 93.5), 93.5)       // first rate
+    assert.equal(nextRate(93.5, 95), 93.5)         // +1.6 %: keep
+    assert.equal(nextRate(93.5, 97), 97)           // +3.7 %: change
+    assert.equal(nextRate(93.5, 90), 90)           // −3.7 %: change
+    assert.equal(nextRate(93.5, 95, 1), 95)        // a smaller threshold
+    assert.equal(nextRate(93.5, NaN), 93.5)        // nonsense from the source: keep
+    assert.equal(nextRate(null, 0.01), null)
+
+    const ok = async () => ({ ok: true, json: async () => ({ amount: 1, base: 'USD', date: '2026-12-28', rates: { INR: 93.5 } }) })
+    assert.equal(await fetchUsdInr(ok), 93.5)
+    await assert.rejects(fetchUsdInr(async () => ({ ok: false, status: 503 })), /HTTP 503/)
+    await assert.rejects(fetchUsdInr(async () => ({ ok: true, json: async () => ({ rates: {} }) })), /no believable/)
 })
 
 test('phone numbers for dollar subscriptions: any country, with its code', () => {
@@ -254,12 +305,12 @@ test('API calls: version, keys, plan made once (an existing one is fine), subscr
     assert.equal(usdPlan.plan_intervals, 1)
 
     // every 6 months: MONTH × 6
-    const half = cashfreeClient(cashfreeConfig({ CASHFREE_CLIENT_ID: 'id', CASHFREE_CLIENT_SECRET: 'sec', CASHFREE_PRO_HALFYEARLY_INR: '24500' }), fetchStub)
-    assert.equal(await half.ensurePlan('halfyearly', 'INR'), 'kubeez-pro-halfyearly-24500')
+    const half = cashfreeClient(cashfreeConfig({ CASHFREE_CLIENT_ID: 'id', CASHFREE_CLIENT_SECRET: 'sec', CASHFREE_PRO_HALFYEARLY_INR: '14000' }), fetchStub)
+    assert.equal(await half.ensurePlan('halfyearly', 'INR'), 'kubeez-pro-halfyearly-14000')
     const halfPlan = calls.filter(c => c.url.endsWith('/plans')).at(-1).body
     assert.equal(halfPlan.plan_interval_type, 'MONTH')
     assert.equal(halfPlan.plan_intervals, 6)
-    assert.equal(halfPlan.plan_recurring_amount, 24500)
+    assert.equal(halfPlan.plan_recurring_amount, 14000)
     await usd.createSubscription({ subscriptionId: 'kz_2', planId: 'kubeez-pro-yearly-usd-490', currency: 'USD', customer: { name: 'bob', email: 'b@example.com', phone: '+14155550100' }, returnUrl: 'https://x/settings', tags: { kubeez_user: 'u2' }, firstChargeAt: '2027-01-02T02:00:00.000Z' })
     assert.deepEqual(calls.at(-1).body.authorization_details.payment_methods, ['card'])
 

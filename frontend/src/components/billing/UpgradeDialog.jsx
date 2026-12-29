@@ -59,11 +59,10 @@ export default function UpgradeDialog({ onClose, onUpgraded, initialCycle = 'mon
     const [error, setError] = useState(null)
     const backdrop = useBackdropClose(onClose, { keepOpen: () => busy || !!phone })
 
-    useEffect(() => {
-        apiFetch('/api/cashfree/options').then(r => r.ok ? r.json() : null).then(o => {
-            setOptions(o || { available: false, prices: {}, currencies: [] })
-        }).catch(() => setOptions({ available: false, prices: {}, currencies: [] }))
-    }, [])
+    const loadOptions = () => apiFetch('/api/cashfree/options').then(r => r.ok ? r.json() : null).then(o => {
+        setOptions(o || { available: false, prices: {}, currencies: [] })
+    }).catch(() => setOptions({ available: false, prices: {}, currencies: [] }))
+    useEffect(() => { loadOptions() }, [])
 
     const currencies = options?.currencies || []
     const cur = currencies.includes(currency) ? currency : defaultCurrency(currencies)
@@ -77,8 +76,10 @@ export default function UpgradeDialog({ onClose, onUpgraded, initialCycle = 'mon
     const start = async () => {
         setBusy(true); setError(null)
         try {
-            const r = await apiFetch('/api/cashfree/checkout', { method: 'POST', body: JSON.stringify({ cycle: cyc, currency: cur, phone }) })
+            const r = await apiFetch('/api/cashfree/checkout', { method: 'POST', body: JSON.stringify({ cycle: cyc, currency: cur, phone, amount }) })
             const j = await r.json().catch(() => ({}))
+            // the rupee price moved with the exchange rate: show the new one, the customer decides
+            if (r.status === 409 && j.priceChanged) { await loadOptions(); throw new Error(`${j.error} New price: ${formatPrice(j.amount, j.currency)}.`) }
             if (!r.ok) throw new Error(j.error || 'Could not start the checkout')
             if (j.mock) { onUpgraded?.(); onClose(); return }
             const Cashfree = await loadCashfree()
@@ -139,6 +140,13 @@ export default function UpgradeDialog({ onClose, onUpgraded, initialCycle = 'mon
                             ) : amount ? (
                                 <div className="text-white font-bold text-2xl">{money(amount)}<span className="text-slate-500 text-sm font-medium"> /{perLabel(cyc)}</span></div>
                             ) : null}
+
+                            {cur === 'INR' && options.inrFollowsUsd?.discountPct > 0 && (
+                                <p className="text-[11px] text-emerald-300/90">India price — {options.inrFollowsUsd.discountPct}% lower than the international price.</p>
+                            )}
+                            {cur === 'INR' && cycles.length === 1 && currencies.includes('USD') && CYCLES.some(c => c.key !== 'monthly' && options.prices?.USD?.[c.key]) && (
+                                <p className="text-[11px] text-slate-500">In rupees Pro is billed monthly, so UPI Autopay can renew it without asking you each time. 6-month and yearly plans are in US dollars.</p>
+                            )}
 
                             <label className="block">
                                 <span className="block text-[11px] font-bold uppercase tracking-wider text-slate-400 mb-1.5">Mobile number</span>
