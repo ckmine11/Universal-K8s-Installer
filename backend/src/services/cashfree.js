@@ -5,18 +5,25 @@
 //   CASHFREE_CLIENT_ID, CASHFREE_CLIENT_SECRET   API keys (Dashboard → Developers → API keys)
 //   CASHFREE_ENV                                 sandbox (default) or production
 //   CASHFREE_WEBHOOK_SECRET                      key that signs webhooks (default: the client secret)
-//   CASHFREE_PRO_MONTHLY_INR, CASHFREE_PRO_YEARLY_INR   Pro price in rupees
-//   CASHFREE_PRO_MONTHLY_USD, CASHFREE_PRO_YEARLY_USD   Pro price in US dollars
-//       Set any of the four: a currency is offered once it has a price, and a
-//       cycle (monthly or yearly) once that currency has a price for it.
+//   CASHFREE_PRO_MONTHLY_INR, CASHFREE_PRO_HALFYEARLY_INR, CASHFREE_PRO_YEARLY_INR   Pro price in rupees
+//   CASHFREE_PRO_MONTHLY_USD, CASHFREE_PRO_HALFYEARLY_USD, CASHFREE_PRO_YEARLY_USD   Pro price in US dollars
+//       Set any of them: a currency is offered once it has a price, and a billing
+//       period (monthly, every 6 months, yearly) once that currency has a price for it.
 //   CASHFREE_PAYMENT_METHODS                     mandate methods for rupees (default upi,card);
 //                                                dollars are always card only (international Visa / Mastercard)
 import crypto from 'crypto'
 
 // Sandbox and production must use the same version — payloads differ between versions
 export const API_VERSION = '2026-01-01'
-const CYCLES = { monthly: 'MONTH', yearly: 'YEAR' }
+// billing period → Cashfree's interval (plan_interval_type × plan_intervals) and its env name
+export const CYCLES = {
+    monthly: { type: 'MONTH', intervals: 1, env: 'MONTHLY' },
+    halfyearly: { type: 'MONTH', intervals: 6, env: 'HALFYEARLY' },
+    yearly: { type: 'YEAR', intervals: 1, env: 'YEARLY' },
+}
 export const CURRENCIES = ['INR', 'USD']
+/** A billing period from a request, or monthly. */
+export const cycleOf = (v) => Object.hasOwn(CYCLES, v) ? v : 'monthly'
 
 const price = (v) => {
     const n = Number(v)
@@ -33,10 +40,9 @@ export function cashfreeConfig(env = process.env) {
         baseUrl: mode === 'production' ? 'https://api.cashfree.com/pg' : 'https://sandbox.cashfree.com/pg',
         webhookSecret: env.CASHFREE_WEBHOOK_SECRET || clientSecret,
         // prices[currency][cycle]; only currencies with at least one price
-        prices: Object.fromEntries(CURRENCIES.map(cur => [cur, {
-            monthly: price(env[`CASHFREE_PRO_MONTHLY_${cur}`]),
-            yearly: price(env[`CASHFREE_PRO_YEARLY_${cur}`]),
-        }]).filter(([, p]) => p.monthly || p.yearly)),
+        prices: Object.fromEntries(CURRENCIES
+            .map(cur => [cur, Object.fromEntries(Object.entries(CYCLES).map(([cycle, c]) => [cycle, price(env[`CASHFREE_PRO_${c.env}_${cur}`])]))])
+            .filter(([, p]) => Object.values(p).some(Boolean))),
         paymentMethods: String(env.CASHFREE_PAYMENT_METHODS || 'upi,card').split(',').map(s => s.trim().toLowerCase()).filter(Boolean),
     }
 }
@@ -51,7 +57,7 @@ export function checkoutOptions(env = process.env) {
         available: (c.configured && currencies.length > 0) || mock,
         mode: c.mode,
         currencies,                    // e.g. ['INR', 'USD']
-        prices: c.prices,              // { INR: { monthly, yearly }, USD: { monthly, yearly } }
+        prices: c.prices,              // { INR: { monthly, halfyearly, yearly }, USD: { … } }
     }
 }
 
@@ -132,8 +138,8 @@ export function cashfreeClient(config = cashfreeConfig(), fetchImpl = globalThis
                     plan_currency: currency,
                     plan_recurring_amount: amount,
                     plan_max_amount: amount,
-                    plan_intervals: 1,
-                    plan_interval_type: CYCLES[cycle],
+                    plan_intervals: CYCLES[cycle].intervals,
+                    plan_interval_type: CYCLES[cycle].type,
                 })
             } catch (e) {
                 // already made by an earlier start (or another server): use it

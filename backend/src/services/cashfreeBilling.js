@@ -14,7 +14,7 @@ const PENDING = new Set(['INITIALIZED', 'BANK_APPROVAL_PENDING'])
 const GRACE = new Set(['ON_HOLD'])
 const ENDED = new Set(['CANCELLED', 'CUSTOMER_CANCELLED', 'PAUSED', 'CUSTOMER_PAUSED', 'COMPLETED', 'EXPIRED', 'LINK_EXPIRED', 'CARD_EXPIRED'])
 const DAY = 864e5
-const CYCLE_DAYS = { monthly: 30, yearly: 365 }
+const CYCLE_DAYS = { monthly: 30, halfyearly: 182, yearly: 365 }
 
 const isoOrNull = (v) => { const t = v ? Date.parse(v) : NaN; return Number.isFinite(t) ? new Date(t).toISOString() : null }
 
@@ -36,7 +36,7 @@ export function applyCashfreeSubscription(sub, { users, now = Date.now() }) {
 
     const prev = user.subscription || {}
     const current = prev.cashfreeSubscriptionId === id
-    const cycle = sub.subscription_tags?.cycle === 'yearly' ? 'yearly' : 'monthly'
+    const cycle = Object.hasOwn(CYCLE_DAYS, sub.subscription_tags?.cycle) ? sub.subscription_tags.cycle : 'monthly'
     const currency = String(sub.subscription_tags?.currency || sub.plan_details?.plan_currency || 'INR').toUpperCase()
 
     if (PENDING.has(status)) return { user, changed: false, message: `subscription ${id} of ${user.username} is ${status} — waiting` }

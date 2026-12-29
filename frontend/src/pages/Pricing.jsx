@@ -2,29 +2,30 @@ import { useState, useEffect } from 'react'
 import { BorderBeam } from '@/components/lightswind/border-beam'
 import { CheckCircle2, Zap, Shield, ArrowRight, X, Loader2, Mail, ChevronDown, Lock, Sparkles } from 'lucide-react'
 import { apiFetch } from '../context/AuthContext'
-import UpgradeDialog, { formatPrice, defaultCurrency } from '../components/billing/UpgradeDialog'
+import UpgradeDialog, { formatPrice, defaultCurrency, CYCLES, savingPct } from '../components/billing/UpgradeDialog'
 
 // Plans, and what THIS workspace can use: GET /api/billing/plan lists every
 // feature and paid capability as included or not (the same checks the server
 // enforces), with the limits, the usage and the Pro trial.
 export default function Pricing() {
-    const [annual, setAnnual]   = useState(false)
+    const [period, setPeriod]   = useState('monthly')
     const [upgrade, setUpgrade] = useState(null)   // the billing period the Upgrade dialog opens with
     const [mine, setMine] = useState(null)
     const [currency, setCurrency] = useState(null)
     const loading = false
 
-    // Pro's price comes from the server (Cashfree: CASHFREE_PRO_MONTHLY_INR / _YEARLY_INR,
-    // CASHFREE_PRO_MONTHLY_USD / _YEARLY_USD) — in rupees, dollars or both
+    // Pro's price comes from the server (Cashfree: CASHFREE_PRO_{MONTHLY,HALFYEARLY,YEARLY}_{INR,USD})
+    // — in rupees, dollars or both; monthly, every 6 months, yearly
     const currencies = mine?.checkout?.currencies || []
     const cur = currencies.includes(currency) ? currency : defaultCurrency(currencies)
     const money = (n) => formatPrice(n, cur)
     const prices = mine?.checkout?.prices?.[cur] || {}
     const monthly = prices.monthly || null
-    const yearly = prices.yearly || null
-    const showAnnual = !!yearly && (annual || !monthly)
-    const price = showAnnual ? yearly / 12 : monthly
-    const yearlySaving = monthly && yearly ? monthly * 12 - yearly : 0
+    const periods = CYCLES.filter(c => prices[c.key])
+    const shown = periods.find(c => c.key === period) || periods[0] || CYCLES[0]
+    const total = prices[shown.key] || null          // what one billing period costs
+    const price = total ? total / shown.months : null  // per month
+    const saving = savingPct(prices, shown.key)
 
     useEffect(() => {
         apiFetch('/api/billing/plan').then(r => r.ok ? r.json() : null).then(setMine).catch(() => { })
@@ -38,7 +39,7 @@ export default function Pricing() {
     const isPaidPro = plan === 'PRO' && !trial
     const trialDays = mine?.trialDays ?? 14
 
-    const handleUpgrade = () => setUpgrade(showAnnual || !monthly ? 'yearly' : 'monthly')
+    const handleUpgrade = () => setUpgrade(shown.key)
 
     return (
         <div className="pb-16 overflow-x-clip">
@@ -72,30 +73,20 @@ export default function Pricing() {
                 </div>
             )}
 
-            {/* Annual / Monthly Toggle — only when Pro is sold both ways in this currency */}
-            {yearly && monthly ? <div className="flex items-center justify-center gap-4 mb-12 relative z-10">
-                <span className={`text-sm font-bold transition-colors ${!annual ? 'text-white' : 'text-slate-500'}`}>
-                    Monthly
-                </span>
-                <button
-                    onClick={() => setAnnual(v => !v)}
-                    className="relative w-14 h-7 rounded-full transition-colors duration-300 focus:outline-none"
-                    style={{ background: annual ? 'rgb(245 158 11)' : 'rgba(255,255,255,0.1)' }}
-                    aria-label={annual ? 'Show monthly prices' : 'Show annual prices'}
-                >
-                    <span
-                        className={`absolute top-1 w-5 h-5 bg-white rounded-full shadow transition-all duration-300 ${annual ? 'left-8' : 'left-1'}`}
-                    />
-                </button>
-                <span className={`text-sm font-bold transition-colors ${annual ? 'text-white' : 'text-slate-500'}`}>
-                    Annual
-                </span>
-                {annual && yearlySaving > 0 && (
-                    <span className="px-2.5 py-1 bg-emerald-500/20 border border-emerald-500/30 text-emerald-400 text-[10px] font-black uppercase tracking-widest rounded-full">
-                        Save {money(yearlySaving)}/yr
-                    </span>
-                )}
-            </div> : <div className="mb-12" />}
+            {/* Billing period — when Pro is sold more than one way in this currency */}
+            {periods.length > 1 ? (
+                <div className="flex flex-col items-center gap-2 mb-12 relative z-10">
+                    <div className="inline-flex rounded-full border border-white/10 bg-white/[0.03] p-1" role="radiogroup" aria-label="Billing period">
+                        {periods.map(c => (
+                            <button key={c.key} type="button" role="radio" aria-checked={shown.key === c.key} onClick={() => setPeriod(c.key)}
+                                className={`px-4 py-1.5 rounded-full text-xs font-bold transition-colors ${shown.key === c.key ? 'bg-amber-500 text-[#0b0b0f]' : 'text-slate-400 hover:text-white'}`}>
+                                {c.label}
+                                {savingPct(prices, c.key) > 0 && <span className={`ml-1.5 ${shown.key === c.key ? 'text-[#0b0b0f]/70' : 'text-emerald-400'}`}>−{savingPct(prices, c.key)}%</span>}
+                            </button>
+                        ))}
+                    </div>
+                </div>
+            ) : <div className="mb-12" />}
 
             {/* 3-tier grid */}
             <div className="max-w-6xl mx-auto grid grid-cols-1 md:grid-cols-3 gap-6 relative z-10 items-start">
@@ -150,13 +141,13 @@ export default function Pricing() {
                             {price ? <>
                                 <span className="text-4xl font-black text-white">{money(cur === 'INR' ? Math.round(price) : Math.round(price * 100) / 100)}</span>
                                 <span className="text-slate-500 text-sm">/month</span>
-                                {showAnnual && monthly && (
+                                {shown.months > 1 && monthly && (
                                     <span className="text-slate-500 text-xs line-through ml-1">{money(monthly)}</span>
                                 )}
                             </> : <span className="text-2xl font-black text-white">Contact sales</span>}
                         </div>
-                        {showAnnual
-                            ? <p className="text-emerald-400 text-xs font-bold">Billed as {money(yearly)}/year</p>
+                        {shown.months > 1
+                            ? <p className="text-emerald-400 text-xs font-bold">Billed as {money(total)} {shown.key === 'yearly' ? 'a year' : 'every 6 months'}{saving > 0 ? ` — save ${saving}%` : ''}</p>
                             : <p className="text-slate-500 text-sm">For teams running production.</p>
                         }
                     </div>

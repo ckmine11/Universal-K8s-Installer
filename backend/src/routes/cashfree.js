@@ -8,7 +8,7 @@ import express from 'express'
 import { authService } from '../services/authService.js'
 import { requireAuth } from '../middleware/authMiddleware.js'
 import { PLAN_LIMITS } from '../services/plans.js'
-import { cashfreeConfig, cashfreeClient, checkoutOptions, verifyWebhookSignature, normalizePhone, CURRENCIES } from '../services/cashfree.js'
+import { cashfreeConfig, cashfreeClient, checkoutOptions, verifyWebhookSignature, normalizePhone, CURRENCIES, cycleOf } from '../services/cashfree.js'
 import { applyCashfreeSubscription, subscriberId, subscriptionsToCheck } from '../services/cashfreeBilling.js'
 
 const router = express.Router()
@@ -41,7 +41,7 @@ router.post('/checkout', express.json(), requireAuth, async (req, res) => {
         if (!isAdmin(req.user)) return res.status(403).json({ error: 'Only a workspace admin can change the plan.' })
         const owner = authService.getOrgOwner(req.user.orgId) || authService.getUserById(req.user.id)
         if (!owner) return res.status(404).json({ error: 'Workspace owner not found' })
-        const cycle = req.body?.cycle === 'yearly' ? 'yearly' : 'monthly'
+        const cycle = cycleOf(req.body?.cycle)
         const wanted = String(req.body?.currency || '').toUpperCase()
         // the currency asked for, else the first one this server sells in
         const currency = CURRENCIES.includes(wanted) ? wanted : (Object.keys(config.prices)[0] || 'INR')
@@ -53,14 +53,14 @@ router.post('/checkout', express.json(), requireAuth, async (req, res) => {
         if (!config.configured || !Object.keys(config.prices).length) {
             // never a free upgrade — unless the mock is switched on outside production
             if (!mockAllowed()) return res.status(503).json({ error: 'Billing is not configured yet. Please contact trenddecoded769@gmail.com to upgrade.' })
-            const renewsAt = new Date(Date.now() + (cycle === 'yearly' ? 365 : 30) * 864e5).toISOString()
+            const renewsAt = new Date(Date.now() + ({ monthly: 30, halfyearly: 182, yearly: 365 }[cycle]) * 864e5).toISOString()
             owner.subscription = { plan: 'PRO', ...PLAN_LIMITS.PRO, provider: 'mock', billingCycle: cycle, currency, renewsAt, paymentStatus: 'active' }
             authService.saveUsers()
             console.log(`[Cashfree mock — CASHFREE_MOCK=true] ${owner.username} upgraded to PRO`)
             return res.json({ mock: true })
         }
         if (!config.prices[currency]) return res.status(400).json({ error: `Pro is not sold in ${currency} on this server.` })
-        if (!config.prices[currency][cycle]) return res.status(400).json({ error: `Pro is not sold ${cycle} in ${currency} on this server.` })
+        if (!config.prices[currency][cycle]) return res.status(400).json({ error: `Pro is not sold ${cycle === 'halfyearly' ? 'every 6 months' : cycle} in ${currency} on this server.` })
 
         const phone = normalizePhone(req.body?.phone, currency)
         if (!phone) {

@@ -36,6 +36,18 @@ export function defaultCurrency(currencies = []) {
 
 const CURRENCY_LABEL = { INR: '₹ Rupees', USD: '$ US dollars' }
 
+// billing periods, in the order shown; months: for the saving against paying monthly
+export const CYCLES = [
+    { key: 'monthly', label: 'Monthly', per: 'month', months: 1 },
+    { key: 'halfyearly', label: '6 months', per: '6 months', months: 6 },
+    { key: 'yearly', label: 'Yearly', per: 'year', months: 12 },
+]
+/** Percent saved against paying monthly for the same months, or 0. */
+export const savingPct = (prices, c) => {
+    const months = CYCLES.find(x => x.key === c)?.months || 1
+    return months > 1 && prices.monthly && prices[c] < prices.monthly * months ? Math.round((1 - prices[c] / (prices.monthly * months)) * 100) : 0
+}
+
 const inputCls = 'w-full bg-black/40 border border-white/10 rounded-xl px-3 py-2.5 text-sm text-white focus:outline-none focus:border-sky-500/50'
 
 export default function UpgradeDialog({ onClose, onUpgraded, initialCycle = 'monthly', initialCurrency = null }) {
@@ -56,11 +68,11 @@ export default function UpgradeDialog({ onClose, onUpgraded, initialCycle = 'mon
     const currencies = options?.currencies || []
     const cur = currencies.includes(currency) ? currency : defaultCurrency(currencies)
     const prices = options?.prices?.[cur] || {}
-    const cycles = ['monthly', 'yearly'].filter(c => prices[c])
-    const cyc = prices[cycle] ? cycle : (cycles[0] || 'monthly')
+    const cycles = CYCLES.filter(c => prices[c.key])
+    const cyc = prices[cycle] ? cycle : (cycles[0]?.key || 'monthly')
     const amount = prices[cyc]
     const money = (n) => formatPrice(n, cur)
-    const perLabel = (c) => c === 'monthly' ? 'month' : 'year'
+    const perLabel = (c) => CYCLES.find(x => x.key === c)?.per || 'month'
 
     const start = async () => {
         setBusy(true); setError(null)
@@ -111,17 +123,16 @@ export default function UpgradeDialog({ onClose, onUpgraded, initialCycle = 'mon
                             )}
 
                             {cycles.length > 1 ? (
-                                <div className="grid grid-cols-2 gap-2" role="radiogroup" aria-label="Billing period">
-                                    {cycles.map(c => (
+                                <div className={`grid gap-2 ${cycles.length > 2 ? 'grid-cols-3' : 'grid-cols-2'}`} role="radiogroup" aria-label="Billing period">
+                                    {cycles.map(({ key: c, label }) => (
                                         <button key={c} type="button" role="radio" aria-checked={cyc === c} onClick={() => setCycle(c)}
                                             className={`rounded-xl border px-3 py-2.5 text-left transition-colors ${cyc === c ? 'border-sky-400/60 bg-sky-500/10' : 'border-white/10 bg-white/[0.03] hover:border-white/20'}`}>
-                                            <div className="text-[10px] font-black uppercase tracking-widest text-slate-400">
-                                                {c === 'monthly' ? 'Monthly' : 'Yearly'}
-                                                {c === 'yearly' && prices.monthly && prices.yearly < prices.monthly * 12 && (
-                                                    <span className="ml-1.5 text-emerald-400">save {Math.round((1 - prices.yearly / (prices.monthly * 12)) * 100)}%</span>
-                                                )}
+                                            <div className="text-[10px] font-black uppercase tracking-widest text-slate-400">{label}</div>
+                                            <div className="text-white font-bold">{money(prices[c])}</div>
+                                            <div className="text-[11px] text-slate-500">
+                                                /{perLabel(c)}
+                                                {savingPct(prices, c) > 0 && <span className="ml-1 text-emerald-400 font-semibold">save {savingPct(prices, c)}%</span>}
                                             </div>
-                                            <div className="text-white font-bold">{money(prices[c])}<span className="text-slate-500 text-xs font-medium">/{perLabel(c)}</span></div>
                                         </button>
                                     ))}
                                 </div>

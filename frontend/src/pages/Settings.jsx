@@ -797,7 +797,7 @@ export default function Settings() {
                                                         <span className="font-bold text-emerald-400 tracking-wide text-xs">
                                                             {licenseStatus.expiresAt
                                                                 ? `Renews ${new Date(licenseStatus.expiresAt).toLocaleDateString(undefined, { year: 'numeric', month: 'long', day: 'numeric' })}`
-                                                                : `Auto-renews ${licenseStatus.billingCycle || 'monthly'}`}
+                                                                : `Auto-renews ${licenseStatus.billingCycle === 'halfyearly' ? 'every 6 months' : licenseStatus.billingCycle || 'monthly'}`}
                                                         </span>
                                                     </div>
                                                 ) : licenseStatus.expiresAt ? (

@@ -113,6 +113,16 @@ test('yearly subscriptions; ACTIVE without a next date → a cycle from now', ()
     assert.equal(users[0].subscription.renewsAt, new Date(NOW + 365 * 864e5).toISOString())
 })
 
+test('6-month subscriptions keep their period; an unknown period counts as monthly', () => {
+    const users = [owner()]
+    apply(sub('ACTIVE', { next_schedule_date: null, subscription_tags: { kubeez_user: 'u1', plan: 'PRO', cycle: 'halfyearly' } }), users)
+    assert.equal(users[0].subscription.billingCycle, 'halfyearly')
+    assert.equal(users[0].subscription.renewsAt, new Date(NOW + 182 * 864e5).toISOString())
+    const other = [owner()]
+    apply(sub('ACTIVE', { subscription_tags: { kubeez_user: 'u1', plan: 'PRO', cycle: 'constructor' } }), other)
+    assert.equal(other[0].subscription.billingCycle, 'monthly')
+})
+
 test('the currency is kept with the plan: rupees by default, dollars from the checkout tags', () => {
     const users = [owner()]
     apply(sub('ACTIVE'), users)
@@ -145,7 +155,7 @@ test('settings: sandbox unless production; prices per currency; webhook key defa
     assert.equal(c.configured, true)
     assert.equal(c.mode, 'sandbox')
     assert.equal(c.baseUrl, 'https://sandbox.cashfree.com/pg')
-    assert.deepEqual(c.prices, { INR: { monthly: 3999, yearly: null } })
+    assert.deepEqual(c.prices, { INR: { monthly: 3999, halfyearly: null, yearly: null } })
     assert.equal(c.webhookSecret, 's')
     assert.deepEqual(c.paymentMethods, ['upi', 'card'])
     assert.equal(cashfreeConfig({ CASHFREE_ENV: 'PRODUCTION' }).baseUrl, 'https://api.cashfree.com/pg')
@@ -155,9 +165,15 @@ test('settings: sandbox unless production; prices per currency; webhook key defa
 })
 
 test('rupees and dollars: each currency with a price is offered; dollars are card only', () => {
-    const env = { CASHFREE_CLIENT_ID: 'i', CASHFREE_CLIENT_SECRET: 's', CASHFREE_PRO_MONTHLY_INR: '3999', CASHFREE_PRO_YEARLY_INR: '39990', CASHFREE_PRO_MONTHLY_USD: '49', CASHFREE_PRO_YEARLY_USD: '490' }
+    const env = {
+        CASHFREE_CLIENT_ID: 'i', CASHFREE_CLIENT_SECRET: 's',
+        CASHFREE_PRO_MONTHLY_INR: '4900', CASHFREE_PRO_HALFYEARLY_INR: '24500', CASHFREE_PRO_YEARLY_INR: '49000',
+        CASHFREE_PRO_MONTHLY_USD: '49', CASHFREE_PRO_HALFYEARLY_USD: '245', CASHFREE_PRO_YEARLY_USD: '490',
+    }
     const c = cashfreeConfig(env)
-    assert.deepEqual(c.prices, { INR: { monthly: 3999, yearly: 39990 }, USD: { monthly: 49, yearly: 490 } })
+    assert.deepEqual(c.prices, { INR: { monthly: 4900, halfyearly: 24500, yearly: 49000 }, USD: { monthly: 49, halfyearly: 245, yearly: 490 } })
+    // 0 = not sold that way
+    assert.deepEqual(cashfreeConfig({ ...env, CASHFREE_PRO_HALFYEARLY_USD: '0' }).prices.USD, { monthly: 49, halfyearly: null, yearly: 490 })
     const o = checkoutOptions(env)
     assert.equal(o.available, true)
     assert.deepEqual(o.currencies, ['INR', 'USD'])
@@ -235,6 +251,15 @@ test('API calls: version, keys, plan made once (an existing one is fine), subscr
     assert.equal(usdPlan.plan_currency, 'USD')
     assert.equal(usdPlan.plan_recurring_amount, 490)
     assert.equal(usdPlan.plan_interval_type, 'YEAR')
+    assert.equal(usdPlan.plan_intervals, 1)
+
+    // every 6 months: MONTH × 6
+    const half = cashfreeClient(cashfreeConfig({ CASHFREE_CLIENT_ID: 'id', CASHFREE_CLIENT_SECRET: 'sec', CASHFREE_PRO_HALFYEARLY_INR: '24500' }), fetchStub)
+    assert.equal(await half.ensurePlan('halfyearly', 'INR'), 'kubeez-pro-halfyearly-24500')
+    const halfPlan = calls.filter(c => c.url.endsWith('/plans')).at(-1).body
+    assert.equal(halfPlan.plan_interval_type, 'MONTH')
+    assert.equal(halfPlan.plan_intervals, 6)
+    assert.equal(halfPlan.plan_recurring_amount, 24500)
     await usd.createSubscription({ subscriptionId: 'kz_2', planId: 'kubeez-pro-yearly-usd-490', currency: 'USD', customer: { name: 'bob', email: 'b@example.com', phone: '+14155550100' }, returnUrl: 'https://x/settings', tags: { kubeez_user: 'u2' }, firstChargeAt: '2027-01-02T02:00:00.000Z' })
     assert.deepEqual(calls.at(-1).body.authorization_details.payment_methods, ['card'])
 
