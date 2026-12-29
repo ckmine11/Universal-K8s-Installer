@@ -47,7 +47,7 @@ router.get('/plan', requireAuth, async (req, res) => {
             features: features.view(orgId, req.user.role).filter(f => f.available).map(({ key, label, group, description, plan: needs, on, included }) => ({ key, label, group, description, plan: needs, on, included })),
             capabilities: PLAN_CAPABILITIES.map(c => ({ ...c, plan: 'pro', on: true, included: paid })),
             limitsByPlan: PLAN_LIMITS, trialDays: TRIAL_DAYS,
-            // buying Pro: Cashfree, prices in rupees (routes/cashfree.js)
+            // buying Pro: Cashfree, prices in rupees and/or dollars (routes/cashfree.js)
             checkout: licenseService.getMode() === 'saas' ? checkoutOptions() : null,
         })
     } catch (e) {

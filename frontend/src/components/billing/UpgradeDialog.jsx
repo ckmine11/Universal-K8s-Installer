@@ -5,7 +5,8 @@ import { apiFetch } from '../../context/AuthContext'
 import useBackdropClose from '../ui/useBackdropClose'
 
 // Buying Pro with Cashfree Subscriptions: the customer approves a mandate
-// (UPI Autopay or card) on Cashfree's page once; Cashfree then charges every
+// (UPI Autopay or card in rupees, an international card in dollars) on
+// Cashfree's page once; Cashfree then charges every
 // month or year by itself. Back from Cashfree, Settings confirms the
 // subscription with the server (?cf_sub=…, see useCashfreeReturn).
 const SDK = 'https://sdk.cashfree.com/js/v3/cashfree.js'
@@ -22,13 +23,25 @@ function loadCashfree() {
     return loading
 }
 
-export const formatInr = (n) => new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: n % 1 ? 2 : 0 }).format(n)
+export const formatPrice = (n, currency = 'INR') =>
+    new Intl.NumberFormat(currency === 'INR' ? 'en-IN' : 'en-US', { style: 'currency', currency, maximumFractionDigits: n % 1 ? 2 : 0 }).format(n)
+
+/** Rupees for visitors in India, dollars elsewhere — of the currencies this server sells in. */
+export function defaultCurrency(currencies = []) {
+    if (currencies.length < 2) return currencies[0] || 'INR'
+    let inIndia = false
+    try { inIndia = /^Asia\/(Kolkata|Calcutta)$/.test(Intl.DateTimeFormat().resolvedOptions().timeZone) } catch { }
+    return inIndia && currencies.includes('INR') ? 'INR' : currencies.includes('USD') ? 'USD' : currencies[0]
+}
+
+const CURRENCY_LABEL = { INR: '₹ Rupees', USD: '$ US dollars' }
 
 const inputCls = 'w-full bg-black/40 border border-white/10 rounded-xl px-3 py-2.5 text-sm text-white focus:outline-none focus:border-sky-500/50'
 
-export default function UpgradeDialog({ onClose, onUpgraded, initialCycle = 'monthly' }) {
+export default function UpgradeDialog({ onClose, onUpgraded, initialCycle = 'monthly', initialCurrency = null }) {
     const [options, setOptions] = useState(null)
     const [cycle, setCycle] = useState(initialCycle)
+    const [currency, setCurrency] = useState(initialCurrency)
     const [phone, setPhone] = useState('')
     const [busy, setBusy] = useState(false)
     const [error, setError] = useState(null)
@@ -36,18 +49,23 @@ export default function UpgradeDialog({ onClose, onUpgraded, initialCycle = 'mon
 
     useEffect(() => {
         apiFetch('/api/cashfree/options').then(r => r.ok ? r.json() : null).then(o => {
-            setOptions(o || { available: false, prices: {} })
-            if (o && !o.prices?.yearly) setCycle('monthly')
-        }).catch(() => setOptions({ available: false, prices: {} }))
+            setOptions(o || { available: false, prices: {}, currencies: [] })
+        }).catch(() => setOptions({ available: false, prices: {}, currencies: [] }))
     }, [])
 
-    const prices = options?.prices || {}
-    const amount = prices[cycle]
+    const currencies = options?.currencies || []
+    const cur = currencies.includes(currency) ? currency : defaultCurrency(currencies)
+    const prices = options?.prices?.[cur] || {}
+    const cycles = ['monthly', 'yearly'].filter(c => prices[c])
+    const cyc = prices[cycle] ? cycle : (cycles[0] || 'monthly')
+    const amount = prices[cyc]
+    const money = (n) => formatPrice(n, cur)
+    const perLabel = (c) => c === 'monthly' ? 'month' : 'year'
 
     const start = async () => {
         setBusy(true); setError(null)
         try {
-            const r = await apiFetch('/api/cashfree/checkout', { method: 'POST', body: JSON.stringify({ cycle, phone }) })
+            const r = await apiFetch('/api/cashfree/checkout', { method: 'POST', body: JSON.stringify({ cycle: cyc, currency: cur, phone }) })
             const j = await r.json().catch(() => ({}))
             if (!r.ok) throw new Error(j.error || 'Could not start the checkout')
             if (j.mock) { onUpgraded?.(); onClose(); return }
@@ -69,7 +87,7 @@ export default function UpgradeDialog({ onClose, onUpgraded, initialCycle = 'mon
                     <Zap className="w-5 h-5 text-sky-300 mt-0.5" />
                     <div className="flex-1">
                         <h3 className="text-white font-black">Upgrade to Pro</h3>
-                        <p className="text-xs text-slate-400 mt-0.5">Approve automatic payments once with UPI Autopay or a card. Cancel any time — Pro stays until the end of the period you paid for.</p>
+                        <p className="text-xs text-slate-400 mt-0.5">Approve automatic payments once — UPI Autopay or a card in rupees, or an international card in dollars. Cancel any time — Pro stays until the end of the period you paid for.</p>
                     </div>
                     <button onClick={onClose} className="text-slate-500 hover:text-white" aria-label="Close"><X className="w-5 h-5" /></button>
                 </div>
@@ -81,25 +99,43 @@ export default function UpgradeDialog({ onClose, onUpgraded, initialCycle = 'mon
                         <p className="text-sm text-slate-300">Online payment is not set up on this server yet. Write to <a className="text-sky-300 underline" href="mailto:trenddecoded769@gmail.com">trenddecoded769@gmail.com</a> to upgrade.</p>
                     ) : (
                         <>
-                            {prices.yearly ? (
+                            {currencies.length > 1 && (
+                                <div className="grid grid-cols-2 gap-2" role="radiogroup" aria-label="Currency">
+                                    {currencies.map(c => (
+                                        <button key={c} type="button" role="radio" aria-checked={cur === c} onClick={() => { setCurrency(c); setError(null) }}
+                                            className={`rounded-xl border px-3 py-2 text-sm font-bold transition-colors ${cur === c ? 'border-sky-400/60 bg-sky-500/10 text-white' : 'border-white/10 bg-white/[0.03] text-slate-400 hover:border-white/20'}`}>
+                                            {CURRENCY_LABEL[c] || c}
+                                        </button>
+                                    ))}
+                                </div>
+                            )}
+
+                            {cycles.length > 1 ? (
                                 <div className="grid grid-cols-2 gap-2" role="radiogroup" aria-label="Billing period">
-                                    {['monthly', 'yearly'].map(c => (
-                                        <button key={c} type="button" role="radio" aria-checked={cycle === c} onClick={() => setCycle(c)}
-                                            className={`rounded-xl border px-3 py-2.5 text-left transition-colors ${cycle === c ? 'border-sky-400/60 bg-sky-500/10' : 'border-white/10 bg-white/[0.03] hover:border-white/20'}`}>
-                                            <div className="text-[10px] font-black uppercase tracking-widest text-slate-400">{c === 'monthly' ? 'Monthly' : 'Yearly'}</div>
-                                            <div className="text-white font-bold">{formatInr(prices[c])}<span className="text-slate-500 text-xs font-medium">/{c === 'monthly' ? 'month' : 'year'}</span></div>
+                                    {cycles.map(c => (
+                                        <button key={c} type="button" role="radio" aria-checked={cyc === c} onClick={() => setCycle(c)}
+                                            className={`rounded-xl border px-3 py-2.5 text-left transition-colors ${cyc === c ? 'border-sky-400/60 bg-sky-500/10' : 'border-white/10 bg-white/[0.03] hover:border-white/20'}`}>
+                                            <div className="text-[10px] font-black uppercase tracking-widest text-slate-400">
+                                                {c === 'monthly' ? 'Monthly' : 'Yearly'}
+                                                {c === 'yearly' && prices.monthly && prices.yearly < prices.monthly * 12 && (
+                                                    <span className="ml-1.5 text-emerald-400">save {Math.round((1 - prices.yearly / (prices.monthly * 12)) * 100)}%</span>
+                                                )}
+                                            </div>
+                                            <div className="text-white font-bold">{money(prices[c])}<span className="text-slate-500 text-xs font-medium">/{perLabel(c)}</span></div>
                                         </button>
                                     ))}
                                 </div>
                             ) : amount ? (
-                                <div className="text-white font-bold text-2xl">{formatInr(amount)}<span className="text-slate-500 text-sm font-medium"> /month</span></div>
+                                <div className="text-white font-bold text-2xl">{money(amount)}<span className="text-slate-500 text-sm font-medium"> /{perLabel(cyc)}</span></div>
                             ) : null}
 
                             <label className="block">
                                 <span className="block text-[11px] font-bold uppercase tracking-wider text-slate-400 mb-1.5">Mobile number</span>
-                                <input className={inputCls} type="tel" inputMode="tel" autoComplete="tel" placeholder="98765 43210" value={phone}
+                                <input className={inputCls} type="tel" inputMode="tel" autoComplete="tel" placeholder={cur === 'INR' ? '98765 43210' : '+1 415 555 0100'} value={phone}
                                     onChange={e => setPhone(e.target.value)} onKeyDown={e => { if (e.key === 'Enter' && !busy) start() }} />
-                                <span className="block text-[11px] text-slate-500 mt-1">Indian mobile number. Cashfree sends the payment notices to it.</span>
+                                <span className="block text-[11px] text-slate-500 mt-1">
+                                    {cur === 'INR' ? 'Indian mobile number.' : 'With your country code.'} Cashfree sends the payment notices to it.
+                                </span>
                             </label>
 
                             {options.mode === 'sandbox' && (
@@ -108,7 +144,7 @@ export default function UpgradeDialog({ onClose, onUpgraded, initialCycle = 'mon
                             {error && <p className="text-sm text-rose-300" role="alert">{error}</p>}
 
                             <button onClick={start} disabled={busy || !phone.trim()} className="kz-btn-light w-full !py-3 !rounded-xl disabled:opacity-50">
-                                {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : `Continue to payment${amount ? ` · ${formatInr(amount)}` : ''}`}
+                                {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : `Continue to payment${amount ? ` · ${money(amount)}` : ''}`}
                             </button>
                             <p className="flex items-center justify-center gap-1.5 text-[11px] text-slate-500">
                                 <ShieldCheck className="w-3.5 h-3.5" /> Payments by Cashfree. KubeEZ never sees your card or UPI details.

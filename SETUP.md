@@ -50,7 +50,7 @@ openssl rand -hex 32        # paste the result as APP_SECRET in .env
 | `KUBEEZ_FEATURES`, `KUBEEZ_FEATURES_DEFAULT` | optional | Which features the server offers: `KUBEEZ_FEATURES="gitops=on,previews=off"`; `KUBEEZ_FEATURES_DEFAULT=off` starts with everything off. |
 | `KUBEEZ_VENDOR_ACCOUNTS` | vendor only | Super Admin email(s)/username(s) that see the Vendor Portal; empty = nobody. Never set it on a customer's server. |
 | `TURNSTILE_SITE_KEY`, `TURNSTILE_SECRET_KEY` | optional | Cloudflare Turnstile on sign-up and forgot password. |
-| `CASHFREE_CLIENT_ID`, `CASHFREE_CLIENT_SECRET`, `CASHFREE_ENV`, `CASHFREE_PRO_MONTHLY_INR`, `CASHFREE_PRO_YEARLY_INR` | hosted edition | Billing with Cashfree Subscriptions (UPI Autopay or card, in rupees). `CASHFREE_ENV` is `sandbox` until you go live. Webhook: see [DEPLOY.md](DEPLOY.md#5-security-checklist--do-not-skip). |
+| `CASHFREE_CLIENT_ID`, `CASHFREE_CLIENT_SECRET`, `CASHFREE_ENV`, `CASHFREE_PRO_MONTHLY_INR`, `CASHFREE_PRO_YEARLY_INR`, `CASHFREE_PRO_MONTHLY_USD`, `CASHFREE_PRO_YEARLY_USD` | hosted edition | Billing with Cashfree Subscriptions: in rupees (UPI Autopay or card) and/or in dollars (international card). Each price that is set is offered; customers choose the currency and monthly or yearly. `CASHFREE_ENV` is `sandbox` until you go live. Webhook: see [DEPLOY.md](DEPLOY.md#5-security-checklist--do-not-skip). |
 | `JWT_EXPIRES_IN` | optional | How long a sign-in lasts: `30m`, `12h`, `7d` (default `24h`, 5 minutes to 30 days). |
 | `ALERT_EMAILS_PER_DAY_FREE`, `ALERT_EMAILS_PER_DAY_PAID` | optional | Daily alert-email allowance per workspace (default 20 / 200). |
 

@@ -2,7 +2,7 @@ import { useState, useEffect } from 'react'
 import { BorderBeam } from '@/components/lightswind/border-beam'
 import { CheckCircle2, Zap, Shield, ArrowRight, X, Loader2, Mail, ChevronDown, Lock, Sparkles } from 'lucide-react'
 import { apiFetch } from '../context/AuthContext'
-import UpgradeDialog, { formatInr } from '../components/billing/UpgradeDialog'
+import UpgradeDialog, { formatPrice, defaultCurrency } from '../components/billing/UpgradeDialog'
 
 // Plans, and what THIS workspace can use: GET /api/billing/plan lists every
 // feature and paid capability as included or not (the same checks the server
@@ -11,13 +11,18 @@ export default function Pricing() {
     const [annual, setAnnual]   = useState(false)
     const [upgrade, setUpgrade] = useState(null)   // the billing period the Upgrade dialog opens with
     const [mine, setMine] = useState(null)
+    const [currency, setCurrency] = useState(null)
     const loading = false
 
-    // Pro's price comes from the server (Cashfree, in rupees: CASHFREE_PRO_MONTHLY_INR / _YEARLY_INR)
-    const prices = mine?.checkout?.prices || {}
+    // Pro's price comes from the server (Cashfree: CASHFREE_PRO_MONTHLY_INR / _YEARLY_INR,
+    // CASHFREE_PRO_MONTHLY_USD / _YEARLY_USD) — in rupees, dollars or both
+    const currencies = mine?.checkout?.currencies || []
+    const cur = currencies.includes(currency) ? currency : defaultCurrency(currencies)
+    const money = (n) => formatPrice(n, cur)
+    const prices = mine?.checkout?.prices?.[cur] || {}
     const monthly = prices.monthly || null
     const yearly = prices.yearly || null
-    const showAnnual = annual && !!yearly
+    const showAnnual = !!yearly && (annual || !monthly)
     const price = showAnnual ? yearly / 12 : monthly
     const yearlySaving = monthly && yearly ? monthly * 12 - yearly : 0
 
@@ -33,7 +38,7 @@ export default function Pricing() {
     const isPaidPro = plan === 'PRO' && !trial
     const trialDays = mine?.trialDays ?? 14
 
-    const handleUpgrade = () => setUpgrade(showAnnual ? 'yearly' : 'monthly')
+    const handleUpgrade = () => setUpgrade(showAnnual || !monthly ? 'yearly' : 'monthly')
 
     return (
         <div className="pb-16 overflow-x-clip">
@@ -51,10 +56,24 @@ export default function Pricing() {
             </div>
 
             {mine && <YourPlan mine={mine} trial={trial} onUpgrade={handleUpgrade} loading={loading} />}
-            {upgrade && <UpgradeDialog initialCycle={upgrade} onClose={() => setUpgrade(null)} onUpgraded={() => apiFetch('/api/billing/plan').then(r => r.ok ? r.json() : null).then(setMine).catch(() => { })} />}
+            {upgrade && <UpgradeDialog initialCycle={upgrade} initialCurrency={cur} onClose={() => setUpgrade(null)} onUpgraded={() => apiFetch('/api/billing/plan').then(r => r.ok ? r.json() : null).then(setMine).catch(() => { })} />}
 
-            {/* Annual / Monthly Toggle — only when Pro is also sold yearly */}
-            {yearly ? <div className="flex items-center justify-center gap-4 mb-12 relative z-10">
+            {/* Rupees / dollars — when Pro is sold in both */}
+            {currencies.length > 1 && (
+                <div className="flex justify-center mb-5 relative z-10">
+                    <div className="inline-flex rounded-full border border-white/10 bg-white/[0.03] p-1" role="radiogroup" aria-label="Currency">
+                        {currencies.map(c => (
+                            <button key={c} type="button" role="radio" aria-checked={cur === c} onClick={() => setCurrency(c)}
+                                className={`px-4 py-1.5 rounded-full text-xs font-bold transition-colors ${cur === c ? 'bg-white text-[#0b0b0f]' : 'text-slate-400 hover:text-white'}`}>
+                                {c === 'INR' ? '₹ INR' : c === 'USD' ? '$ USD' : c}
+                            </button>
+                        ))}
+                    </div>
+                </div>
+            )}
+
+            {/* Annual / Monthly Toggle — only when Pro is sold both ways in this currency */}
+            {yearly && monthly ? <div className="flex items-center justify-center gap-4 mb-12 relative z-10">
                 <span className={`text-sm font-bold transition-colors ${!annual ? 'text-white' : 'text-slate-500'}`}>
                     Monthly
                 </span>
@@ -73,7 +92,7 @@ export default function Pricing() {
                 </span>
                 {annual && yearlySaving > 0 && (
                     <span className="px-2.5 py-1 bg-emerald-500/20 border border-emerald-500/30 text-emerald-400 text-[10px] font-black uppercase tracking-widest rounded-full">
-                        Save {formatInr(yearlySaving)}/yr
+                        Save {money(yearlySaving)}/yr
                     </span>
                 )}
             </div> : <div className="mb-12" />}
@@ -88,7 +107,7 @@ export default function Pricing() {
                             Free
                         </div>
                         <div className="flex items-baseline gap-2 mb-1">
-                            <span className="text-4xl font-black text-white">{formatInr(0)}</span>
+                            <span className="text-4xl font-black text-white">{money(0)}</span>
                             <span className="text-slate-500 text-sm">/month</span>
                         </div>
                         <p className="text-slate-500 text-sm">One person, one cluster — for real.</p>
@@ -129,15 +148,15 @@ export default function Pricing() {
                         {/* Price */}
                         <div className="flex items-baseline gap-2 mb-1">
                             {price ? <>
-                                <span className="text-4xl font-black text-white">{formatInr(Math.round(price))}</span>
+                                <span className="text-4xl font-black text-white">{money(cur === 'INR' ? Math.round(price) : Math.round(price * 100) / 100)}</span>
                                 <span className="text-slate-500 text-sm">/month</span>
                                 {showAnnual && monthly && (
-                                    <span className="text-slate-500 text-xs line-through ml-1">{formatInr(monthly)}</span>
+                                    <span className="text-slate-500 text-xs line-through ml-1">{money(monthly)}</span>
                                 )}
                             </> : <span className="text-2xl font-black text-white">Contact sales</span>}
                         </div>
                         {showAnnual
-                            ? <p className="text-emerald-400 text-xs font-bold">Billed as {formatInr(yearly)}/year</p>
+                            ? <p className="text-emerald-400 text-xs font-bold">Billed as {money(yearly)}/year</p>
                             : <p className="text-slate-500 text-sm">For teams running production.</p>
                         }
                     </div>
@@ -176,7 +195,7 @@ export default function Pricing() {
 
                     {/* Trust signals */}
                     <p className="text-center text-slate-600 text-[11px] mt-3">
-                        ✓ New workspaces get {trialDays} days of Pro free &nbsp;·&nbsp; ✓ UPI Autopay or card, by Cashfree
+                        ✓ New workspaces get {trialDays} days of Pro free &nbsp;·&nbsp; ✓ {cur === 'INR' ? 'UPI Autopay or card' : 'International card'}, by Cashfree
                     </p>
                 </div>
 
@@ -230,7 +249,7 @@ export default function Pricing() {
                 Questions? <a href="mailto:trenddecoded769@gmail.com" className="text-blue-400 hover:underline">Talk to us</a>.
             </p>
             <p className="mt-3 text-center text-slate-600 text-xs">
-                Prices in INR. KubeEZ is operated by Chandan Kumar ·{' '}
+                Prices in {cur === 'USD' ? 'US dollars' : 'Indian rupees'}. KubeEZ is operated by Chandan Kumar ·{' '}
                 <a href="/terms" className="hover:text-slate-400 underline">Terms</a> ·{' '}
                 <a href="/privacy" className="hover:text-slate-400 underline">Privacy</a> ·{' '}
                 <a href="/refund-policy" className="hover:text-slate-400 underline">Refunds and cancellation</a> ·{' '}

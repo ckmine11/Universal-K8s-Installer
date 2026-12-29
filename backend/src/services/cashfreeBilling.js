@@ -37,6 +37,7 @@ export function applyCashfreeSubscription(sub, { users, now = Date.now() }) {
     const prev = user.subscription || {}
     const current = prev.cashfreeSubscriptionId === id
     const cycle = sub.subscription_tags?.cycle === 'yearly' ? 'yearly' : 'monthly'
+    const currency = String(sub.subscription_tags?.currency || sub.plan_details?.plan_currency || 'INR').toUpperCase()
 
     if (PENDING.has(status)) return { user, changed: false, message: `subscription ${id} of ${user.username} is ${status} — waiting` }
 
@@ -48,6 +49,7 @@ export function applyCashfreeSubscription(sub, { users, now = Date.now() }) {
             ...(PLAN_LIMITS[plan] || PLAN_LIMITS.PRO),
             provider: 'cashfree',
             billingCycle: cycle,
+            currency,
             renewsAt: isoOrNull(sub.next_schedule_date) || (current && prev.renewsAt) || new Date(now + CYCLE_DAYS[cycle] * DAY).toISOString(),
             cashfreeSubscriptionId: id,
             paymentStatus: 'active',

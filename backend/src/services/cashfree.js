@@ -5,13 +5,18 @@
 //   CASHFREE_CLIENT_ID, CASHFREE_CLIENT_SECRET   API keys (Dashboard → Developers → API keys)
 //   CASHFREE_ENV                                 sandbox (default) or production
 //   CASHFREE_WEBHOOK_SECRET                      key that signs webhooks (default: the client secret)
-//   CASHFREE_PRO_MONTHLY_INR, CASHFREE_PRO_YEARLY_INR   Pro price in rupees (yearly optional)
-//   CASHFREE_PAYMENT_METHODS                     mandate methods offered (default upi,card)
+//   CASHFREE_PRO_MONTHLY_INR, CASHFREE_PRO_YEARLY_INR   Pro price in rupees
+//   CASHFREE_PRO_MONTHLY_USD, CASHFREE_PRO_YEARLY_USD   Pro price in US dollars
+//       Set any of the four: a currency is offered once it has a price, and a
+//       cycle (monthly or yearly) once that currency has a price for it.
+//   CASHFREE_PAYMENT_METHODS                     mandate methods for rupees (default upi,card);
+//                                                dollars are always card only (international Visa / Mastercard)
 import crypto from 'crypto'
 
 // Sandbox and production must use the same version — payloads differ between versions
 export const API_VERSION = '2026-01-01'
 const CYCLES = { monthly: 'MONTH', yearly: 'YEAR' }
+export const CURRENCIES = ['INR', 'USD']
 
 const price = (v) => {
     const n = Number(v)
@@ -27,7 +32,11 @@ export function cashfreeConfig(env = process.env) {
         clientId, clientSecret, mode,
         baseUrl: mode === 'production' ? 'https://api.cashfree.com/pg' : 'https://sandbox.cashfree.com/pg',
         webhookSecret: env.CASHFREE_WEBHOOK_SECRET || clientSecret,
-        prices: { monthly: price(env.CASHFREE_PRO_MONTHLY_INR), yearly: price(env.CASHFREE_PRO_YEARLY_INR) },
+        // prices[currency][cycle]; only currencies with at least one price
+        prices: Object.fromEntries(CURRENCIES.map(cur => [cur, {
+            monthly: price(env[`CASHFREE_PRO_MONTHLY_${cur}`]),
+            yearly: price(env[`CASHFREE_PRO_YEARLY_${cur}`]),
+        }]).filter(([, p]) => p.monthly || p.yearly)),
         paymentMethods: String(env.CASHFREE_PAYMENT_METHODS || 'upi,card').split(',').map(s => s.trim().toLowerCase()).filter(Boolean),
     }
 }
@@ -36,23 +45,37 @@ export function cashfreeConfig(env = process.env) {
 export function checkoutOptions(env = process.env) {
     const c = cashfreeConfig(env)
     const mock = env.CASHFREE_MOCK === 'true' && env.NODE_ENV !== 'production'
+    const currencies = Object.keys(c.prices)
     return {
         provider: 'cashfree',
-        available: (c.configured && !!c.prices.monthly) || mock,
+        available: (c.configured && currencies.length > 0) || mock,
         mode: c.mode,
-        currency: 'INR',
-        prices: c.prices,
+        currencies,                    // e.g. ['INR', 'USD']
+        prices: c.prices,              // { INR: { monthly, yearly }, USD: { monthly, yearly } }
     }
 }
 
-/** An Indian mobile number as Cashfree wants it (10 digits), or null. */
-export function normalizePhone(v) {
-    const digits = String(v || '').replace(/[\s()-]/g, '').replace(/^\+?91(?=\d{10}$)/, '').replace(/^0(?=\d{10}$)/, '')
+/** Mandate methods for a currency: dollars can only be paid by an international card. */
+export const paymentMethodsFor = (config, currency) => currency === 'INR' ? config.paymentMethods : ['card']
+
+/**
+ * A phone number as Cashfree wants it, or null. In rupees: an Indian mobile
+ * (10 digits). In dollars: any number with its country code (+1 415…), as
+ * digits with the leading +.
+ */
+export function normalizePhone(v, currency = 'INR') {
+    const raw = String(v || '').replace(/[\s().-]/g, '')
+    if (currency !== 'INR') {
+        const intl = raw.replace(/^00/, '+')
+        return /^\+[1-9]\d{7,14}$/.test(intl) ? intl : null
+    }
+    const digits = raw.replace(/^\+?91(?=\d{10}$)/, '').replace(/^0(?=\d{10}$)/, '')
     return /^[6-9]\d{9}$/.test(digits) ? digits : null
 }
 
-/** The plan id for a cycle and price: a new price makes a new plan (a plan's amount never changes). */
-export const planIdFor = (cycle, amount) => `kubeez-pro-${cycle}-${String(amount).replace(/[^0-9.]/g, '')}`
+/** The plan id for a cycle, currency and price: a new price makes a new plan (a plan's amount never changes). */
+export const planIdFor = (cycle, amount, currency = 'INR') =>
+    `kubeez-pro-${cycle}-${currency === 'INR' ? '' : `${currency.toLowerCase()}-`}${String(amount).replace(/[^0-9.]/g, '')}`
 
 /** The webhook came from Cashfree: base64 HMAC-SHA256 of timestamp + raw body. */
 export function verifyWebhookSignature(rawBody, timestamp, signature, secret) {
@@ -95,18 +118,18 @@ export function cashfreeClient(config = cashfreeConfig(), fetchImpl = globalThis
     return {
         call,
 
-        /** Make the Pro plan for this cycle and price once (an existing one is fine). */
-        async ensurePlan(cycle) {
-            const amount = config.prices[cycle]
-            if (!CYCLES[cycle] || !amount) throw new CashfreeError(`No ${cycle} price is set for Pro`, 400)
-            const planId = planIdFor(cycle, amount)
+        /** Make the Pro plan for this cycle, currency and price once (an existing one is fine). */
+        async ensurePlan(cycle, currency = 'INR') {
+            const amount = config.prices[currency]?.[cycle]
+            if (!CYCLES[cycle] || !amount) throw new CashfreeError(`No ${cycle} ${currency} price is set for Pro`, 400)
+            const planId = planIdFor(cycle, amount, currency)
             if (knownPlans.has(planId)) return planId
             try {
                 await call('POST', '/plans', {
                     plan_id: planId,
-                    plan_name: `KubeEZ Pro (${cycle})`,
+                    plan_name: `KubeEZ Pro (${cycle}, ${currency})`,
                     plan_type: 'PERIODIC',
-                    plan_currency: 'INR',
+                    plan_currency: currency,
                     plan_recurring_amount: amount,
                     plan_max_amount: amount,
                     plan_intervals: 1,
@@ -121,13 +144,14 @@ export function cashfreeClient(config = cashfreeConfig(), fetchImpl = globalThis
         },
 
         /** A subscription waiting for the customer to approve the mandate on Cashfree's page. */
-        async createSubscription({ subscriptionId, planId, customer, returnUrl, tags, firstChargeAt }) {
+        async createSubscription({ subscriptionId, planId, currency = 'INR', customer, returnUrl, tags, firstChargeAt }) {
             return call('POST', '/subscriptions', {
                 subscription_id: subscriptionId,
                 customer_details: { customer_name: customer.name, customer_email: customer.email, customer_phone: customer.phone },
                 plan_details: { plan_id: planId },
-                // ₹1 checks the mandate and is refunded; Cashfree charges the plan amount on schedule
-                authorization_details: { authorization_amount: 1, authorization_amount_refund: true, payment_methods: config.paymentMethods },
+                // 1 unit of the plan's currency (₹1 or $1) checks the mandate and is refunded;
+                // Cashfree charges the plan amount on schedule
+                authorization_details: { authorization_amount: 1, authorization_amount_refund: true, payment_methods: paymentMethodsFor(config, currency) },
                 subscription_meta: { return_url: returnUrl },
                 subscription_first_charge_time: firstChargeAt,
                 subscription_tags: tags,

@@ -75,7 +75,7 @@ curl -s http://localhost:8090/api/health            # {"status":"healthy",…}
 - [ ] **Backups** of the `kubeez-data` volume and `.env`, stored off the server ([DOCKER_GUIDE.md](DOCKER_GUIDE.md#6-data-and-backups)).
 - [ ] **Email** set up (`SMTP_*`) so password resets and alerts work.
 - [ ] Hosted edition, **billing with Cashfree:**
-  - Subscriptions is turned on for the Cashfree account, and `CASHFREE_CLIENT_ID`, `CASHFREE_CLIENT_SECRET` and `CASHFREE_PRO_MONTHLY_INR` are set (`CASHFREE_PRO_YEARLY_INR` too if Pro is sold yearly).
+  - Subscriptions is turned on for the Cashfree account, and `CASHFREE_CLIENT_ID`, `CASHFREE_CLIENT_SECRET` and at least one Pro price are set: `CASHFREE_PRO_MONTHLY_INR` / `CASHFREE_PRO_YEARLY_INR` in rupees, `CASHFREE_PRO_MONTHLY_USD` / `CASHFREE_PRO_YEARLY_USD` in dollars. Dollar prices need international payments turned on for the Cashfree account (ask Cashfree support); they are paid by international Visa or Mastercard only.
   - Webhook under *Payment Gateway → Developers → Webhooks → **Subscriptions** tab* (the main webhooks tab does not receive subscription events) → `<KUBEEZ_PUBLIC_URL>/api/cashfree/webhook`, API version `2026-01-01`, with `SUBSCRIPTION_STATUS_CHANGED`, `SUBSCRIPTION_AUTH_STATUS`, `SUBSCRIPTION_PAYMENT_SUCCESS`, `SUBSCRIPTION_PAYMENT_FAILED` and `SUBSCRIPTION_PAYMENT_CANCELLED`.
   - One full purchase, a cancel and a failed payment tried in **sandbox** before `CASHFREE_ENV=production` (production needs production keys — sandbox keys do not work there).
 - [ ] Hosted edition: KubeEZ never opens SSH or webhooks from the server to private or internal addresses. Only if KubeEZ runs inside the same private network as the clusters, set `KUBEEZ_ALLOW_PRIVATE_SSH=true`.

@@ -8,7 +8,7 @@ import express from 'express'
 import { authService } from '../services/authService.js'
 import { requireAuth } from '../middleware/authMiddleware.js'
 import { PLAN_LIMITS } from '../services/plans.js'
-import { cashfreeConfig, cashfreeClient, checkoutOptions, verifyWebhookSignature, normalizePhone } from '../services/cashfree.js'
+import { cashfreeConfig, cashfreeClient, checkoutOptions, verifyWebhookSignature, normalizePhone, CURRENCIES } from '../services/cashfree.js'
 import { applyCashfreeSubscription, subscriberId, subscriptionsToCheck } from '../services/cashfreeBilling.js'
 
 const router = express.Router()
@@ -42,40 +42,51 @@ router.post('/checkout', express.json(), requireAuth, async (req, res) => {
         const owner = authService.getOrgOwner(req.user.orgId) || authService.getUserById(req.user.id)
         if (!owner) return res.status(404).json({ error: 'Workspace owner not found' })
         const cycle = req.body?.cycle === 'yearly' ? 'yearly' : 'monthly'
+        const wanted = String(req.body?.currency || '').toUpperCase()
+        // the currency asked for, else the first one this server sells in
+        const currency = CURRENCIES.includes(wanted) ? wanted : (Object.keys(config.prices)[0] || 'INR')
         const sub = owner.subscription || {}
         if (sub.cashfreeSubscriptionId && sub.paymentStatus && sub.paymentStatus !== 'canceled' && String(sub.plan).toUpperCase() !== 'FREE') {
             return res.status(409).json({ error: 'This workspace already has an active subscription.' })
         }
 
-        if (!config.configured || !config.prices.monthly) {
+        if (!config.configured || !Object.keys(config.prices).length) {
             // never a free upgrade — unless the mock is switched on outside production
             if (!mockAllowed()) return res.status(503).json({ error: 'Billing is not configured yet. Please contact trenddecoded769@gmail.com to upgrade.' })
             const renewsAt = new Date(Date.now() + (cycle === 'yearly' ? 365 : 30) * 864e5).toISOString()
-            owner.subscription = { plan: 'PRO', ...PLAN_LIMITS.PRO, provider: 'mock', billingCycle: cycle, renewsAt, paymentStatus: 'active' }
+            owner.subscription = { plan: 'PRO', ...PLAN_LIMITS.PRO, provider: 'mock', billingCycle: cycle, currency, renewsAt, paymentStatus: 'active' }
             authService.saveUsers()
             console.log(`[Cashfree mock — CASHFREE_MOCK=true] ${owner.username} upgraded to PRO`)
             return res.json({ mock: true })
         }
-        if (!config.prices[cycle]) return res.status(400).json({ error: `Pro is not sold ${cycle} on this server.` })
+        if (!config.prices[currency]) return res.status(400).json({ error: `Pro is not sold in ${currency} on this server.` })
+        if (!config.prices[currency][cycle]) return res.status(400).json({ error: `Pro is not sold ${cycle} in ${currency} on this server.` })
 
-        const phone = normalizePhone(req.body?.phone)
-        if (!phone) return res.status(400).json({ error: 'Enter a 10-digit Indian mobile number — Cashfree sends the payment notices to it.' })
+        const phone = normalizePhone(req.body?.phone, currency)
+        if (!phone) {
+            return res.status(400).json({
+                error: currency === 'INR'
+                    ? 'Enter a 10-digit Indian mobile number — Cashfree sends the payment notices to it.'
+                    : 'Enter your phone number with its country code, for example +1 415 555 0100.',
+            })
+        }
         if (!owner.email) return res.status(400).json({ error: 'The workspace owner needs an email address before subscribing.' })
 
         const last = lastCheckout.get(owner.id) || 0
         if (Date.now() - last < 15e3) return res.status(429).json({ error: 'A checkout was just started — wait a few seconds and try again.' })
         lastCheckout.set(owner.id, Date.now())
 
-        const planId = await cashfree.ensurePlan(cycle)
+        const planId = await cashfree.ensurePlan(cycle, currency)
         const subscriptionId = `kz_${String(owner.id).replace(/[^A-Za-z0-9]/g, '').slice(0, 12)}_${Date.now().toString(36)}`
         const created = await cashfree.createSubscription({
             subscriptionId,
             planId,
+            currency,
             customer: { name: String(owner.username).slice(0, 100), email: owner.email, phone },
             returnUrl: `${publicUrl()}/settings?tab=licensing&cf_sub=${encodeURIComponent(subscriptionId)}`,
             // UPI Autopay notifies the customer a day before each charge: the first one tomorrow
             firstChargeAt: new Date(Date.now() + 26 * 3600e3).toISOString(),
-            tags: { kubeez_user: String(owner.id), kubeez_org: String(owner.orgId || ''), plan: 'PRO', cycle },
+            tags: { kubeez_user: String(owner.id), kubeez_org: String(owner.orgId || ''), plan: 'PRO', cycle, currency },
         })
         if (!created?.subscription_session_id) throw new Error('Cashfree did not return a checkout session')
         res.json({ subsSessionId: created.subscription_session_id, mode: config.mode, subscriptionId })

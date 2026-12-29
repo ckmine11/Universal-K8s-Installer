@@ -5,7 +5,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import crypto from 'node:crypto'
 import { applyCashfreeSubscription, subscriptionsToCheck } from '../src/services/cashfreeBilling.js'
-import { verifyWebhookSignature, cashfreeConfig, cashfreeClient, checkoutOptions, normalizePhone, planIdFor, API_VERSION } from '../src/services/cashfree.js'
+import { verifyWebhookSignature, cashfreeConfig, cashfreeClient, checkoutOptions, normalizePhone, planIdFor, paymentMethodsFor, API_VERSION } from '../src/services/cashfree.js'
 import { effectiveSubscription } from '../src/services/plans.js'
 
 const NOW = Date.parse('2027-01-01T00:00:00Z')
@@ -113,6 +113,14 @@ test('yearly subscriptions; ACTIVE without a next date → a cycle from now', ()
     assert.equal(users[0].subscription.renewsAt, new Date(NOW + 365 * 864e5).toISOString())
 })
 
+test('the currency is kept with the plan: rupees by default, dollars from the checkout tags', () => {
+    const users = [owner()]
+    apply(sub('ACTIVE'), users)
+    assert.equal(users[0].subscription.currency, 'INR')
+    apply(sub('ACTIVE', { subscription_id: 'sub_usd', subscription_tags: { kubeez_user: 'u1', plan: 'PRO', cycle: 'yearly', currency: 'USD' } }), users)
+    assert.equal(users[0].subscription.currency, 'USD')
+})
+
 test('the periodic check covers paid Cashfree subscriptions only', () => {
     const users = [owner(), { id: 'u2', subscription: { plan: 'FREE', cashfreeSubscriptionId: 'x' } }, { id: 'u3', subscription: { plan: 'PRO' } }]
     apply(sub('ACTIVE'), users)
@@ -132,17 +140,31 @@ test('webhook signature: base64 HMAC-SHA256 of timestamp + raw body', () => {
     assert.equal(verifyWebhookSignature(body, ts, sig, ''), false)
 })
 
-test('settings: sandbox unless production; prices in rupees; webhook key defaults to the client secret', () => {
+test('settings: sandbox unless production; prices per currency; webhook key defaults to the client secret', () => {
     const c = cashfreeConfig({ CASHFREE_CLIENT_ID: 'id', CASHFREE_CLIENT_SECRET: 's', CASHFREE_PRO_MONTHLY_INR: '3999', CASHFREE_PRO_YEARLY_INR: 'abc' })
     assert.equal(c.configured, true)
     assert.equal(c.mode, 'sandbox')
     assert.equal(c.baseUrl, 'https://sandbox.cashfree.com/pg')
-    assert.deepEqual(c.prices, { monthly: 3999, yearly: null })
+    assert.deepEqual(c.prices, { INR: { monthly: 3999, yearly: null } })
     assert.equal(c.webhookSecret, 's')
     assert.deepEqual(c.paymentMethods, ['upi', 'card'])
     assert.equal(cashfreeConfig({ CASHFREE_ENV: 'PRODUCTION' }).baseUrl, 'https://api.cashfree.com/pg')
     assert.equal(cashfreeConfig({}).configured, false)
     assert.equal(planIdFor('monthly', 3999), 'kubeez-pro-monthly-3999')
+    assert.equal(planIdFor('yearly', 490, 'USD'), 'kubeez-pro-yearly-usd-490')
+})
+
+test('rupees and dollars: each currency with a price is offered; dollars are card only', () => {
+    const env = { CASHFREE_CLIENT_ID: 'i', CASHFREE_CLIENT_SECRET: 's', CASHFREE_PRO_MONTHLY_INR: '3999', CASHFREE_PRO_YEARLY_INR: '39990', CASHFREE_PRO_MONTHLY_USD: '49', CASHFREE_PRO_YEARLY_USD: '490' }
+    const c = cashfreeConfig(env)
+    assert.deepEqual(c.prices, { INR: { monthly: 3999, yearly: 39990 }, USD: { monthly: 49, yearly: 490 } })
+    const o = checkoutOptions(env)
+    assert.equal(o.available, true)
+    assert.deepEqual(o.currencies, ['INR', 'USD'])
+    assert.deepEqual(paymentMethodsFor(c, 'INR'), ['upi', 'card'])
+    assert.deepEqual(paymentMethodsFor(c, 'USD'), ['card'])
+    // dollars only
+    assert.deepEqual(checkoutOptions({ CASHFREE_CLIENT_ID: 'i', CASHFREE_CLIENT_SECRET: 's', CASHFREE_PRO_MONTHLY_USD: '49' }).currencies, ['USD'])
 })
 
 test('checkout options: available only with keys and a monthly price (or the mock outside production)', () => {
@@ -162,6 +184,14 @@ test('phone numbers: 10-digit Indian mobiles, with or without +91 / 0', () => {
     assert.equal(normalizePhone('1234567890'), null)
     assert.equal(normalizePhone('98765'), null)
     assert.equal(normalizePhone(''), null)
+})
+
+test('phone numbers for dollar subscriptions: any country, with its code', () => {
+    assert.equal(normalizePhone('+1 (415) 555-0100', 'USD'), '+14155550100')
+    assert.equal(normalizePhone('0044 20 7946 0958', 'USD'), '+442079460958')
+    assert.equal(normalizePhone('+91 98765 43210', 'USD'), '+919876543210')
+    assert.equal(normalizePhone('4155550100', 'USD'), null)   // no country code
+    assert.equal(normalizePhone('+123', 'USD'), null)
 })
 
 test('API calls: version, keys, plan made once (an existing one is fine), subscription request', async () => {
@@ -186,7 +216,9 @@ test('API calls: version, keys, plan made once (an existing one is fine), subscr
     assert.equal(plan.body.plan_type, 'PERIODIC')
     assert.equal(plan.body.plan_recurring_amount, 3999)
     assert.equal(plan.body.plan_interval_type, 'MONTH')
-    await assert.rejects(cf.ensurePlan('yearly'), /No yearly price/)
+    assert.equal(plan.body.plan_currency, 'INR')
+    await assert.rejects(cf.ensurePlan('yearly'), /No yearly INR price/)
+    await assert.rejects(cf.ensurePlan('monthly', 'USD'), /No monthly USD price/)
 
     const created = await cf.createSubscription({ subscriptionId: 'kz_1', planId: 'p', customer: { name: 'alice', email: 'a@example.com', phone: '9876543210' }, returnUrl: 'https://x/settings', tags: { kubeez_user: 'u1' }, firstChargeAt: '2027-01-02T02:00:00.000Z' })
     assert.equal(created.subscription_session_id, 'sess_1')
@@ -195,6 +227,16 @@ test('API calls: version, keys, plan made once (an existing one is fine), subscr
     assert.equal(s.plan_details.plan_id, 'p')
     assert.equal(s.subscription_meta.return_url, 'https://x/settings')
     assert.deepEqual(s.authorization_details.payment_methods, ['upi', 'card'])
+
+    // a dollar plan and subscription: plan_currency USD, card only
+    const usd = cashfreeClient(cashfreeConfig({ CASHFREE_CLIENT_ID: 'id', CASHFREE_CLIENT_SECRET: 'sec', CASHFREE_PRO_YEARLY_USD: '490' }), fetchStub)
+    assert.equal(await usd.ensurePlan('yearly', 'USD'), 'kubeez-pro-yearly-usd-490')
+    const usdPlan = calls.filter(c => c.url.endsWith('/plans')).at(-1).body
+    assert.equal(usdPlan.plan_currency, 'USD')
+    assert.equal(usdPlan.plan_recurring_amount, 490)
+    assert.equal(usdPlan.plan_interval_type, 'YEAR')
+    await usd.createSubscription({ subscriptionId: 'kz_2', planId: 'kubeez-pro-yearly-usd-490', currency: 'USD', customer: { name: 'bob', email: 'b@example.com', phone: '+14155550100' }, returnUrl: 'https://x/settings', tags: { kubeez_user: 'u2' }, firstChargeAt: '2027-01-02T02:00:00.000Z' })
+    assert.deepEqual(calls.at(-1).body.authorization_details.payment_methods, ['card'])
 
     await assert.rejects(cf.getSubscription('nope'), e => e.status === 404 && /subscription not found/.test(e.message))
     assert.ok(calls.at(-1).url.endsWith('/subscriptions/nope'))

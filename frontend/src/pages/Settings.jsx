@@ -819,7 +819,7 @@ export default function Settings() {
                                         {configMode === 'saas' && (
                                             <div className="mt-10 pt-6 border-t border-white/[0.05] relative z-10 space-y-4">
                                                 <p className="text-[11px] text-slate-400 mb-5 leading-relaxed font-medium">
-                                                    Upgrade your workspace to unlock more nodes and clusters. Payments are processed securely by Cashfree (UPI Autopay or card).
+                                                    Upgrade your workspace to unlock more nodes and clusters. Payments are processed securely by Cashfree: UPI Autopay or card in rupees, or an international card in US dollars.
                                                 </p>
                                                 {licenseStatus.plan === 'Free Tier' && (
                                                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
