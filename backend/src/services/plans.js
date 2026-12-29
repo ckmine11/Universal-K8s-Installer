@@ -25,6 +25,9 @@ export function effectiveSubscription(sub, now = Date.now()) {
     const s = sub || {}
     const plan = String(s.plan || 'FREE').toUpperCase()
     const at = (k, min) => Math.max(Number(s[k]) || 0, min[k])
+    // a cancelled paid plan runs until the end of the period paid for (endsAt), then Free
+    // (Free limits — not the larger ones still stored from the paid plan)
+    if (plan !== 'FREE' && plan !== 'MEMBER' && s.endsAt && Date.parse(s.endsAt) <= now) return { ...s, plan: 'FREE', ...PLAN_LIMITS.FREE, trial: null }
     if (plan !== 'FREE') return { ...s, plan, trial: null }
     const ends = s.trialEndsAt ? Date.parse(s.trialEndsAt) : 0
     if (ends > now) {

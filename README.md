@@ -81,7 +81,7 @@ git pull && docker compose -f docker-compose.prod.yml up -d --build backend fron
 | `ALLOWED_ORIGINS` | Extra browser origins allowed to call the API (the site's own address always is). |
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASS`, `EMAIL_FROM`, `EMAIL_REPLY_TO` | Email: password reset codes, welcome / invite emails, email alerts. Port 465 = TLS, 587 = STARTTLS. Gmail needs an App Password; for inbox delivery use your own domain via Brevo / Resend / SES with SPF, DKIM and DMARC. |
 | `ALERT_EMAILS_PER_DAY_FREE`, `ALERT_EMAILS_PER_DAY_PAID` | Daily alert-email allowance per workspace (default 20 / 200). |
-| `STRIPE_*` | Billing (hosted edition). |
+| `CASHFREE_*` | Billing (hosted edition): Cashfree Subscriptions. |
 | `GOOGLE_CLIENT_ID/SECRET`, `GITHUB_CLIENT_ID/SECRET` | "Continue with Google / GitHub" (callback `<KUBEEZ_PUBLIC_URL>/api/auth/oauth/<provider>/callback`). |
 | `OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET`, `OIDC_ROLE_MAP`, `OIDC_DEFAULT_ROLE`, … | Single sign-on with any OpenID Connect provider; groups map to roles. |
 | `KUBEEZ_FEATURES`, `KUBEEZ_FEATURES_DEFAULT` | Which features the server offers, e.g. `gitops=on,previews=off`; `KUBEEZ_FEATURES_DEFAULT=off` to enable them one by one. |

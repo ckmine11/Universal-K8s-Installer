@@ -1,0 +1,170 @@
+// Billing with Cashfree Subscriptions (hosted edition).
+//   POST /api/cashfree/checkout   start: a subscription + the session for Cashfree's mandate page
+//   POST /api/cashfree/confirm    back from Cashfree: read the subscription now (no waiting for the webhook)
+//   POST /api/cashfree/cancel     stop renewing (Pro stays until the period paid for ends)
+//   POST /api/cashfree/webhook    Cashfree's events, signed (x-webhook-signature)
+// Mounted before express.json(): the webhook signature covers the raw body.
+import express from 'express'
+import { authService } from '../services/authService.js'
+import { requireAuth } from '../middleware/authMiddleware.js'
+import { PLAN_LIMITS } from '../services/plans.js'
+import { cashfreeConfig, cashfreeClient, checkoutOptions, verifyWebhookSignature, normalizePhone } from '../services/cashfree.js'
+import { applyCashfreeSubscription, subscriberId, subscriptionsToCheck } from '../services/cashfreeBilling.js'
+
+const router = express.Router()
+const config = cashfreeConfig()
+const cashfree = cashfreeClient(config)
+const mockAllowed = () => process.env.CASHFREE_MOCK === 'true' && process.env.NODE_ENV !== 'production'
+const isAdmin = (u) => u.role === 'admin' || u.role === 'superadmin'
+// one checkout started per workspace per 15 s (each makes a subscription at Cashfree)
+const lastCheckout = new Map()
+const publicUrl = () => (process.env.KUBEEZ_PUBLIC_URL || process.env.FRONTEND_URL || 'http://localhost:5173').replace(/\/+$/, '')
+
+/** Apply Cashfree's current view of a subscription; save; cancel a subscription it replaced. */
+async function sync(sub) {
+    const r = applyCashfreeSubscription(sub, { users: authService.users })
+    if (r.changed) authService.saveUsers()
+    console.log(`[Cashfree] ${r.message}`)
+    if (r.replaced) {
+        // a second paid subscription for the same workspace must not keep charging
+        cashfree.cancelSubscription(r.replaced)
+            .then(() => console.log(`[Cashfree] cancelled the replaced subscription ${r.replaced}`))
+            .catch(e => console.error(`[Cashfree] could not cancel the replaced subscription ${r.replaced}: ${e.message} — cancel it in the Cashfree dashboard`))
+    }
+    return r
+}
+
+router.get('/options', requireAuth, (req, res) => res.json(checkoutOptions()))
+
+router.post('/checkout', express.json(), requireAuth, async (req, res) => {
+    try {
+        if (!isAdmin(req.user)) return res.status(403).json({ error: 'Only a workspace admin can change the plan.' })
+        const owner = authService.getOrgOwner(req.user.orgId) || authService.getUserById(req.user.id)
+        if (!owner) return res.status(404).json({ error: 'Workspace owner not found' })
+        const cycle = req.body?.cycle === 'yearly' ? 'yearly' : 'monthly'
+        const sub = owner.subscription || {}
+        if (sub.cashfreeSubscriptionId && sub.paymentStatus && sub.paymentStatus !== 'canceled' && String(sub.plan).toUpperCase() !== 'FREE') {
+            return res.status(409).json({ error: 'This workspace already has an active subscription.' })
+        }
+
+        if (!config.configured || !config.prices.monthly) {
+            // never a free upgrade — unless the mock is switched on outside production
+            if (!mockAllowed()) return res.status(503).json({ error: 'Billing is not configured yet. Please contact sales@k8scluster.space to upgrade.' })
+            const renewsAt = new Date(Date.now() + (cycle === 'yearly' ? 365 : 30) * 864e5).toISOString()
+            owner.subscription = { plan: 'PRO', ...PLAN_LIMITS.PRO, provider: 'mock', billingCycle: cycle, renewsAt, paymentStatus: 'active' }
+            authService.saveUsers()
+            console.log(`[Cashfree mock — CASHFREE_MOCK=true] ${owner.username} upgraded to PRO`)
+            return res.json({ mock: true })
+        }
+        if (!config.prices[cycle]) return res.status(400).json({ error: `Pro is not sold ${cycle} on this server.` })
+
+        const phone = normalizePhone(req.body?.phone)
+        if (!phone) return res.status(400).json({ error: 'Enter a 10-digit Indian mobile number — Cashfree sends the payment notices to it.' })
+        if (!owner.email) return res.status(400).json({ error: 'The workspace owner needs an email address before subscribing.' })
+
+        const last = lastCheckout.get(owner.id) || 0
+        if (Date.now() - last < 15e3) return res.status(429).json({ error: 'A checkout was just started — wait a few seconds and try again.' })
+        lastCheckout.set(owner.id, Date.now())
+
+        const planId = await cashfree.ensurePlan(cycle)
+        const subscriptionId = `kz_${String(owner.id).replace(/[^A-Za-z0-9]/g, '').slice(0, 12)}_${Date.now().toString(36)}`
+        const created = await cashfree.createSubscription({
+            subscriptionId,
+            planId,
+            customer: { name: String(owner.username).slice(0, 100), email: owner.email, phone },
+            returnUrl: `${publicUrl()}/settings?tab=licensing&cf_sub=${encodeURIComponent(subscriptionId)}`,
+            // UPI Autopay notifies the customer a day before each charge: the first one tomorrow
+            firstChargeAt: new Date(Date.now() + 26 * 3600e3).toISOString(),
+            tags: { kubeez_user: String(owner.id), kubeez_org: String(owner.orgId || ''), plan: 'PRO', cycle },
+        })
+        if (!created?.subscription_session_id) throw new Error('Cashfree did not return a checkout session')
+        res.json({ subsSessionId: created.subscription_session_id, mode: config.mode, subscriptionId })
+    } catch (e) {
+        console.error('[Cashfree] checkout failed:', e.message, e.body ? JSON.stringify(e.body).slice(0, 500) : '')
+        res.status(e.status && e.status < 500 ? 400 : 503).json({ error: e.message || 'Could not start the checkout' })
+    }
+})
+
+router.post('/confirm', express.json(), requireAuth, async (req, res) => {
+    try {
+        const id = String(req.body?.subscriptionId || '')
+        if (!id || !config.configured) return res.status(400).json({ error: 'Nothing to confirm' })
+        const owner = authService.getOrgOwner(req.user.orgId) || authService.getUserById(req.user.id)
+        const sub = await cashfree.getSubscription(id)
+        // only this workspace's own subscription
+        if (!owner || subscriberId(sub) !== String(owner.id)) return res.status(404).json({ error: 'Subscription not found' })
+        await sync(sub)
+        res.json({ status: sub.subscription_status, plan: authService.orgSubscription(owner.orgId).plan })
+    } catch (e) {
+        res.status(e.status === 404 ? 404 : 503).json({ error: e.message })
+    }
+})
+
+router.post('/cancel', express.json(), requireAuth, async (req, res) => {
+    try {
+        if (!isAdmin(req.user)) return res.status(403).json({ error: 'Only a workspace admin can cancel the plan.' })
+        const owner = authService.getOrgOwner(req.user.orgId) || authService.getUserById(req.user.id)
+        const id = owner?.subscription?.cashfreeSubscriptionId
+        if (!id || owner.subscription.paymentStatus === 'canceled') return res.status(400).json({ error: 'There is no active subscription to cancel.' })
+        await cashfree.cancelSubscription(id)
+        // the cancelled state as Cashfree reports it (the webhook may come later)
+        const sub = await cashfree.getSubscription(id).catch(() => ({ subscription_id: id, subscription_status: 'CANCELLED', subscription_tags: { kubeez_user: String(owner.id) } }))
+        await sync(sub)
+        res.json({ message: owner.subscription.endsAt ? `Cancelled. Pro stays until ${owner.subscription.endsAt.slice(0, 10)}.` : 'Cancelled.', endsAt: owner.subscription.endsAt || null })
+    } catch (e) {
+        console.error('[Cashfree] cancel failed:', e.message)
+        res.status(503).json({ error: e.message })
+    }
+})
+
+router.post('/webhook', express.raw({ type: '*/*', limit: '1mb' }), async (req, res) => {
+    if (!config.webhookSecret) return res.status(503).json({ error: 'Cashfree is not configured on this server' })
+    if (!verifyWebhookSignature(req.body, req.headers['x-webhook-timestamp'], req.headers['x-webhook-signature'], config.webhookSecret)) {
+        console.error('[Cashfree] webhook with a wrong or missing signature — rejected')
+        return res.status(401).json({ error: 'Bad signature' })
+    }
+    let event
+    try { event = JSON.parse(req.body.toString('utf8')) } catch { return res.status(400).json({ error: 'Not JSON' }) }
+    const d = event?.data || {}
+    const id = d.subscription_details?.subscription_id || d.subscription_id
+    if (!id) return res.json({ received: true })
+    try {
+        // Cashfree's state now, not the event's copy (late or repeated events change nothing)
+        await sync(await cashfree.getSubscription(id))
+        if (event.type === 'SUBSCRIPTION_PAYMENT_FAILED') console.log(`[Cashfree] payment failed for ${id}: ${d.failure_details?.failure_reason || 'no reason given'}`)
+        res.json({ received: true })
+    } catch (e) {
+        console.error(`[Cashfree] webhook ${event.type} for ${id} failed: ${e.message}`)
+        res.status(500).json({ error: 'Could not process the event' })
+    }
+})
+
+/**
+ * Cashfree does not resend subscription webhooks: every few hours, read each
+ * paid subscription again, and move a cancelled plan to Free once its paid
+ * period is over.
+ */
+export function startCashfreeSync({ everyMs = 6 * 3600e3 } = {}) {
+    if (!config.configured) return null
+    const run = async () => {
+        const now = Date.now()
+        let ended = 0
+        for (const u of authService.users) {
+            const s = u.subscription
+            if (s?.provider === 'cashfree' && s.endsAt && Date.parse(s.endsAt) <= now && String(s.plan).toUpperCase() !== 'FREE') {
+                u.subscription = { plan: 'FREE', ...PLAN_LIMITS.FREE, provider: 'cashfree', cashfreeSubscriptionId: s.cashfreeSubscriptionId, paymentStatus: 'canceled' }
+                ended++
+            }
+        }
+        if (ended) authService.saveUsers()
+        for (const id of subscriptionsToCheck(authService.users)) {
+            try { await sync(await cashfree.getSubscription(id)) } catch (e) { console.error(`[Cashfree] could not check ${id}: ${e.message}`) }
+        }
+    }
+    const first = setTimeout(run, 60e3)
+    const timer = setInterval(run, everyMs)
+    first.unref?.(); timer.unref?.()
+    return timer
+}
+
+export default router

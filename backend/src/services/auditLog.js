@@ -137,7 +137,7 @@ export const AUDIT_RETENTION_DAYS = RETENTION_DAYS
 
 // what an API call is, for the trail: "POST /api/clusters/:id/addons"
 const routeName = (req) => `${req.method} ${(req.baseUrl || '') + (req.route?.path || req.path || '')}`.replace(/\/+$/, '')
-const SKIP = [/^\/api\/agent\//, /^\/api\/auth\/(login|logout)/, /^\/api\/stripe/, /\/preview$/, /^\/api\/health/,
+const SKIP = [/^\/api\/agent\//, /^\/api\/auth\/(login|logout)/, /^\/api\/cashfree\/webhook/, /\/preview$/, /^\/api\/health/,
     // not changes: a person looked at a tab (badges), the Explorer's own update check
     /\/badges\/seen$/, /\/explorer\/api\/version-check\//]
 

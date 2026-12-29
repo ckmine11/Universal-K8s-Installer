@@ -27,7 +27,7 @@ import agentRoutes from './routes/agent.js'
 import usersRoutes from './routes/users.js'
 import billingRoutes from './routes/billing.js'
 import incidentsRoutes from './routes/incidents.js'
-import stripeRoutes from './routes/stripe.js'
+import cashfreeRoutes, { startCashfreeSync } from './routes/cashfree.js'
 import { agentService } from './services/agentService.js'
 import superadminRoutes from './routes/superadmin.js'
 import offsiteRoutes from './routes/offsite.js'
@@ -165,8 +165,8 @@ app.use(cors((req, callback) => {
 }))
 app.use(cookieParser())
 
-// Stripe routes MUST be before express.json() because webhook needs raw body
-app.use('/api/stripe', stripeRoutes)
+// Billing (Cashfree) before express.json(): the webhook signature covers the raw body
+app.use('/api/cashfree', cashfreeRoutes)
 // ChatOps from Slack — signed with the channel's secret over the raw body (before express.json)
 app.use('/api/chatops', chatopsRoutes)
 
@@ -681,6 +681,7 @@ server.listen(PORT, () => {
     setInterval(() => terminalRecorder.prune(), 24 * 3600e3).unref?.()   // terminal recordings, same retention
     startComplianceSchedule()     // monthly compliance reports (Pro)
     startApprovalSweeper()        // temporary access that ran out → RBAC re-synced
+    if (kubeezMode() === 'saas') startCashfreeSync()   // paid subscriptions re-read from Cashfree (it does not resend webhooks)
     startModelRefresh()           // every AI engine's model list, daily — new models show up by themselves
     startConnectionChecks()       // imported clusters: still reachable? (every 5 minutes)
     lockDownServerFiles(DATA_DIR) // scripts for imported clusters run sandboxed: KubeEZ's own files stay owner-only

@@ -86,7 +86,7 @@ test('weak passwords are refused (sign-up and team members)', async () => {
 })
 
 test('only workspace admins can start a plan purchase', async () => {
-    const r = await api('POST', '/api/stripe/create-checkout-session', viewer.token, { planId: 'pro' })
+    const r = await api('POST', '/api/cashfree/checkout', viewer.token, { cycle: 'monthly', phone: '9876543210' })
     assert.equal(r.status, 403)
 })
 

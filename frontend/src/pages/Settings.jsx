@@ -3,6 +3,7 @@ import { useSearchParams, Navigate } from 'react-router-dom'
 import { PageTitle } from '../components/ui/PageHeader'
 import { useToast } from '../components/ToastProvider'
 import { useAuth, apiFetch } from '../context/AuthContext'
+import UpgradeDialog, { confirmCashfreeReturn } from '../components/billing/UpgradeDialog'
 import { Bell, SlidersHorizontal,
     Activity,
     Database,
@@ -65,6 +66,8 @@ export default function Settings() {
     const [licenseLoading, setLicenseLoading] = useState(true)
     const [licenseKeyInput, setLicenseKeyInput] = useState('')
     const [activatingLicense, setActivatingLicense] = useState(false)
+    const [upgradeOpen, setUpgradeOpen] = useState(false)
+    const [cancelling, setCancelling] = useState(false)
 
     // Password change state
     const [pwdForm, setPwdForm] = useState({ current: '', newPwd: '', confirm: '' })
@@ -104,6 +107,37 @@ export default function Settings() {
     useEffect(() => {
         fetchConfig()
     }, [])
+
+    // Back from Cashfree's payment page: confirm the subscription with the server
+    useEffect(() => {
+        const id = searchParams.get('cf_sub')
+        if (!id || !user) return
+        const next = new URLSearchParams(searchParams); next.delete('cf_sub')
+        setSearchParams(next, { replace: true })
+        confirmCashfreeReturn(id).then(r => {
+            const status = String(r.status || '').toUpperCase()
+            if (r.ok && status === 'ACTIVE') toast({ title: 'Welcome to Pro', message: 'Your payment mandate is approved and Pro is on.', type: 'success' })
+            else if (r.ok && (status === 'BANK_APPROVAL_PENDING' || status === 'INITIALIZED')) toast({ title: 'Waiting for approval', message: 'Pro turns on as soon as your bank or UPI app approves the mandate — usually within minutes. Reload this page to check.', type: 'info' })
+            else toast({ title: 'Payment not completed', message: r.error || `Cashfree reports: ${status || 'unknown'}. Nothing was charged for Pro.`, type: 'error' })
+            fetchLicenseStatus()
+        })
+    }, [user]) // eslint-disable-line react-hooks/exhaustive-deps
+
+    const cancelSubscription = async () => {
+        if (!window.confirm('Cancel Pro? It stops renewing; Pro stays until the end of the period already paid for.')) return
+        setCancelling(true)
+        try {
+            const r = await apiFetch('/api/cashfree/cancel', { method: 'POST', body: '{}' })
+            const j = await r.json().catch(() => ({}))
+            if (!r.ok) throw new Error(j.error || 'Could not cancel')
+            toast({ title: 'Subscription cancelled', message: j.message, type: 'success' })
+            fetchLicenseStatus()
+        } catch (e) {
+            toast({ title: 'Cancel failed', message: e.message, type: 'error' })
+        } finally {
+            setCancelling(false)
+        }
+    }
 
     // Always know the plan (needed to gate the Backups tab) — cheap call.
     useEffect(() => {
@@ -498,7 +532,7 @@ export default function Settings() {
                             ))}
                         </div>
                         <a href="/pricing" className="inline-flex items-center gap-2 px-6 py-3.5 rounded-2xl bg-amber-500 hover:bg-amber-400 text-black font-black text-xs uppercase tracking-wider transition-colors">
-                            <Zap className="w-4 h-4" /> Upgrade to Pro — $49/mo
+                            <Zap className="w-4 h-4" /> Upgrade to Pro
                         </a>
                     </div>
                 )}
@@ -785,29 +819,17 @@ export default function Settings() {
                                         {configMode === 'saas' && (
                                             <div className="mt-10 pt-6 border-t border-white/[0.05] relative z-10 space-y-4">
                                                 <p className="text-[11px] text-slate-400 mb-5 leading-relaxed font-medium">
-                                                    Upgrade your workspace to unlock more nodes and clusters. Payments are securely processed via Stripe.
+                                                    Upgrade your workspace to unlock more nodes and clusters. Payments are processed securely by Cashfree (UPI Autopay or card).
                                                 </p>
                                                 {licenseStatus.plan === 'Free Tier' && (
                                                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                                                         {/* PRO */}
                                                         <button
-                                                            onClick={async () => {
-                                                                try {
-                                                                    const res = await apiFetch('/api/stripe/create-checkout-session', {
-                                                                        method: 'POST',
-                                                                        body: JSON.stringify({ planId: 'pro' })
-                                                                    });
-                                                                    const data = await res.json();
-                                                                    if (!res.ok) throw new Error(data.error || 'Checkout unavailable');
-                                                                    if (data.url) window.location.href = data.url;
-                                                                } catch(err) {
-                                                                    toast({ title: 'Upgrade unavailable', message: err.message, type: 'error' });
-                                                                }
-                                                            }}
+                                                            onClick={() => setUpgradeOpen(true)}
                                                             className="kz-btn-light w-full !py-3.5 !rounded-2xl flex-col !gap-0.5"
                                                         >
                                                             <span>Upgrade to Pro</span>
-                                                            <span className="text-[11px] text-[#4a4658] font-medium">$49/mo · 10 clusters · 50 nodes · 5 members</span>
+                                                            <span className="text-[11px] text-[#4a4658] font-medium">10 clusters · 50 nodes · 5 members</span>
                                                         </button>
                                                         {/* ENTERPRISE */}
                                                         <a
@@ -819,13 +841,18 @@ export default function Settings() {
                                                         </a>
                                                     </div>
                                                 )}
-                                                {licenseStatus.plan !== 'Free Tier' && (
+                                                {licenseStatus.paymentStatus === 'past_due' && (
+                                                    <p className="text-[11px] text-amber-300 font-medium" role="alert">
+                                                        A payment failed — Cashfree will try again. Keep enough balance on the UPI account or card, or Pro ends after the retries.
+                                                    </p>
+                                                )}
+                                                {licenseStatus.billingProvider === 'cashfree' && licenseStatus.autoRenew && (
                                                     <button
-                                                        onClick={() => toast({ title: 'Billing Portal', message: 'Manage your active subscription via Stripe.', type: 'info'})}
-                                                        className="w-full py-4 bg-white/5 hover:bg-white/10 border border-white/10 text-white font-black text-[10px] uppercase tracking-[0.2em] rounded-2xl transition-all shadow-inner flex items-center justify-center gap-2 group active:scale-95"
+                                                        onClick={cancelSubscription}
+                                                        disabled={cancelling}
+                                                        className="w-full py-4 bg-white/5 hover:bg-white/10 border border-white/10 text-white font-black text-[10px] uppercase tracking-[0.2em] rounded-2xl transition-all shadow-inner flex items-center justify-center gap-2 group active:scale-95 disabled:opacity-50"
                                                     >
-                                                        Manage Billing Portal
-                                                        <ArrowRight className="w-4 h-4 group-hover:translate-x-1 transition-transform" />
+                                                        {cancelling ? <Loader2 className="w-4 h-4 animate-spin" /> : 'Cancel subscription'}
                                                     </button>
                                                 )}
                                             </div>
@@ -1154,6 +1181,7 @@ export default function Settings() {
                     </div>
                 </div>
             )}
+            {upgradeOpen && <UpgradeDialog onClose={() => setUpgradeOpen(false)} onUpgraded={() => { toast({ title: 'Pro is on', message: 'Test upgrade (CASHFREE_MOCK).', type: 'success' }); fetchLicenseStatus() }} />}
         </div>
     )
 }

@@ -408,10 +408,10 @@ export default function TenantManager() {
                                         </div>
                                     </div>
                                     <div>
-                                        <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-2">Stripe Payment / Invoice Link</label>
+                                        <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-2">Payment / Invoice Link</label>
                                         <input
                                             type="url"
-                                            placeholder="https://invoice.stripe.com/..."
+                                            placeholder="https://payments.cashfree.com/links/..."
                                             value={editForm.billing.paymentLink}
                                             onChange={(e) => setEditForm(f => ({ ...f, billing: { ...f.billing, paymentLink: e.target.value } }))}
                                             className="w-full bg-black/40 border border-white/10 rounded-xl px-3 py-3 text-white outline-none focus:border-purple-500 text-xs font-mono"
@@ -428,7 +428,7 @@ export default function TenantManager() {
                                         />
                                     </div>
                                     <p className="text-[10px] text-slate-500 leading-relaxed">
-                                        Negotiate the deal → create a Stripe Payment Link / Invoice in the Stripe Dashboard → paste it here → Save.
+                                        Negotiate the deal → create a Payment Link or invoice in the Cashfree Dashboard → paste it here → Save.
                                         Renewal auto-sets to <span className="text-slate-300 font-mono">{editForm.billing.cycle === 'annual' ? '+365 days' : '+30 days'}</span> from now.
                                     </p>
                                 </div>

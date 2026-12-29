@@ -7,6 +7,7 @@ import { canAccessResource } from '../utils/access.js'
 import { isPaidPlan, PLAN_CAPABILITIES } from '../config/planFeatures.js'
 import { PLAN_LIMITS, TRIAL_DAYS } from '../services/plans.js'
 import { licenseService } from '../services/licenseService.js'
+import { checkoutOptions } from '../services/cashfree.js'
 
 const router = express.Router()
 
@@ -46,17 +47,19 @@ router.get('/plan', requireAuth, async (req, res) => {
             features: features.view(orgId, req.user.role).filter(f => f.available).map(({ key, label, group, description, plan: needs, on, included }) => ({ key, label, group, description, plan: needs, on, included })),
             capabilities: PLAN_CAPABILITIES.map(c => ({ ...c, plan: 'pro', on: true, included: paid })),
             limitsByPlan: PLAN_LIMITS, trialDays: TRIAL_DAYS,
+            // buying Pro: Cashfree, prices in rupees (routes/cashfree.js)
+            checkout: licenseService.getMode() === 'saas' ? checkoutOptions() : null,
         })
     } catch (e) {
         res.status(500).json({ error: e.message })
     }
 })
 
-// Plan upgrades must go through Stripe — no free self-upgrade
+// Plan upgrades must go through the Cashfree checkout — no free self-upgrade
 router.post('/upgrade', requireAuth, (req, res) => {
     return res.status(402).json({
-        error: 'Payment required. Please use the Stripe checkout to upgrade your plan.',
-        checkoutEndpoint: '/api/stripe/create-checkout-session'
+        error: 'Payment required. Please use the checkout to upgrade your plan.',
+        checkoutEndpoint: '/api/cashfree/checkout'
     })
 })
 

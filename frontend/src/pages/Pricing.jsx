@@ -2,19 +2,24 @@ import { useState, useEffect } from 'react'
 import { BorderBeam } from '@/components/lightswind/border-beam'
 import { CheckCircle2, Zap, Shield, ArrowRight, X, Loader2, Mail, ChevronDown, Lock, Sparkles } from 'lucide-react'
 import { apiFetch } from '../context/AuthContext'
-
-const MONTHLY_PRICE = 49
-const ANNUAL_PRICE  = 39   // billed as $468/yr
+import UpgradeDialog, { formatInr } from '../components/billing/UpgradeDialog'
 
 // Plans, and what THIS workspace can use: GET /api/billing/plan lists every
 // feature and paid capability as included or not (the same checks the server
 // enforces), with the limits, the usage and the Pro trial.
 export default function Pricing() {
     const [annual, setAnnual]   = useState(false)
-    const [loading, setLoading] = useState(false)
+    const [upgrade, setUpgrade] = useState(null)   // the billing period the Upgrade dialog opens with
     const [mine, setMine] = useState(null)
+    const loading = false
 
-    const price = annual ? ANNUAL_PRICE : MONTHLY_PRICE
+    // Pro's price comes from the server (Cashfree, in rupees: CASHFREE_PRO_MONTHLY_INR / _YEARLY_INR)
+    const prices = mine?.checkout?.prices || {}
+    const monthly = prices.monthly || null
+    const yearly = prices.yearly || null
+    const showAnnual = annual && !!yearly
+    const price = showAnnual ? yearly / 12 : monthly
+    const yearlySaving = monthly && yearly ? monthly * 12 - yearly : 0
 
     useEffect(() => {
         apiFetch('/api/billing/plan').then(r => r.ok ? r.json() : null).then(setMine).catch(() => { })
@@ -28,22 +33,7 @@ export default function Pricing() {
     const isPaidPro = plan === 'PRO' && !trial
     const trialDays = mine?.trialDays ?? 14
 
-    const handleUpgrade = async (planId) => {
-        setLoading(true)
-        try {
-            const res = await apiFetch('/api/stripe/create-checkout-session', {
-                method: 'POST',
-                body: JSON.stringify({ planId })
-            })
-            const data = await res.json()
-            if (!res.ok) throw new Error(data.error || 'Failed to start checkout')
-            window.location.href = data.url
-        } catch (err) {
-            alert(`Error: ${err.message}`)
-        } finally {
-            setLoading(false)
-        }
-    }
+    const handleUpgrade = () => setUpgrade(showAnnual ? 'yearly' : 'monthly')
 
     return (
         <div className="pb-16 overflow-x-clip">
@@ -60,10 +50,11 @@ export default function Pricing() {
                 </p>
             </div>
 
-            {mine && <YourPlan mine={mine} trial={trial} onUpgrade={() => handleUpgrade('pro')} loading={loading} />}
+            {mine && <YourPlan mine={mine} trial={trial} onUpgrade={handleUpgrade} loading={loading} />}
+            {upgrade && <UpgradeDialog initialCycle={upgrade} onClose={() => setUpgrade(null)} onUpgraded={() => apiFetch('/api/billing/plan').then(r => r.ok ? r.json() : null).then(setMine).catch(() => { })} />}
 
-            {/* Annual / Monthly Toggle */}
-            <div className="flex items-center justify-center gap-4 mb-12 relative z-10">
+            {/* Annual / Monthly Toggle — only when Pro is also sold yearly */}
+            {yearly ? <div className="flex items-center justify-center gap-4 mb-12 relative z-10">
                 <span className={`text-sm font-bold transition-colors ${!annual ? 'text-white' : 'text-slate-500'}`}>
                     Monthly
                 </span>
@@ -80,12 +71,12 @@ export default function Pricing() {
                 <span className={`text-sm font-bold transition-colors ${annual ? 'text-white' : 'text-slate-500'}`}>
                     Annual
                 </span>
-                {annual && (
+                {annual && yearlySaving > 0 && (
                     <span className="px-2.5 py-1 bg-emerald-500/20 border border-emerald-500/30 text-emerald-400 text-[10px] font-black uppercase tracking-widest rounded-full">
-                        Save $120/yr
+                        Save {formatInr(yearlySaving)}/yr
                     </span>
                 )}
-            </div>
+            </div> : <div className="mb-12" />}
 
             {/* 3-tier grid */}
             <div className="max-w-6xl mx-auto grid grid-cols-1 md:grid-cols-3 gap-6 relative z-10 items-start">
@@ -97,7 +88,7 @@ export default function Pricing() {
                             Free
                         </div>
                         <div className="flex items-baseline gap-2 mb-1">
-                            <span className="text-4xl font-black text-white">$0</span>
+                            <span className="text-4xl font-black text-white">{formatInr(0)}</span>
                             <span className="text-slate-500 text-sm">/month</span>
                         </div>
                         <p className="text-slate-500 text-sm">One person, one cluster — for real.</p>
@@ -137,14 +128,16 @@ export default function Pricing() {
 
                         {/* Price */}
                         <div className="flex items-baseline gap-2 mb-1">
-                            <span className="text-4xl font-black text-white">${price}</span>
-                            <span className="text-slate-500 text-sm">/month</span>
-                            {annual && (
-                                <span className="text-slate-500 text-xs line-through ml-1">${MONTHLY_PRICE}</span>
-                            )}
+                            {price ? <>
+                                <span className="text-4xl font-black text-white">{formatInr(Math.round(price))}</span>
+                                <span className="text-slate-500 text-sm">/month</span>
+                                {showAnnual && monthly && (
+                                    <span className="text-slate-500 text-xs line-through ml-1">{formatInr(monthly)}</span>
+                                )}
+                            </> : <span className="text-2xl font-black text-white">Contact sales</span>}
                         </div>
-                        {annual
-                            ? <p className="text-emerald-400 text-xs font-bold">Billed as ${ANNUAL_PRICE * 12}/year</p>
+                        {showAnnual
+                            ? <p className="text-emerald-400 text-xs font-bold">Billed as {formatInr(yearly)}/year</p>
                             : <p className="text-slate-500 text-sm">For teams running production.</p>
                         }
                     </div>
@@ -170,7 +163,7 @@ export default function Pricing() {
                         </button>
                     ) : plan === 'ENTERPRISE' ? null : (
                         <button
-                            onClick={() => handleUpgrade('pro')}
+                            onClick={handleUpgrade}
                             disabled={loading}
                             className="kz-btn-light w-full !py-3.5 !rounded-2xl"
                         >
@@ -183,7 +176,7 @@ export default function Pricing() {
 
                     {/* Trust signals */}
                     <p className="text-center text-slate-600 text-[11px] mt-3">
-                        ✓ New workspaces get {trialDays} days of Pro free &nbsp;·&nbsp; ✓ Secure Stripe billing
+                        ✓ New workspaces get {trialDays} days of Pro free &nbsp;·&nbsp; ✓ UPI Autopay or card, by Cashfree
                     </p>
                 </div>
 

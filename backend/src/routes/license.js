@@ -48,10 +48,17 @@ router.get('/license/status', requireAuth, async (req, res) => {
             } else if (sub.plan === 'FREE') {
                 state.expiresAt = null;
                 state.autoRenew = false;
+            } else if (sub.endsAt) {
+                // cancelled: Pro until the end of the period paid for
+                state.expiresAt = sub.endsAt;
+                state.autoRenew = false;
             } else {
                 state.expiresAt = sub.renewsAt || null; // next billing date (if known)
                 state.autoRenew = true;
                 state.billingCycle = sub.billingCycle || 'monthly';
+                // past_due: a payment failed and Cashfree is retrying (services/cashfreeBilling.js)
+                state.paymentStatus = sub.paymentStatus || 'active';
+                state.billingProvider = sub.provider || null;   // cashfree: the console offers Cancel
             }
 
             // Only this workspace's clusters — never platform-wide counts

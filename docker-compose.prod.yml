@@ -40,10 +40,14 @@ services:
       - ALLOWED_ORIGINS=${ALLOWED_ORIGINS:-https://k8scluster.space,http://localhost,http://localhost:8090,http://127.0.0.1,http://127.0.0.1:8090}
       - DOMAIN=${DOMAIN:-k8scluster.space}
       - FRONTEND_URL=${FRONTEND_URL:-https://k8scluster.space}
-      - STRIPE_SECRET_KEY=${STRIPE_SECRET_KEY}
-      - STRIPE_WEBHOOK_SECRET=${STRIPE_WEBHOOK_SECRET}
-      - STRIPE_PRICE_PRO=${STRIPE_PRICE_PRO}
-      - STRIPE_PRICE_UNLIMITED=${STRIPE_PRICE_UNLIMITED}
+      # Billing: Cashfree Subscriptions (see .env.example)
+      - CASHFREE_CLIENT_ID=${CASHFREE_CLIENT_ID:-}
+      - CASHFREE_CLIENT_SECRET=${CASHFREE_CLIENT_SECRET:-}
+      - CASHFREE_ENV=${CASHFREE_ENV:-sandbox}
+      - CASHFREE_WEBHOOK_SECRET=${CASHFREE_WEBHOOK_SECRET:-}
+      - CASHFREE_PRO_MONTHLY_INR=${CASHFREE_PRO_MONTHLY_INR:-}
+      - CASHFREE_PRO_YEARLY_INR=${CASHFREE_PRO_YEARLY_INR:-}
+      - CASHFREE_PAYMENT_METHODS=${CASHFREE_PAYMENT_METHODS:-}
       # "I am human" check on sign-up / forgot password (Cloudflare Turnstile; empty = off)
       - TURNSTILE_SITE_KEY=${TURNSTILE_SITE_KEY:-}
       - TURNSTILE_SECRET_KEY=${TURNSTILE_SECRET_KEY:-}

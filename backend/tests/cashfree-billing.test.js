@@ -1,0 +1,201 @@
+// Billing with Cashfree: subscription states → plan (services/cashfreeBilling.js),
+// the webhook signature, the API calls and the settings (services/cashfree.js).
+// No network: subscriptions are plain objects, fetch is a stub.
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import crypto from 'node:crypto'
+import { applyCashfreeSubscription, subscriptionsToCheck } from '../src/services/cashfreeBilling.js'
+import { verifyWebhookSignature, cashfreeConfig, cashfreeClient, checkoutOptions, normalizePhone, planIdFor, API_VERSION } from '../src/services/cashfree.js'
+import { effectiveSubscription } from '../src/services/plans.js'
+
+const NOW = Date.parse('2027-01-01T00:00:00Z')
+const owner = () => ({ id: 'u1', username: 'alice', subscription: { plan: 'FREE', maxClusters: 1, trialEndsAt: '2027-01-10T00:00:00Z' } })
+const sub = (status, extra = {}) => ({
+    subscription_id: 'kz_u1_a', subscription_status: status, next_schedule_date: '2027-02-01T10:00:00+05:30',
+    subscription_tags: { kubeez_user: 'u1', plan: 'PRO', cycle: 'monthly' }, ...extra,
+})
+const apply = (s, users) => applyCashfreeSubscription(s, { users, now: NOW })
+
+test('mandate approved (ACTIVE) → Pro, renewing on the next scheduled charge', () => {
+    const users = [owner()]
+    const r = apply(sub('ACTIVE'), users)
+    assert.equal(r.changed, true)
+    const s = users[0].subscription
+    assert.equal(s.plan, 'PRO')
+    assert.equal(s.maxClusters, 10)
+    assert.equal(s.renewsAt, '2027-02-01T04:30:00.000Z')
+    assert.equal(s.cashfreeSubscriptionId, 'kz_u1_a')
+    assert.equal(s.paymentStatus, 'active')
+    assert.equal(s.trialEndsAt, undefined)
+    // the same state again changes nothing (repeated webhooks, the periodic check)
+    assert.equal(apply(sub('ACTIVE'), users).changed, false)
+})
+
+test('still waiting for the customer or the bank → no change', () => {
+    for (const st of ['INITIALIZED', 'BANK_APPROVAL_PENDING', 'BANK APPROVAL PENDING']) {
+        const users = [owner()]
+        const before = JSON.stringify(users)
+        assert.equal(apply(sub(st), users).changed, false, st)
+        assert.equal(JSON.stringify(users), before)
+    }
+})
+
+test('a failed charge (ON_HOLD) keeps Pro, marked past_due; paid again → active', () => {
+    const users = [owner()]
+    apply(sub('ACTIVE'), users)
+    assert.equal(apply(sub('ON_HOLD'), users).changed, true)
+    assert.equal(users[0].subscription.plan, 'PRO')
+    assert.equal(users[0].subscription.paymentStatus, 'past_due')
+    apply(sub('ACTIVE', { next_schedule_date: '2027-03-01T10:00:00+05:30' }), users)
+    assert.equal(users[0].subscription.paymentStatus, 'active')
+    assert.equal(users[0].subscription.renewsAt, '2027-03-01T04:30:00.000Z')
+})
+
+test('cancelled → Pro until the period paid for ends, then Free', () => {
+    const users = [owner()]
+    apply(sub('ACTIVE'), users)
+    apply(sub('CUSTOMER_CANCELLED'), users)
+    const s = users[0].subscription
+    assert.equal(s.plan, 'PRO')
+    assert.equal(s.paymentStatus, 'canceled')
+    assert.equal(s.endsAt, '2027-02-01T04:30:00.000Z')
+    assert.equal(effectiveSubscription(s, NOW).plan, 'PRO')
+    assert.equal(effectiveSubscription(s, Date.parse('2027-02-02T00:00:00Z')).plan, 'FREE')
+    assert.equal(effectiveSubscription(s, Date.parse('2027-02-02T00:00:00Z')).maxClusters, 1)
+    // a repeated cancel changes nothing
+    assert.equal(apply(sub('CANCELLED'), users).changed, false)
+})
+
+test('ended after failed payments → Free at once (nothing was paid for)', () => {
+    const users = [owner()]
+    apply(sub('ACTIVE'), users)
+    apply(sub('ON_HOLD'), users)
+    apply(sub('CANCELLED'), users)
+    assert.equal(users[0].subscription.plan, 'FREE')
+    assert.equal(users[0].subscription.maxClusters, 1)
+})
+
+test('an abandoned or older subscription ending does not touch the current one', () => {
+    const users = [owner()]
+    apply(sub('ACTIVE'), users)
+    const before = JSON.stringify(users)
+    for (const st of ['LINK_EXPIRED', 'CANCELLED', 'ON_HOLD']) {
+        assert.equal(apply(sub(st, { subscription_id: 'kz_u1_old' }), users).changed, false, st)
+    }
+    assert.equal(JSON.stringify(users), before)
+})
+
+test('a second active subscription replaces the first, which is to be cancelled', () => {
+    const users = [owner()]
+    apply(sub('ACTIVE'), users)
+    const r = apply(sub('ACTIVE', { subscription_id: 'kz_u1_b' }), users)
+    assert.equal(r.replaced, 'kz_u1_a')
+    assert.equal(users[0].subscription.cashfreeSubscriptionId, 'kz_u1_b')
+})
+
+test('subscriptions of unknown users, untagged or with an unknown status change nothing', () => {
+    const users = [owner()]
+    const before = JSON.stringify(users)
+    assert.equal(apply(sub('ACTIVE', { subscription_tags: { kubeez_user: 'someone-else' } }), users).changed, false)
+    assert.equal(apply(sub('ACTIVE', { subscription_tags: null }), users).changed, false)
+    assert.equal(apply({ subscription_status: 'ACTIVE' }, users).changed, false)
+    apply(sub('ACTIVE'), users)
+    const active = JSON.stringify(users)
+    assert.equal(apply(sub('SOMETHING_NEW'), users).changed, false)
+    assert.equal(JSON.stringify(users), active)
+    assert.notEqual(active, before)
+})
+
+test('yearly subscriptions; ACTIVE without a next date → a cycle from now', () => {
+    const users = [owner()]
+    apply(sub('ACTIVE', { next_schedule_date: null, subscription_tags: { kubeez_user: 'u1', plan: 'PRO', cycle: 'yearly' } }), users)
+    assert.equal(users[0].subscription.billingCycle, 'yearly')
+    assert.equal(users[0].subscription.renewsAt, new Date(NOW + 365 * 864e5).toISOString())
+})
+
+test('the periodic check covers paid Cashfree subscriptions only', () => {
+    const users = [owner(), { id: 'u2', subscription: { plan: 'FREE', cashfreeSubscriptionId: 'x' } }, { id: 'u3', subscription: { plan: 'PRO' } }]
+    apply(sub('ACTIVE'), users)
+    assert.deepEqual(subscriptionsToCheck(users), ['kz_u1_a'])
+})
+
+test('webhook signature: base64 HMAC-SHA256 of timestamp + raw body', () => {
+    const body = '{"type":"SUBSCRIPTION_STATUS_CHANGED","data":{}}'
+    const ts = '1735689600000'
+    const sig = crypto.createHmac('sha256', 'secret').update(ts + body).digest('base64')
+    assert.equal(verifyWebhookSignature(Buffer.from(body), ts, sig, 'secret'), true)
+    assert.equal(verifyWebhookSignature(body, ts, sig, 'secret'), true)
+    assert.equal(verifyWebhookSignature(body + ' ', ts, sig, 'secret'), false)
+    assert.equal(verifyWebhookSignature(body, '1735689600001', sig, 'secret'), false)
+    assert.equal(verifyWebhookSignature(body, ts, sig, 'other'), false)
+    assert.equal(verifyWebhookSignature(body, ts, '', 'secret'), false)
+    assert.equal(verifyWebhookSignature(body, ts, sig, ''), false)
+})
+
+test('settings: sandbox unless production; prices in rupees; webhook key defaults to the client secret', () => {
+    const c = cashfreeConfig({ CASHFREE_CLIENT_ID: 'id', CASHFREE_CLIENT_SECRET: 's', CASHFREE_PRO_MONTHLY_INR: '3999', CASHFREE_PRO_YEARLY_INR: 'abc' })
+    assert.equal(c.configured, true)
+    assert.equal(c.mode, 'sandbox')
+    assert.equal(c.baseUrl, 'https://sandbox.cashfree.com/pg')
+    assert.deepEqual(c.prices, { monthly: 3999, yearly: null })
+    assert.equal(c.webhookSecret, 's')
+    assert.deepEqual(c.paymentMethods, ['upi', 'card'])
+    assert.equal(cashfreeConfig({ CASHFREE_ENV: 'PRODUCTION' }).baseUrl, 'https://api.cashfree.com/pg')
+    assert.equal(cashfreeConfig({}).configured, false)
+    assert.equal(planIdFor('monthly', 3999), 'kubeez-pro-monthly-3999')
+})
+
+test('checkout options: available only with keys and a monthly price (or the mock outside production)', () => {
+    assert.equal(checkoutOptions({}).available, false)
+    assert.equal(checkoutOptions({ CASHFREE_CLIENT_ID: 'i', CASHFREE_CLIENT_SECRET: 's' }).available, false)
+    assert.equal(checkoutOptions({ CASHFREE_CLIENT_ID: 'i', CASHFREE_CLIENT_SECRET: 's', CASHFREE_PRO_MONTHLY_INR: '999' }).available, true)
+    assert.equal(checkoutOptions({ CASHFREE_MOCK: 'true' }).available, true)
+    assert.equal(checkoutOptions({ CASHFREE_MOCK: 'true', NODE_ENV: 'production' }).available, false)
+    assert.equal(JSON.stringify(checkoutOptions({ CASHFREE_CLIENT_ID: 'i', CASHFREE_CLIENT_SECRET: 'topsecret' })).includes('topsecret'), false)
+})
+
+test('phone numbers: 10-digit Indian mobiles, with or without +91 / 0', () => {
+    assert.equal(normalizePhone('9876543210'), '9876543210')
+    assert.equal(normalizePhone('+91 98765 43210'), '9876543210')
+    assert.equal(normalizePhone('09876543210'), '9876543210')
+    assert.equal(normalizePhone('919876543210'), '9876543210')
+    assert.equal(normalizePhone('1234567890'), null)
+    assert.equal(normalizePhone('98765'), null)
+    assert.equal(normalizePhone(''), null)
+})
+
+test('API calls: version, keys, plan made once (an existing one is fine), subscription request', async () => {
+    const calls = []
+    const reply = (status, body) => ({ ok: status < 300, status, text: async () => JSON.stringify(body) })
+    const fetchStub = async (url, opts) => {
+        calls.push({ url, ...opts, body: opts.body ? JSON.parse(opts.body) : null })
+        if (url.endsWith('/plans')) return reply(400, { message: 'plan with the same plan_id already exists' })
+        if (url.endsWith('/subscriptions')) return reply(200, { subscription_session_id: 'sess_1', subscription_status: 'INITIALIZED' })
+        return reply(404, { message: 'subscription not found' })
+    }
+    const cf = cashfreeClient(cashfreeConfig({ CASHFREE_CLIENT_ID: 'id', CASHFREE_CLIENT_SECRET: 'sec', CASHFREE_PRO_MONTHLY_INR: '3999' }), fetchStub)
+
+    assert.equal(await cf.ensurePlan('monthly'), 'kubeez-pro-monthly-3999')
+    assert.equal(await cf.ensurePlan('monthly'), 'kubeez-pro-monthly-3999')
+    assert.equal(calls.filter(c => c.url.endsWith('/plans')).length, 1)
+    const plan = calls[0]
+    assert.equal(plan.headers['x-api-version'], API_VERSION)
+    assert.equal(plan.headers['x-client-id'], 'id')
+    assert.equal(plan.headers['x-client-secret'], 'sec')
+    assert.ok(plan.headers['x-idempotency-key'])
+    assert.equal(plan.body.plan_type, 'PERIODIC')
+    assert.equal(plan.body.plan_recurring_amount, 3999)
+    assert.equal(plan.body.plan_interval_type, 'MONTH')
+    await assert.rejects(cf.ensurePlan('yearly'), /No yearly price/)
+
+    const created = await cf.createSubscription({ subscriptionId: 'kz_1', planId: 'p', customer: { name: 'alice', email: 'a@example.com', phone: '9876543210' }, returnUrl: 'https://x/settings', tags: { kubeez_user: 'u1' }, firstChargeAt: '2027-01-02T02:00:00.000Z' })
+    assert.equal(created.subscription_session_id, 'sess_1')
+    const s = calls.at(-1).body
+    assert.equal(s.customer_details.customer_phone, '9876543210')
+    assert.equal(s.plan_details.plan_id, 'p')
+    assert.equal(s.subscription_meta.return_url, 'https://x/settings')
+    assert.deepEqual(s.authorization_details.payment_methods, ['upi', 'card'])
+
+    await assert.rejects(cf.getSubscription('nope'), e => e.status === 404 && /subscription not found/.test(e.message))
+    assert.ok(calls.at(-1).url.endsWith('/subscriptions/nope'))
+})

@@ -147,8 +147,13 @@ test('workspace cluster quota counts org clusters (incl. legacy)', async () => {
     assert.match(r.data.error, /currently managing 2/)
 })
 
-test('no free PRO upgrade without STRIPE_MOCK', async () => {
-    assert.equal((await api('POST', '/api/stripe/create-checkout-session', alice.token, { planId: 'pro' })).status, 503)
+test('no free PRO upgrade without Cashfree (or CASHFREE_MOCK)', async () => {
+    assert.equal((await api('POST', '/api/cashfree/checkout', alice.token, { cycle: 'monthly', phone: '9876543210' })).status, 503)
+})
+
+test('Cashfree webhook: an unsigned or wrongly signed event is refused', async () => {
+    const r = await fetch(`${srv.url}/api/cashfree/webhook`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-webhook-timestamp': '1', 'x-webhook-signature': 'bad' }, body: '{"type":"SUBSCRIPTION_STATUS_CHANGED"}' })
+    assert.ok([401, 503].includes(r.status))
 })
 
 test('offsite backup API: plan-gated, tenant-scoped, validated', async () => {
