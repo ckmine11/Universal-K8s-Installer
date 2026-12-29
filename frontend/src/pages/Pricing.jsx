@@ -235,6 +235,7 @@ export default function Pricing() {
                         { q: 'What happens when the trial ends, or I hit a limit?', a: 'Clusters, apps and settings stay and keep running. You cannot add more than the Free limits allow, and Pro sections show an upgrade card instead of their content until you upgrade.' },
                         { q: 'Can I change plans later?', a: 'Yes. Upgrade or downgrade anytime. Changes apply immediately and billing is prorated.' },
                         { q: 'Do I need a credit card for the Free plan?', a: 'No. The Free plan is free forever — no card required.' },
+                        { q: 'Is it safe to give KubeEZ access to my servers?', a: 'Your apps and their data stay on your own servers. The SSH keys, passwords and tokens you give KubeEZ are stored encrypted (AES-256-GCM), every action is in a tamper-evident audit trail, and private servers need no open port. The full details are on the Security page: k8scluster.space/security.' },
                         { q: 'Where do my clusters run?', a: 'On your own servers, VPS or cloud. KubeEZ reaches them over SSH or a secure agent — your workloads never leave your infrastructure.' },
                     ].map((faq, i) => <FAQItem key={i} q={faq.q} a={faq.a} />)}
                 </div>
@@ -247,6 +248,7 @@ export default function Pricing() {
             <p className="mt-3 text-center text-slate-600 text-xs">
                 Prices in {cur === 'USD' ? 'US dollars' : 'Indian rupees'}. KubeEZ is operated by Chandan Kumar ·{' '}
                 <a href="/terms" className="hover:text-slate-400 underline">Terms</a> ·{' '}
+                <a href="/security" className="hover:text-slate-400 underline">Security</a> ·{' '}
                 <a href="/privacy" className="hover:text-slate-400 underline">Privacy</a> ·{' '}
                 <a href="/refund-policy" className="hover:text-slate-400 underline">Refunds and cancellation</a> ·{' '}
                 <a href="/contact" className="hover:text-slate-400 underline">Contact</a>

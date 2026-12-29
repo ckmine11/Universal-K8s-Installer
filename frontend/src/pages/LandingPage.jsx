@@ -680,7 +680,7 @@ export default function LandingPage() {
                     <div>
                         <div className="text-xs font-semibold uppercase tracking-[0.18em] text-slate-500">Legal</div>
                         <ul className="mt-4 space-y-2.5 text-slate-400">
-                            {[['/terms', 'Terms and Conditions'], ['/privacy', 'Privacy Policy'], ['/refund-policy', 'Refund and Cancellation'], ['/shipping-policy', 'Delivery Policy'], ['/contact', 'Contact Us']].map(([h, l]) => <li key={h}><a href={h} className="hover:text-white transition-colors">{l}</a></li>)}
+                            {[['/security', 'Security'], ['/terms', 'Terms and Conditions'], ['/privacy', 'Privacy Policy'], ['/refund-policy', 'Refund and Cancellation'], ['/shipping-policy', 'Delivery Policy'], ['/contact', 'Contact Us']].map(([h, l]) => <li key={h}><a href={h} className="hover:text-white transition-colors">{l}</a></li>)}
                         </ul>
                     </div>
                     <div>
