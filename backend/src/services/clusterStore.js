@@ -152,6 +152,26 @@ class ClusterStore {
         }
     }
 
+    // Change some fields of a saved cluster; everything else stays as it is.
+    // addNodes: { masterNodes, workerNodes } that are not in the record yet.
+    // → false when the cluster is gone (never created again).
+    async patchCluster(id, fields, { addNodes = null } = {}) {
+        return this.withLock(async () => {
+            const raw = JSON.parse(await fs.promises.readFile(CLUSTERS_FILE, 'utf8').catch(() => '[]'))
+            const c = raw.find(x => x.id === id)
+            if (!c) return false
+            Object.assign(c, fields, { updatedAt: new Date().toISOString() })
+            if (addNodes) {
+                const known = new Set([...(c.masterNodes || []), ...(c.workerNodes || [])].map(n => n.ip))
+                for (const k of ['masterNodes', 'workerNodes']) {
+                    c[k] = [...(c[k] || []), ...this._encryptNodes((addNodes[k] || []).filter(n => !known.has(n.ip)))]
+                }
+            }
+            await this._write(JSON.stringify(raw, null, 2))
+            return true
+        })
+    }
+
     // One-time migration: clusters completed before orgId was persisted only
     // carry ownerId, which hides them from the owner's team members. Stamp the
     // owner's current orgId onto them. Raw file edit — credentials untouched.

@@ -9,6 +9,7 @@ import { addonSettingsStore } from '../addonSettings.js'
 import { canSeeCluster, canOn, accessOn, nsMatches } from '../accessControl.js'
 import { lastCveTotals } from '../cveAlerts.js'
 import { canAccessResource } from '../../utils/access.js'
+import { neverInstalled } from '../../utils/clusterState.js'
 import { riskScore, newestSnapshot, cachedSnapshot } from './risk.js'
 import { fleetView } from './fleet.js'
 import { ADVISOR_SCRIPT, analyze as analyzeAdvisor } from './advisor.js'
@@ -56,7 +57,7 @@ export async function riskOf(cluster, { deep }) {
 
 /** The whole fleet the member can see — facts, no cluster calls. */
 export async function fleetFor(user) {
-    const clusters = (await visibleClusters(user)).filter(c => c.status !== 'failed')
+    const clusters = (await visibleClusters(user)).filter(c => !neverInstalled(c))
     const incidents = openIncidents(user, clusters)
     const risks = {}
     for (const c of clusters) { const r = await riskOf(c, { deep: false }); risks[c.id] = { score: r.score, level: r.level, top: r.factors[0]?.label || null } }

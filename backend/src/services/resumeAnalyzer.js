@@ -109,7 +109,7 @@ class ResumeAnalyzer {
 
             if (cpOk) {
                 const nodesOut = await run(ssh,
-                    `${KB} kubectl get nodes --no-headers 2>/dev/null`)
+                    `${KB} kubectl get nodes --no-headers -o wide 2>/dev/null`)
                 const nodeLines = nodesOut.out.split('\n').filter(Boolean)
 
                 // Get all joined node names (hostname as k8s knows them)
@@ -123,10 +123,13 @@ class ResumeAnalyzer {
                 missingWorkers = expectedWorkers.filter(w => {
                     const hn = (w.hostname || '').toLowerCase()
                     const ip = (w.ip || '').toLowerCase()
-                    return !joinedWorkerNames.some(jn =>
-                        jn.toLowerCase().includes(hn) || jn.toLowerCase().includes(ip) ||
-                        hn.includes(jn.toLowerCase())
-                    )
+                    // by address (INTERNAL-IP), or by name — a worker saved without a
+                    // hostname must not match every node
+                    if (ip && nodeLines.some(l => l.toLowerCase().split(/\s+/).includes(ip))) return false
+                    return !joinedWorkerNames.some(name => {
+                        const jn = name.toLowerCase()
+                        return (hn && (jn.includes(hn) || hn.includes(jn))) || (ip && jn.includes(ip))
+                    })
                 })
 
                 nodesJoinedOk = expectedWorkers.length === 0 || missingWorkers.length === 0

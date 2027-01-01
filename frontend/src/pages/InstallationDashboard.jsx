@@ -46,6 +46,8 @@ export default function InstallationDashboard({ installationId, onGoHome, onScal
     const [logs, setLogs] = useState([])
     const [currentStep, setCurrentStep] = useState('Initializing...')
     const [clusterInfo, setClusterInfo] = useState(null)
+    // the cluster this job works on (its own id only for a new installation)
+    const jobClusterId = clusterInfo?.originalClusterId || installationId
     const isAddonJob = ['addon-only', 'addon-uninstall', 'addon-reinstall'].includes(clusterInfo?.mode)
     const logsEndRef = useRef(null)
     const wsRef = useRef(null)
@@ -99,7 +101,7 @@ export default function InstallationDashboard({ installationId, onGoHome, onScal
 
         setInstallingAddons(true)
         try {
-            const res = await apiFetch(`/api/clusters/${installationId}/addons`, {
+            const res = await apiFetch(`/api/clusters/${jobClusterId}/addons`, {
                 method: 'POST',
                 body: JSON.stringify({ addons: addonSelection })
             })
@@ -133,7 +135,7 @@ export default function InstallationDashboard({ installationId, onGoHome, onScal
         }
         setIsUpgrading(true)
         try {
-            const res = await apiFetch(`/api/clusters/${installationId}/upgrade`, {
+            const res = await apiFetch(`/api/clusters/${jobClusterId}/upgrade`, {
                 method: 'POST',
                 body: JSON.stringify({ targetVersion })
             })
@@ -349,7 +351,7 @@ export default function InstallationDashboard({ installationId, onGoHome, onScal
 
     const downloadKubeconfig = async () => {
         try {
-            const res = await apiFetch(`/api/clusters/${installationId}/kubeconfig`)
+            const res = await apiFetch(`/api/clusters/${jobClusterId}/kubeconfig`)
 
             if (!res.ok) {
                 const errData = await res.json()
@@ -360,7 +362,7 @@ export default function InstallationDashboard({ installationId, onGoHome, onScal
             const url = URL.createObjectURL(blob)
             const a = document.createElement('a')
             a.href = url
-            a.download = `kubeconfig-${installationId}.yaml`
+            a.download = `kubeconfig-${jobClusterId}.yaml`
             a.click()
             URL.revokeObjectURL(url)
         } catch (error) {
@@ -375,7 +377,7 @@ export default function InstallationDashboard({ installationId, onGoHome, onScal
         addLog('warning', '⛔ Requesting cancellation...')
         try {
             const res = await apiFetch(`/api/clusters/${installationId}/cancel`, { method: 'POST' })
-            if (!res.ok) throw new Error('Cancel request failed')
+            if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || 'Cancel request failed')
             setStatus('cancelled')
         } catch (err) {
             addLog('error', `Cancel failed: ${err.message}`)
@@ -388,7 +390,7 @@ export default function InstallationDashboard({ installationId, onGoHome, onScal
         setIsResuming(true)
         try {
             // Analyze current cluster state, then resume from where it stopped
-            const clusterId = clusterInfo?.originalClusterId || installationId
+            const clusterId = jobClusterId
             const aRes = await apiFetch(`/api/clusters/${clusterId}/analyze`, { method: 'POST' })
             const analysis = await aRes.json()
             if (!aRes.ok) throw new Error(analysis.error || 'Analysis failed')
@@ -495,7 +497,7 @@ export default function InstallationDashboard({ installationId, onGoHome, onScal
                                     <Activity className="w-8 h-8 text-red-500" />
                                 </div>
                                 <div>
-                                    <h2 className="text-2xl font-black text-white">{({ upgrade: 'Upgrade Halted', 'addon-only': 'Add-on Installation Halted', 'addon-uninstall': 'Add-on Uninstall Halted', 'addon-reinstall': 'Add-on Reinstall Halted' }[clusterInfo?.mode]) || 'Installation Halted'}</h2>
+                                    <h2 className="text-2xl font-black text-white">{({ upgrade: 'Upgrade Halted', scale: 'Adding Nodes Halted', 'addon-only': 'Add-on Installation Halted', 'addon-uninstall': 'Add-on Uninstall Halted', 'addon-reinstall': 'Add-on Reinstall Halted' }[clusterInfo?.mode]) || 'Installation Halted'}</h2>
                                     <p className="text-red-400 font-medium">Error Code: {errorState.reason || 'UNKNOWN_ERROR'}</p>
                                 </div>
                             </div>
@@ -749,9 +751,9 @@ export default function InstallationDashboard({ installationId, onGoHome, onScal
                 <div className="flex items-center justify-between">
                     <div>
                         <h1 className="text-3xl font-bold mb-2">
-                            {status === 'running' && ({ upgrade: 'Upgrading Kubernetes Cluster...', 'addon-only': 'Installing Add-ons...', 'addon-uninstall': 'Uninstalling Add-on...', 'addon-reinstall': 'Reinstalling Add-on...' }[clusterInfo?.mode] || 'Installing Kubernetes Cluster...')}
-                            {status === 'completed' && ({ upgrade: '✅ Cluster Upgrade Complete!', 'addon-only': '✅ Add-ons Installed!', 'addon-uninstall': '✅ Add-on Uninstalled!', 'addon-reinstall': '✅ Add-on Reinstalled!' }[clusterInfo?.mode] || '✅ Cluster Installation Complete!')}
-                            {status === 'failed' && ({ upgrade: '❌ Upgrade Failed', 'addon-only': '❌ Add-on Installation Failed', 'addon-uninstall': '❌ Add-on Uninstall Failed', 'addon-reinstall': '❌ Add-on Reinstall Failed' }[clusterInfo?.mode] || '❌ Installation Failed')}
+                            {status === 'running' && ({ upgrade: 'Upgrading Kubernetes Cluster...', scale: 'Adding Nodes to the Cluster...', 'addon-only': 'Installing Add-ons...', 'addon-uninstall': 'Uninstalling Add-on...', 'addon-reinstall': 'Reinstalling Add-on...' }[clusterInfo?.mode] || 'Installing Kubernetes Cluster...')}
+                            {status === 'completed' && ({ upgrade: '✅ Cluster Upgrade Complete!', scale: '✅ Nodes Added!', 'addon-only': '✅ Add-ons Installed!', 'addon-uninstall': '✅ Add-on Uninstalled!', 'addon-reinstall': '✅ Add-on Reinstalled!' }[clusterInfo?.mode] || '✅ Cluster Installation Complete!')}
+                            {status === 'failed' && ({ upgrade: '❌ Upgrade Failed', scale: '❌ Adding Nodes Failed', 'addon-only': '❌ Add-on Installation Failed', 'addon-uninstall': '❌ Add-on Uninstall Failed', 'addon-reinstall': '❌ Add-on Reinstall Failed' }[clusterInfo?.mode] || '❌ Installation Failed')}
                             {status === 'cancelled' && '⛔ Installation Cancelled'}
                         </h1>
                         <p className="text-gray-400">Installation ID: {installationId}</p>
@@ -792,7 +794,14 @@ export default function InstallationDashboard({ installationId, onGoHome, onScal
                         )}
 
                         {/* Resume — after cancel or failure (skips completed steps); not for add-on jobs */}
-                        {canResume && !isAddonJob && (status === 'cancelled' || status === 'failed') && (
+                        {/* (an upgrade or added nodes are tried again from the cluster page) */}
+                        {['upgrade', 'scale'].includes(clusterInfo?.mode) && (status === 'cancelled' || status === 'failed') && (
+                            <button onClick={() => navigate(`/cluster/${jobClusterId}`)}
+                                className="flex items-center space-x-2 px-5 py-3 bg-white/5 hover:bg-white/10 border border-white/10 rounded-xl font-bold transition-colors">
+                                <span>Back to cluster</span>
+                            </button>
+                        )}
+                        {canResume && !isAddonJob && !['upgrade', 'scale'].includes(clusterInfo?.mode) && (status === 'cancelled' || status === 'failed') && (
                             <button
                                 onClick={handleResumeFromDashboard}
                                 disabled={isResuming}
@@ -894,7 +903,7 @@ export default function InstallationDashboard({ installationId, onGoHome, onScal
                                 <span>Download Kubeconfig</span>
                             </button>
                             <button
-                                onClick={() => onScaleCluster(clusterInfo)}
+                                onClick={() => onScaleCluster({ ...clusterInfo, id: jobClusterId })}
                                 className="w-full flex items-center justify-center space-x-2 px-4 py-3 bg-purple-600 hover:bg-purple-700 rounded-lg transition-colors"
                             >
                                 <Plus className="w-5 h-5" />
@@ -953,7 +962,7 @@ export default function InstallationDashboard({ installationId, onGoHome, onScal
                         </div>
                     </div>
                     <button
-                        onClick={() => onScaleCluster(clusterInfo)}
+                        onClick={() => onScaleCluster({ ...clusterInfo, id: jobClusterId })}
                         className="px-8 py-3 bg-blue-600 hover:bg-blue-700 rounded-lg font-bold transition-all shadow-lg shadow-blue-500/20"
                     >
                         Add New Node
@@ -1174,7 +1183,7 @@ export default function InstallationDashboard({ installationId, onGoHome, onScal
                             </p>
                         </div>
                         <button
-                            onClick={() => onScaleCluster(clusterInfo)}
+                            onClick={() => onScaleCluster({ ...clusterInfo, id: jobClusterId })}
                             className="flex items-center justify-center space-x-2 px-8 py-4 bg-blue-600 hover:bg-blue-700 text-white rounded-[20px] font-bold transition-all shadow-xl shadow-blue-500/20 active:scale-95 whitespace-nowrap"
                         >
                             <Plus className="w-5 h-5" />

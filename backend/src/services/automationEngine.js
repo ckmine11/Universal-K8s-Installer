@@ -1319,6 +1319,8 @@ class AutomationEngine {
 
     async upgradeCluster(cluster, targetVersion, callbacks) {
         const { onLog, onProgress, onComplete, onError } = callbacks
+        // cancelled: stop between nodes, never in the middle of one
+        const ck = () => { if (typeof callbacks.checkCancel === 'function') callbacks.checkCancel() }
 
         try {
             onLog('info', `🚀 Starting Cluster Upgrade to v${targetVersion}...`)
@@ -1372,6 +1374,7 @@ class AutomationEngine {
             onLog('info', `🔎 Preflight: checking all ${allNodes.length} node(s) for Kubernetes v${targetVersion}...`)
             report(1, 'Preflight checks on all nodes...')
             for (let i = 0; i < allNodes.length; i++) {
+                ck()
                 const node = allNodes[i]
                 const isFirstMaster = node.role === 'master' && i === 0
                 const ssh = await this.connectSSH(node)
@@ -1398,6 +1401,7 @@ class AutomationEngine {
             let firstMasterUpgraded = false
 
             for (let i = 0; i < allNodes.length; i++) {
+                ck()
                 const node = allNodes[i]
                 const nodeStart = PREFLIGHT_END + nodeSpan * i
                 const nodeLabel = `Node ${i + 1}/${allNodes.length} · ${node.ip} (${node.role})`
@@ -1513,7 +1517,7 @@ class AutomationEngine {
 
     validateUpgradePath(currentVersion, targetVersion) {
         // Parse "1.28.2" -> [1, 28, 2]
-        const parse = (v) => v.split('.').map(Number)
+        const parse = (v) => String(v || '').replace(/^v/, '').split('.').map(Number)
         const [cMajor, cMinor] = parse(currentVersion)
         const [tMajor, tMinor] = parse(targetVersion)
 
@@ -1590,6 +1594,7 @@ class AutomationEngine {
             let joinCommand = null
 
             for (const step of steps) {
+                if (typeof callbacks.checkCancel === 'function') callbacks.checkCancel()
                 onProgress(STEP_PROGRESS[step] ?? 50, `Running: ${step}...`)
 
                 switch (step) {

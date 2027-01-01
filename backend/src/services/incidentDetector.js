@@ -28,7 +28,7 @@ const RECONNECT_MAX_MS     = 5 * 60 * 1000
 const INCIDENT_TTL_MS      = 7 * 24 * 60 * 60 * 1000   // a week of history (stats, MTTR)
 const DEDUP_WINDOW_MS      = 5 * 60 * 1000              // re-run a playbook at most every 5 min
 const MAX_POLL_FAILURES    = 3
-const MAX_INCIDENTS        = 500
+const MAX_INCIDENTS        = 500                         // per workspace (closed ones go first)
 const PERSIST_MS           = 5 * 60 * 1000              // workloads / PVCs must be unhealthy this long
 const CP_GRACE_MS          = 2 * 60 * 1000              // a control-plane pod restarting briefly is normal
 const CERT_WARN_DAYS       = 30
@@ -113,7 +113,11 @@ export function analyzePods(data, now = Date.now()) {
         if (pod.status?.phase === 'Pending' && pod.metadata?.creationTimestamp) {
             const age = now - new Date(pod.metadata.creationTimestamp).getTime()
             if (age > PERSIST_MS) {
+                // not scheduled, or a container that cannot start (an init container that crashes, a missing Secret …)
+                const stuck = [...(pod.status?.initContainerStatuses || []), ...(pod.status?.containerStatuses || [])]
+                    .find(c => c.state?.waiting?.reason && !['PodInitializing', 'ContainerCreating'].includes(c.state.waiting.reason))
                 const why = (pod.status?.conditions || []).find(c => c.type === 'PodScheduled' && c.status === 'False')?.message
+                    || (stuck && `${stuck.name}: ${stuck.state.waiting.reason}${stuck.state.waiting.message ? ` (${stuck.state.waiting.message.slice(0, 200)})` : ''}`)
                 out.push({ reason: 'PodPendingTooLong', target: name, namespace: ns, nodeName, ownerHint, message: `${ns}/${name} Pending for ${Math.round(age / 60000)}m${why ? ` — ${why}` : ''}` })
             }
         }
@@ -283,6 +287,8 @@ class IncidentDetector {
         this.streams   = new Map()   // clusterId -> { ssh, timers:[], failCount, cluster }
         this.reconnect = new Map()   // clusterId -> attempt count
         this.watched   = new Map()   // clusterId -> cluster (everything we try to monitor)
+        this.connecting = new Map()  // clusterId -> token of the connection attempt in progress
+        this.retryTimers = new Map() // clusterId -> the one pending reconnect
         this.skipped   = []          // [{ cluster, reason }] saved clusters we do not watch
         this.firstSeen = new Map()   // condition key -> first time seen (for "unhealthy > 5 min")
         this.lastCheck = new Map()   // clusterId -> last successful health check
@@ -319,7 +325,8 @@ class IncidentDetector {
     getStats(filter = () => true, days = 7) {
         const now = Date.now(), from = now - days * 86400e3
         const list = this.incidents.filter(filter).filter(i => new Date(i.timestamp).getTime() >= from)
-        const open = list.filter(i => !CLOSED.has(i.status))
+        // open now — also a problem that started before this period
+        const open = this.getIncidents().filter(filter).filter(i => !CLOSED.has(i.status))
         const closed = list.filter(i => CLOSED.has(i.status))
         const resolved = list.filter(i => i.status === 'resolved').length
         const failed = list.filter(i => i.status === 'failed').length
@@ -335,7 +342,11 @@ class IncidentDetector {
         const perCluster = {}
         for (const i of list) {
             const c = perCluster[i.clusterId] ||= { clusterId: i.clusterId, clusterName: i.clusterName, open: 0, total: 0, critical: 0 }
-            c.total++; if (!CLOSED.has(i.status)) { c.open++; if (sev(i) === 'critical') c.critical++ }
+            c.total++
+        }
+        for (const i of open) {
+            const c = perCluster[i.clusterId] ||= { clusterId: i.clusterId, clusterName: i.clusterName, open: 0, total: 0, critical: 0 }
+            c.open++; if (sev(i) === 'critical') c.critical++
         }
         return {
             days, total: list.length,
@@ -359,7 +370,7 @@ class IncidentDetector {
     _save() {
         clearTimeout(this._saveTimer)
         this._saveTimer = setTimeout(() => {
-            writeFileAtomic(INCIDENTS_FILE, JSON.stringify(this.incidents.slice(0, MAX_INCIDENTS)))
+            writeFileAtomic(INCIDENTS_FILE, JSON.stringify(this.incidents))
                 .catch(e => console.error('[AutoHealing] Could not save incidents:', e.message))
         }, 1000)
         this._saveTimer.unref?.()
@@ -425,6 +436,11 @@ class IncidentDetector {
         const api = usesApi(cluster)   // imported: watched through the Kubernetes API
         if (!master && !api) return
         this.watched.set(cluster.id, cluster)
+        if (this.connecting.has(cluster.id)) return // an attempt is under way
+        const token = Symbol(cluster.id)
+        this.connecting.set(cluster.id, token)
+        // stopped (deleted, upgrade started …) while connecting: this attempt no longer counts
+        const superseded = () => this.connecting.get(cluster.id) !== token
 
         // Gateway-Agent routing needs ownerId/orgId on the node
         const node = master ? { ...master, ownerId: cluster.ownerId, orgId: cluster.orgId } : null
@@ -440,11 +456,16 @@ class IncidentDetector {
                 if (r.code !== 0) throw new Error((r.stderr || r.stdout || 'the API did not answer').trim().split('\n').pop())
             } else ssh = await this.automationEngine.connectSSH(node)
         } catch (err) {
+            try { ssh?.dispose?.() } catch { /* nothing to close */ }
+            if (superseded()) return
+            this.connecting.delete(cluster.id)
             console.error(`[AutoHealing] Connect failed for ${cname(cluster)}: ${err.message}`)
             this._unreachable(cluster, err.message)
             return this._scheduleReconnect(cluster)
         }
 
+        if (superseded()) { try { ssh.dispose?.() } catch { /* already closed */ } return }
+        this.connecting.delete(cluster.id)
         this.reconnect.set(cluster.id, 0)
         // reachable again: the "unreachable" incident clears
         this.unreachableSince.delete(cluster.id)
@@ -485,11 +506,14 @@ class IncidentDetector {
         this.reconnect.set(cluster.id, attempt + 1)
         const delay = Math.min(RECONNECT_BASE_MS * Math.pow(2, attempt), RECONNECT_MAX_MS)
         console.log(`[AutoHealing] Reconnecting to ${cname(cluster)} in ${Math.round(delay / 1000)}s`)
+        clearTimeout(this.retryTimers.get(cluster.id))
         const t = setTimeout(() => {
+            this.retryTimers.delete(cluster.id)
             const latest = this.watched.get(cluster.id)
             if (latest) this.startWatching(latest)
         }, delay)
         t.unref?.()
+        this.retryTimers.set(cluster.id, t)
     }
 
     _cleanup(clusterId) {
@@ -510,9 +534,12 @@ class IncidentDetector {
         if (healingPolicyStore.inMaintenance(cluster.orgId, clusterId)) return null
         try {
             const out = await fn(stream.ssh)
+            // the cluster was removed, paused or reconnected meanwhile: the answer no longer counts
+            if (this.streams.get(clusterId) !== stream) return null
             stream.failCount = 0
             return out
         } catch (e) {
+            if (this.streams.get(clusterId) !== stream) return null
             stream.failCount++
             if (stream.failCount >= MAX_POLL_FAILURES) {
                 console.warn(`[AutoHealing] ${cname(cluster)} SSH unhealthy (${stream.failCount}x) — reconnecting`)
@@ -529,6 +556,7 @@ class IncidentDetector {
     }
 
     _apply(cluster, findings, reasons) {
+        if (!cluster) return   // no longer watched
         const seen = new Set()
         for (const f of findings) { const k = this._createIncident(cluster, f); if (k) seen.add(k) }
         this._clearGone(cluster, reasons, seen)
@@ -636,14 +664,16 @@ class IncidentDetector {
         for (const inc of this.incidents) {
             if (inc.clusterId !== cluster.id || !reasons.has(inc.reason) || CLOSED.has(inc.status)) continue
             if (seenKeys.has(inc._key)) continue
-            const fixedByUs = inc.status === 'remediating'
+            // turned off in the workspace policy: closed without claiming it is fixed
+            const off = healingPolicyStore.policy(cluster.orgId, inc.reason) === 'off'
+            const fixedByUs = !off && inc.status === 'remediating'
             inc.status = fixedByUs ? 'resolved' : 'cleared'
-            inc.details = fixedByUs ? 'Fixed — no longer detected after the automatic fix' : 'No longer detected — the problem went away'
+            inc.details = off ? 'Closed — this problem type is turned off in the workspace policy' : fixedByUs ? 'Fixed — no longer detected after the automatic fix' : 'No longer detected — the problem went away'
             inc.updatedAt = inc.closedAt = new Date().toISOString()
             this._tl(inc, inc.status, inc.details)
             changed = true
             this._emit('close', inc)
-            if (!inc.causedBy) notifier.emit(inc.orgId, {
+            if (!inc.causedBy && !off) notifier.emit(inc.orgId, {
                 type: 'incident_resolved', severity: 'success', recovery: inc.severity === 'critical', key: `resolved|${inc._key}`,
                 title: `${fixedByUs ? 'Fixed' : 'Cleared'}: ${label(inc.reason)} — ${alertTarget(inc)}`,
                 text: inc.details, clusterId: inc.clusterId, clusterName: inc.clusterName, link: '/incidents'
@@ -696,6 +726,7 @@ class IncidentDetector {
             open.message = f.message || open.message
             open.severity = severity
             open.muted = mute?.until || null
+            if (open.causedBy) this._recheckCause(cluster, open, f, now)
             const last = new Date(open.lastDispatchedAt || open.timestamp).getTime()
             if (now - last >= DEDUP_WINDOW_MS) {
                 open.lastDispatchedAt = new Date(now).toISOString()
@@ -705,6 +736,7 @@ class IncidentDetector {
             return key
         }
 
+        if (!this._roomFor(cluster.orgId, now)) return key   // hundreds open already: no more rows until some close
         const cause = this._rootCause(cluster, f)
         const incident = {
             id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
@@ -738,23 +770,55 @@ class IncidentDetector {
             incident.details = `Caused by ${label(cause.reason).toLowerCase()} on ${cause.target} — it clears when that is fixed`
             this._tl(incident, 'unresolved', incident.details)
         } else if (!mute) {
-            notifier.emit(cluster.orgId, {
-                type: 'incident', severity: severity === 'info' ? 'info' : severity, key: `incident|${key}`,
-                title: `${label(reason)} — ${alertTarget(incident)}`,
-                text: incident.message, clusterId: cluster.id, clusterName: cname(cluster), link: '/incidents',
-                // buttons / links in the alert, and escalation if nobody reacts
-                incidentId: incident.id, fixable: !!CATALOG[reason]?.fixable, escalate: { kind: 'incident', id: incident.id }
-            })
+            this._alert(cluster, incident)
         }
 
         this.incidents.unshift(incident)
-        this.incidents = this.incidents
-            .filter(i => now - new Date(i.lastSeen || i.timestamp).getTime() < INCIDENT_TTL_MS)
-            .slice(0, MAX_INCIDENTS)
         if (!cause) this._dispatch(cluster, incident)
         if (!cause && !mute) this._emit('create', cluster, incident)
         this._save()
         return key
+    }
+
+    _alert(cluster, inc) {
+        notifier.emit(cluster.orgId, {
+            type: 'incident', severity: inc.severity, key: `incident|${inc._key}`,
+            title: `${label(inc.reason)} — ${alertTarget(inc)}`,
+            text: inc.message, clusterId: cluster.id, clusterName: cname(cluster), link: '/incidents',
+            // buttons / links in the alert, and escalation if nobody reacts
+            incidentId: inc.id, fixable: !!CATALOG[inc.reason]?.fixable, escalate: { kind: 'incident', id: inc.id }
+        })
+    }
+
+    // A consequence whose cause is fixed, but which is still there some minutes
+    // later, is a problem of its own: alert and fix it like any other.
+    _recheckCause(cluster, inc, f, now) {
+        const cause = this.find(inc.causedBy)
+        if (cause && !CLOSED.has(cause.status)) return
+        if (cause && now - new Date(cause.closedAt || cause.updatedAt || 0).getTime() < DEDUP_WINDOW_MS) return
+        const next = this._rootCause(cluster, f)
+        inc.causedBy = next?.id || null
+        if (next) return
+        inc.status = 'detecting'
+        inc.details = null
+        this._tl(inc, 'detected', `Still there after its cause was fixed — ${inc.message}`)
+        if (inc.muted) return
+        this._alert(cluster, inc)
+        this._emit('create', cluster, inc)
+    }
+
+    // Old incidents leave; each workspace keeps MAX_INCIDENTS, closed ones go
+    // first — an open one is never dropped (it would come back as new, with a
+    // new alert, at every check). → is there room for one more?
+    _roomFor(orgId, now) {
+        this.incidents = this.incidents.filter(i => now - new Date(i.lastSeen || i.timestamp).getTime() < INCIDENT_TTL_MS)
+        const mine = this.incidents.filter(i => i.orgId === orgId)
+        let over = mine.length + 1 - MAX_INCIDENTS
+        if (over <= 0) return true
+        const drop = new Set()
+        for (let n = mine.length - 1; n >= 0 && over > 0; n--) if (CLOSED.has(mine[n].status)) { drop.add(mine[n]); over-- }
+        if (drop.size) this.incidents = this.incidents.filter(i => !drop.has(i))
+        return over <= 0
     }
 
     // Policy decides: fix (auto), or only alert + diagnose (notify). A person can
@@ -835,6 +899,9 @@ class IncidentDetector {
 
     stopWatching(clusterId) {
         this._cleanup(clusterId)
+        this.connecting.delete(clusterId)
+        clearTimeout(this.retryTimers.get(clusterId))
+        this.retryTimers.delete(clusterId)
         this.predict.delete(clusterId)
         this.reconnect.delete(clusterId)
         this.watched.delete(clusterId)

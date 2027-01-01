@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo } from 'react'
+import { useState, useEffect } from 'react'
 import { RISK_TONE } from '../components/ai/RiskCard'
 import { createPortal } from 'react-dom'
 import { useNavigate, Link } from 'react-router-dom'
@@ -8,6 +8,7 @@ import { can } from '../config/permissions'
 import { CardSkeleton } from '../components/Skeleton'
 import SpotlightCard from '../components/ui/Spotlight'
 import { CountUp } from '@/components/lightswind/count-up'
+import { clusterState } from '../utils/clusterStatus'
 import Popover from '../components/ui/Popover'
 import { ADDONS_LIST, WIZARD_ADDONS } from '../config/addons'
 import { addonIcon } from '../config/addonIcons'
@@ -23,6 +24,10 @@ const STATUS = {
     healthy: { label: 'Healthy', dot: 'bg-emerald-400', tone: 'text-emerald-300 bg-emerald-500/10 border-emerald-400/20' },
     failed: { label: 'Install failed', dot: 'bg-red-400', tone: 'text-red-300 bg-red-500/10 border-red-400/20' },
     cancelled: { label: 'Paused', dot: 'bg-amber-400', tone: 'text-amber-300 bg-amber-500/10 border-amber-400/20' },
+    upgradeFailed: { label: 'Upgrade failed', dot: 'bg-red-400', tone: 'text-red-300 bg-red-500/10 border-red-400/20' },
+    upgradeCancelled: { label: 'Upgrade stopped', dot: 'bg-amber-400', tone: 'text-amber-300 bg-amber-500/10 border-amber-400/20' },
+    scaleFailed: { label: 'Adding nodes failed', dot: 'bg-amber-400', tone: 'text-amber-300 bg-amber-500/10 border-amber-400/20' },
+    scaleCancelled: { label: 'Adding nodes stopped', dot: 'bg-amber-400', tone: 'text-amber-300 bg-amber-500/10 border-amber-400/20' },
     installing: { label: 'Installing', dot: 'bg-blue-400 animate-pulse', tone: 'text-blue-200 bg-blue-500/10 border-blue-400/20' },
     attention: { label: 'Needs attention', dot: 'bg-amber-400 animate-pulse', tone: 'text-amber-300 bg-amber-500/10 border-amber-400/20' }
 }
@@ -48,6 +53,7 @@ export default function Home({ onStartNew, onScaleExisting }) {
     const [incidents, setIncidents] = useState([])
     const [risk, setRisk] = useState({})        // clusterId → { score, level, top }
     const [loading, setLoading] = useState(true)
+    const [loadError, setLoadError] = useState(null)
     const [isFreePlan, setIsFreePlan] = useState(false)
 
     // Add-on install dialog
@@ -82,18 +88,27 @@ export default function Home({ onStartNew, onScaleExisting }) {
             .then(r => r.ok ? r.json() : null)
             .then(sub => { if (sub) setIsFreePlan(!sub.plan || String(sub.plan).toUpperCase() === 'FREE') })
             .catch(() => { })
-        apiFetch('/api/incidents').then(r => r.ok ? r.json() : []).then(l => setIncidents(Array.isArray(l) ? l : [])).catch(() => { })
-        apiFetch('/api/clusters/risk-summary').then(r => r.ok ? r.json() : {}).then(setRisk).catch(() => { })
+        loadState()
+        // keep it current while the page is open
+        const t = setInterval(() => { if (!document.hidden) { fetchSavedClusters({ quiet: true }); loadState() } }, 30000)
+        return () => clearInterval(t)
     }, [])
 
-    const fetchSavedClusters = async () => {
-        setLoading(true)
+    const loadState = () => {
+        apiFetch('/api/incidents').then(r => r.ok ? r.json() : null).then(l => { if (Array.isArray(l)) setIncidents(l) }).catch(() => { })
+        apiFetch('/api/clusters/risk-summary').then(r => r.ok ? r.json() : null).then(x => { if (x) setRisk(x) }).catch(() => { })
+    }
+
+    const fetchSavedClusters = async ({ quiet = false } = {}) => {
+        if (!quiet) setLoading(true)
         try {
             const response = await apiFetch('/api/clusters/list')
-            const data = await response.json()
-            setSavedClusters(Array.isArray(data) ? data : [])
-        } catch {
-            toast({ title: 'Connection error', message: 'Could not load your clusters.', type: 'error' })
+            const data = await response.json().catch(() => ({}))
+            if (!response.ok || !Array.isArray(data)) throw new Error(data.error || `The server answered ${response.status}`)
+            setSavedClusters(data)
+            setLoadError(null)
+        } catch (e) {
+            setLoadError(e.message || 'No connection to KubeEZ')
         } finally {
             setLoading(false)
         }
@@ -116,21 +131,24 @@ export default function Home({ onStartNew, onScaleExisting }) {
     }
 
     const openIncidents = incidents.filter(i => i.status !== 'resolved' && i.status !== 'cleared')
-    const stats = useMemo(() => {
-        // (an imported cluster: the nodes it reports)
-        const nodes = savedClusters.reduce((n, c) => n + ((c.masterNodes?.length || 0) + (c.workerNodes?.length || 0) || c.nodeCount || 0), 0)
-        const healthy = savedClusters.filter(c => (c.status || 'healthy') === 'healthy').length
-        return { clusters: savedClusters.length, nodes, healthy }
-    }, [savedClusters])
     const statusOf = (c) => {
         // an imported cluster KubeEZ cannot reach right now
         if (c.access?.mode && c.access.lastError && (!c.access.lastOk || Date.parse(c.access.checkedAt || 0) >= Date.parse(c.access.lastOk))) return STATUS.attention
-        const s = c.status === 'completed' ? 'healthy' : (c.status || 'healthy')
+        const s = clusterState(c)
         if (s === 'healthy' && openIncidents.some(i => i.clusterId === c.id)) return STATUS.attention
-        return STATUS[s] || STATUS.installing
+        return STATUS[s]
     }
 
-    const empty = !loading && savedClusters.length === 0
+    // (an imported cluster: the nodes it reports)
+    const stats = {
+        clusters: savedClusters.length,
+        nodes: savedClusters.reduce((n, c) => n + ((c.masterNodes?.length || 0) + (c.workerNodes?.length || 0) || c.nodeCount || 0), 0),
+        healthy: savedClusters.filter(c => statusOf(c) === STATUS.healthy).length   // the same as the badges below
+    }
+    const canScale = (c) => !['failed', 'cancelled', 'installing'].includes(clusterState(c)) && can(user?.role, 'cluster:scale', c.id) && !(c.access?.mode && !c.masterNodes?.length) && c.features?.scale?.ok !== false
+    const scalable = savedClusters.filter(canScale)
+
+    const empty = !loading && !loadError && savedClusters.length === 0
 
     return (
         <div className="space-y-8">
@@ -146,11 +164,19 @@ export default function Home({ onStartNew, onScaleExisting }) {
                             {empty ? 'Bring your own servers — KubeEZ checks them, installs Kubernetes and keeps it healthy.' : 'Health, versions and nodes of every cluster you manage — open one for backups, upgrades and the Explorer.'}
                         </p>
                     </div>
-                    {canCreate && (
+                    {(canCreate || scalable.length > 0) && (
                         <div className="flex flex-wrap gap-2">
-                            <button onClick={onStartNew} className="kz-btn-primary !px-5 !py-3"><Plus className="w-4 h-4" /> Deploy cluster</button>
-                            {savedClusters.length > 0 && (
-                                <button onClick={() => onScaleExisting(savedClusters[0])} className="kz-btn-ghost !px-5 !py-3"><Scaling className="w-4 h-4" /> Add nodes</button>
+                            {canCreate && <button onClick={onStartNew} className="kz-btn-primary !px-5 !py-3"><Plus className="w-4 h-4" /> Deploy cluster</button>}
+                            {scalable.length === 1 && (
+                                <button onClick={() => onScaleExisting(scalable[0])} className="kz-btn-ghost !px-5 !py-3"><Scaling className="w-4 h-4" /> Add nodes</button>
+                            )}
+                            {scalable.length > 1 && (
+                                <Popover width={240} button={(p) => <button {...p} className="kz-btn-ghost !px-5 !py-3"><Scaling className="w-4 h-4" /> Add nodes</button>}>
+                                    {(close) => <>
+                                        <p className="px-3 py-2 text-[11px] text-slate-400">Add nodes to which cluster?</p>
+                                        {scalable.map(c => <button key={c.id} role="menuitem" onClick={() => { close(); onScaleExisting(c) }} className="w-full text-left truncate rounded-lg px-3 py-2 text-sm text-slate-200 hover:bg-white/5">{c.clusterName}</button>)}
+                                    </>}
+                                </Popover>
                             )}
                         </div>
                     )}
@@ -174,10 +200,18 @@ export default function Home({ onStartNew, onScaleExisting }) {
                 </div>
             )}
 
+            {loadError && (
+                <div role="alert" className="flex items-center gap-3 rounded-2xl border border-amber-400/25 bg-amber-500/5 px-4 py-3 text-sm text-amber-200">
+                    <ShieldAlert className="w-4 h-4 shrink-0" />
+                    <span className="flex-1">Could not load your clusters: {loadError}{savedClusters.length ? ' — showing the last known state.' : ''}</span>
+                    <button onClick={() => fetchSavedClusters({ quiet: savedClusters.length > 0 })} className="kz-btn-ghost !py-1.5 !text-xs">Try again</button>
+                </div>
+            )}
+
             {/* Clusters */}
             {loading ? (
                 <div className="grid gap-4 md:grid-cols-2 2xl:grid-cols-3"><CardSkeleton /><CardSkeleton /></div>
-            ) : empty ? (
+            ) : !savedClusters.length && loadError ? null : empty ? (
                 <EmptyFleet canCreate={canCreate} onStartNew={onStartNew} />
             ) : (
                 <section>
@@ -188,7 +222,7 @@ export default function Home({ onStartNew, onScaleExisting }) {
                     <div className="grid gap-4 md:grid-cols-2 2xl:grid-cols-3">
                         {savedClusters.map((c, i) => (
                             <ClusterCard key={c.id} c={c} i={i} status={statusOf(c)} risk={risk[c.id]}
-                                canScale={can(user?.role, 'cluster:scale', c.id) && !(c.access?.mode && !c.masterNodes?.length)} canAddons={can(user?.role, 'addon:install', c.id) && !(c.access?.mode && !c.masterNodes?.length && c.access.level !== 'full')} canDelete={can(user?.role, 'cluster:delete', c.id)}
+                                canScale={canScale(c)} canAddons={can(user?.role, 'addon:install', c.id) && !(c.access?.mode && !c.masterNodes?.length && c.access.level !== 'full')} canDelete={can(user?.role, 'cluster:delete', c.id)}
                                 onOpen={() => navigate(`/cluster/${c.id}`)}
                                 onAddons={() => { setSelectedClusterId(c.id); setAddonSelection({}); setIsAddonModalOpen(true) }}
                                 onScale={() => onScaleExisting(c)}
@@ -256,7 +290,7 @@ function ClusterCard({ c, i, status, risk, canScale, canAddons, canDelete, onOpe
     const workers = imported ? (c.importedNodes || []).filter(n => n.role !== 'control-plane').map(n => ({ ip: n.ip, hostname: n.name })) : (c.workerNodes || [])
     const addons = Object.entries(c.addons || {}).filter(([, v]) => v).map(([k]) => ADDONS_LIST.find(a => a.key === k)?.name || k)
     return (
-        <SpotlightCard onClick={onOpen} role="link" tabIndex={0} onKeyDown={e => { if (e.key === 'Enter') onOpen() }}
+        <SpotlightCard onClick={onOpen} role="link" tabIndex={0} onKeyDown={e => { if (e.key === 'Enter' && e.target === e.currentTarget) onOpen() }}
             className="group p-5 cursor-pointer kz-rise transition-transform duration-300 hover:-translate-y-0.5" style={{ animationDelay: `${i * 60}ms` }}>
             <div className="flex items-start gap-4">
                 <div className="relative w-12 h-12 shrink-0 rounded-2xl border border-white/10 bg-[#15151c] shadow-[inset_0_1px_0_rgba(255,255,255,.08),0_10px_26px_-12px_rgba(128,105,251,.7)] flex items-center justify-center">

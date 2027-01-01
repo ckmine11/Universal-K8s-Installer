@@ -186,21 +186,46 @@ export function vipProblem(vip, masterNodes, workerNodes) {
 // Start cluster installation
 router.post('/install', requirePermission(req => req.body?.mode === 'scale' ? 'cluster:scale' : 'cluster:create'), async (req, res) => {
     try {
-        const { clusterName, k8sVersion, networkPlugin, addons, mode, clusterId } = req.body
+        const { mode, clusterId } = req.body
+        let { clusterName, k8sVersion, networkPlugin, addons } = req.body
         // Scaling an existing cluster: its nodes come without passwords (never sent
         // to the browser) — use the stored ones
-        const masterNodes = await fillStoredCredentials(req.user, clusterId, req.body.masterNodes)
-        const workerNodes = await fillStoredCredentials(req.user, clusterId, req.body.workerNodes)
+        let masterNodes = await fillStoredCredentials(req.user, clusterId, req.body.masterNodes)
+        let workerNodes = await fillStoredCredentials(req.user, clusterId, req.body.workerNodes)
         const inputProblem = (masterNodes?.length || mode !== 'scale') ? installInputProblem(req.body, masterNodes, workerNodes) : null
         if (inputProblem) return res.status(400).json({ error: inputProblem })
         // A scaled cluster keeps its VIP: new control-planes run kube-vip too
         let controlPlaneVip = req.body.controlPlaneVip || undefined
+        let existing = null, alreadyCounted = 0
         if (mode === 'scale') {
-            const existing = clusterId && (await clusterStore.getClusters()).find(c => c.id === clusterId)
+            const mine = (await clusterStore.getClusters()).filter(c => canAccessResource(req.user, c) && canSeeCluster(req.user, c))
+            existing = clusterId ? mine.find(c => c.id === clusterId) : mine.find(c => c.masterNodes?.length && c.masterNodes.some(n => n.ip === masterNodes?.[0]?.ip))
+            if (clusterId && !existing) return res.status(404).json({ error: 'Cluster not found' })
+            if (existing && !canOn(req.user, 'cluster:scale', existing)) return res.status(403).json({ error: `You do not have permission to add nodes to ${existing.clusterName}.` })
             // nodes of an imported cluster are added where it is run (node pools, own tooling)
-            const cap = existing && canAccessResource(req.user, existing) && capabilities(existing).scale
+            const cap = existing && capabilities(existing).scale
             if (cap && !cap.ok) return res.status(409).json({ error: cap.why, code: 'NOT_ON_IMPORTED', feature: 'scale' })
             controlPlaneVip = existing?.controlPlaneVip
+            if (existing?.masterNodes?.length) {
+                const busy = clusterBusy(existing.id)
+                if (busy) return res.status(409).json({ error: busy.message, runningJobId: busy.jobId })
+                // Only the NEW nodes are installed and joined. The wizard sends the whole
+                // cluster — a control-plane that runs already must never be joined again
+                // (joining starts with a kubeadm reset).
+                const stored = [...existing.masterNodes, ...(existing.workerNodes || [])]
+                const joined = new Set(stored.filter(n => !n.notJoined).map(n => n.ip))
+                const bridge = masterNodes?.find(n => existing.masterNodes.some(m => m.ip === n.ip && !m.notJoined)) || existing.masterNodes.find(n => !n.notJoined)
+                const fresh = (nodes) => (nodes || []).filter(n => !joined.has(n.ip))
+                workerNodes = fresh(workerNodes)
+                const newMasters = fresh(masterNodes)
+                if (!newMasters.length && !workerNodes.length) return res.status(400).json({ error: 'Add at least one new node — every node in the request is already part of the cluster.' })
+                masterNodes = [bridge, ...newMasters]
+                // nodes of an earlier try that did not finish are in the cluster's count already
+                alreadyCounted = [...newMasters, ...workerNodes].filter(n => stored.some(s => s.ip === n.ip)).length
+                ;({ clusterName, networkPlugin } = existing)
+                k8sVersion = existing.k8sVersion || k8sVersion
+                addons = {}   // adding nodes installs no add-ons
+            }
         } else {
             const vp = vipProblem(controlPlaneVip, masterNodes, workerNodes)
             if (vp) return res.status(400).json({ error: vp })
@@ -230,7 +255,7 @@ router.post('/install', requirePermission(req => req.body?.mode === 'scale' ? 'c
 
         // Check license limits
         const newClustersCount = mode === 'scale' ? 0 : 1
-        const newNodesCount = (masterNodes?.length || 0) + (workerNodes?.length || 0)
+        const newNodesCount = (masterNodes?.length || 0) + (workerNodes?.length || 0) - (existing ? 1 : 0) - alreadyCounted   // (the first node is the cluster's own)
 
         const enforcement = await licenseService.checkEnforcementLimit(
             req.user.id,
@@ -282,14 +307,15 @@ router.post('/install', requirePermission(req => req.body?.mode === 'scale' ? 'c
             requestedBy: req.user.username,
 
             id: installationId,
-            ownerId: req.user.id, // Legacy compatibility
-            orgId: req.user.orgId, // Strict Workspace Isolation
+            ...(existing ? { originalClusterId: existing.id } : {}),
+            ownerId: existing?.ownerId || req.user.id, // Legacy compatibility
+            orgId: existing?.orgId || req.user.orgId, // Strict Workspace Isolation
             clusterName,
             k8sVersion,
             networkPlugin,
             masterNodes,
             workerNodes,
-            addons,
+            addons: existing ? existing.addons : addons,
             controlPlaneVip,
             mode: mode || 'install', // Add mode field (defaults to 'install' if not provided)
             status: 'pending',
@@ -391,7 +417,7 @@ router.get('/:id/logs', (req, res) => {
 router.post('/:id/cancel', requirePermission('cluster:delete'), (req, res) => {
     const status = loadOwnedInstallation(req, res, req.params.id)
     if (!status) return
-    installationManager.cancelInstallation(status.id)
+    if (!installationManager.cancelInstallation(status.id)) return res.status(409).json({ error: 'It is not running any more — there is nothing to cancel.' })
     res.json({ message: 'Installation cancelled successfully' })
 })
 
@@ -466,8 +492,13 @@ router.post('/:id/retry', onlyWith('resume'), requireAuth, requirePermission('cl
         // Check license limits — only a fresh install adds a cluster, and only
         // install/scale add nodes. Retrying an upgrade/add-on/resume adds nothing.
         const mode = oldInstallation.mode || 'install'
-        const newClustersCount = mode === 'install' ? 1 : 0
-        const newNodesCount = (mode === 'install' || mode === 'scale')
+        const clusterId = oldInstallation.originalClusterId || oldInstallation.id
+        const busy = clusterBusy(clusterId)
+        if (busy) return res.status(409).json({ error: busy.message, runningJobId: busy.jobId })
+        // the failed try saved its cluster and nodes: they are in the count already
+        const saved = (await installationManager.getSavedClusters()).find(c => c.id === clusterId)
+        const newClustersCount = mode === 'install' && !saved ? 1 : 0
+        const newNodesCount = !saved && (mode === 'install' || mode === 'scale')
             ? (oldInstallation.masterNodes?.length || 0) + (oldInstallation.workerNodes?.length || 0)
             : 0
 
@@ -495,6 +526,7 @@ router.post('/:id/retry', onlyWith('resume'), requireAuth, requirePermission('cl
             progress: 0,
             logs: [],
             createdAt: new Date().toISOString(),
+            cancelledAt: undefined,
             failedAt: undefined,
             error: undefined,
             diagnosis: undefined
@@ -525,7 +557,7 @@ router.get('/:id/addons/access', requireAuth, async (req, res) => {
 
         // Viewers may see WHICH add-ons are installed + their URLs, but NOT the
         // sensitive login credentials/tokens. Redact auth for those roles.
-        const canSeeCreds = can(req.user.role, 'addon:credentials')
+        const canSeeCreds = canOn(req.user, 'addon:credentials', cluster)
         if (!canSeeCreds && info && Array.isArray(info.addons)) {
             info.addons = info.addons.map(a => {
                 if (!a || !a.auth) return a
@@ -1040,6 +1072,9 @@ router.post('/:id/resume', onlyWith('resume'), requireAuth, requirePermission('c
         const cluster = await loadOwnedCluster(req, res)
         if (!cluster) return
 
+        const busy = clusterBusy(cluster.id)
+        if (busy) return res.status(409).json({ error: busy.message, runningJobId: busy.jobId })
+
         const resumeId = await installationManager.resumeInstallation(
             id, analysis, req.user.id, req.user.orgId
         )
@@ -1123,13 +1158,18 @@ router.post('/:id/addons', onlyWith('addons'), requireAuth, requirePermission('a
 // Upgrade Cluster Version
 router.post('/:id/upgrade', onlyWith('upgrade'), requireAuth, requirePermission('cluster:upgrade'), requireApproval('cluster:upgrade'), async (req, res) => {
     try {
-        const { targetVersion } = req.body
+        const targetVersion = String(req.body?.targetVersion || '').trim().replace(/^v/, '')
 
         // Load cluster config
         const existingCluster = await loadOwnedCluster(req, res)
         if (!existingCluster) return
         const busy = clusterBusy(existingCluster.id)
         if (busy) return res.status(409).json({ error: busy.message, runningJobId: busy.jobId })
+        if (!/^1\.\d{1,2}\.\d{1,3}$/.test(targetVersion)) return res.status(400).json({ error: 'Choose a Kubernetes version to upgrade to, e.g. 1.36.0' })
+        // no downgrade, no skipped minor: said at once, not as a failed upgrade
+        if (existingCluster.k8sVersion) {
+            try { automationEngine.validateUpgradePath(existingCluster.k8sVersion, targetVersion) } catch (e) { return res.status(400).json({ error: e.message }) }
+        }
 
         // Upgrade safety check (KubeEZ Explorer): blockers stop the upgrade
         // unless a workspace admin explicitly accepts them. Without the
@@ -1153,8 +1193,11 @@ router.post('/:id/upgrade', onlyWith('upgrade'), requireAuth, requirePermission(
         }
 
         const newInstallationId = uuidv4()
+        const joinedOnly = (nodes) => (nodes || []).filter(n => !n.notJoined)   // nodes of an unfinished "Add nodes" are not in the cluster
         const upgradeInstallation = {
             ...existingCluster,
+            masterNodes: joinedOnly(existingCluster.masterNodes),
+            workerNodes: joinedOnly(existingCluster.workerNodes),
             id: newInstallationId,
             ownerId: existingCluster.ownerId || req.user.id, // Keep the original owner
             orgId: existingCluster.orgId || req.user.orgId,

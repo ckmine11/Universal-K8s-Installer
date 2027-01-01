@@ -38,6 +38,7 @@ export default function IncidentNotifier() {
     useEffect(() => {
         if (!isAuthenticated) return
         let cancelled = false
+        seen.current = new Map(); primed.current = false   // another account: its incidents are not "new"
 
         const tick = async () => {
             try {
@@ -60,7 +61,7 @@ export default function IncidentNotifier() {
                     if (prev === undefined) {
                         created.push(inc)
                     } else if (prev !== inc.status) {
-                        if (inc.status === 'resolved') resolved.push(inc)
+                        if (inc.status === 'resolved' || inc.status === 'cleared') resolved.push(inc)
                         else if (inc.status === 'failed') failed.push(inc)
                         else if (inc.status === 'unresolved') manual.push(inc)
                     }
@@ -70,13 +71,15 @@ export default function IncidentNotifier() {
                 const label = (inc) => REASON_LABEL[inc.reason] || inc.reason
                 const where = (inc) => inc.target && inc.target !== 'cluster-wide' ? ` (${inc.target})` : ''
 
+                const healing = (inc) => ['detecting', 'remediating'].includes(inc.status)
+
                 // NEW incidents
                 if (created.length === 1) {
                     const inc = created[0]
-                    toast({ title: `⚠️ ${label(inc)}`, message: `${inc.clusterName}${where(inc)}: ${inc.message || 'issue detected'} — auto-healing started`, type: 'error', duration: 8000 })
+                    toast({ title: `⚠️ ${label(inc)}`, message: `${inc.clusterName}${where(inc)}: ${inc.message || 'issue detected'}${healing(inc) ? ' — auto-healing started' : ' — open Incidents for details'}`, type: 'error', duration: 8000 })
                 } else if (created.length > 1) {
                     const cl = created[0].clusterName
-                    toast({ title: `⚠️ ${created.length} issues detected`, message: `${cl}: auto-healing started on ${created.length} problems. Open Incidents for details.`, type: 'error', duration: 8000 })
+                    toast({ title: `⚠️ ${created.length} issues detected`, message: `${cl}: ${created.some(healing) ? `auto-healing started on ${created.filter(healing).length}. ` : ''}Open Incidents for details.`, type: 'error', duration: 8000 })
                 }
 
                 // RESOLVED
@@ -84,7 +87,7 @@ export default function IncidentNotifier() {
                     const inc = resolved[0]
                     toast({ title: `✅ Resolved: ${label(inc)}`, message: `${inc.clusterName}${where(inc)} is healthy again`, type: 'success', duration: 7000 })
                 } else if (resolved.length > 1) {
-                    toast({ title: `✅ ${resolved.length} issues resolved`, message: `${resolved[0].clusterName}: auto-healing restored ${resolved.length} items to healthy.`, type: 'success', duration: 7000 })
+                    toast({ title: `✅ ${resolved.length} issues resolved`, message: `${resolved[0].clusterName}: ${resolved.length} items are healthy again.`, type: 'success', duration: 7000 })
                 }
 
                 // FAILED (needs attention)

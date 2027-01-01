@@ -1,7 +1,7 @@
 // Change timeline (Pro) — what happened on the cluster, newest first, grouped by day:
 // changes by people and KubeEZ (the audit trail — for those who may read it), incidents and their end,
 // Kubernetes warning events, and days when critical vulnerabilities went up or down.
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import { History, Loader2, Wrench, Siren, CheckCircle2, AlertTriangle, ShieldAlert, RefreshCw } from 'lucide-react'
 import { apiFetch } from '../../context/AuthContext'
 import { featureIncluded, featuresKnown } from '../../config/features'
@@ -26,14 +26,17 @@ export default function ChangeTimeline({ clusterId }) {
     const [loading, setLoading] = useState(false)
     const locked = featuresKnown() && !featureIncluded('changeTimeline')
 
+    const asked = useRef(0)   // only the answer to the last question counts
     const load = () => {
+        const n = ++asked.current
         setLoading(true)
         apiFetch(`/api/clusters/${clusterId}/timeline?hours=${hours}`).then(async r => {
             const j = await r.json().catch(() => ({}))
+            if (n !== asked.current) return
             if (r.status === 403 && j.code === 'FEATURE_OFF') return setD({ hidden: true })
             if (!r.ok) throw new Error(j.error || `Request failed (${r.status})`)
             setD(j); setError(null)
-        }).catch(e => setError(e.message)).finally(() => setLoading(false))
+        }).catch(e => { if (n === asked.current) setError(e.message) }).finally(() => { if (n === asked.current) setLoading(false) })
     }
     useEffect(() => { if (!locked) load() }, [clusterId, hours, locked])   // eslint-disable-line react-hooks/exhaustive-deps
 

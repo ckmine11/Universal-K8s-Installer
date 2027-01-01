@@ -41,7 +41,6 @@ const sevOf = (i, catalog) => i.severity || catalog?.[i.reason]?.severity || 'wa
 export default function Incidents() {
     const { user } = useAuth()
     const { toast } = useToast()
-    const canAct = can(user?.role, 'incident:act')
     const canAi = can(user?.role, 'ai:use')
     const canManage = can(user?.role, 'healing:manage')
     const [incidents, setIncidents] = useState([])
@@ -49,6 +48,7 @@ export default function Incidents() {
     const [stats, setStats] = useState(null)
     const [catalog, setCatalog] = useState(null)
     const [loading, setLoading] = useState(true)
+    const [loadError, setLoadError] = useState(null)
     const [view, setView] = useState('open')        // open | all
     const [sevFilter, setSevFilter] = useState('')
     const [clusterFilter, setClusterFilter] = useState('')
@@ -63,7 +63,8 @@ export default function Incidents() {
             if (i.ok) setIncidents(await i.json())
             if (m.ok) setMonitor(await m.json())
             if (s.ok) setStats(await s.json())
-        } catch (e) { console.error('Failed to load incidents', e) } finally { setLoading(false) }
+            setLoadError(i.ok ? null : (await i.json().catch(() => ({}))).error || `The server answered ${i.status}`)
+        } catch (e) { setLoadError(e.message || 'No connection to KubeEZ') } finally { setLoading(false) }
     }
     const loadCatalog = () => apiFetch('/api/incidents/catalog').then(r => r.ok ? r.json() : null).then(c => c && setCatalog(c)).catch(() => { })
 
@@ -80,7 +81,9 @@ export default function Incidents() {
     const labelOf = (r) => cat[r]?.label || r
 
     const act = async (path, body, ok) => {
-        const r = await apiFetch(path, { method: path.includes('/maintenance/') ? 'PUT' : 'POST', body: body ? JSON.stringify(body) : undefined })
+        let r
+        try { r = await apiFetch(path, { method: path.includes('/maintenance/') ? 'PUT' : 'POST', body: body ? JSON.stringify(body) : undefined }) }
+        catch (e) { return toast({ title: 'Not done', message: e.message || 'No connection to KubeEZ', type: 'error' }) }
         const j = await r.json().catch(() => ({}))
         if (!r.ok) return toast({ title: 'Not done', message: j.error || 'Request failed', type: 'error' })
         if (ok) toast({ title: ok, type: 'success' })
@@ -104,16 +107,23 @@ export default function Incidents() {
             (!clusterFilter || i.clusterId === clusterFilter) &&
             (!t || `${i.message} ${i.target} ${i.namespace || ''} ${labelOf(i.reason)} ${i.clusterName}`.toLowerCase().includes(t)))
     }, [incidents, view, sevFilter, clusterFilter, q, catalog])
-    const children = useMemo(() => {
-        const m = {}
-        for (const i of filtered) if (i.causedBy) (m[i.causedBy] ||= []).push(i)
-        return m
+    // (a consequence of a consequence — workload → pod → node — is listed under the top one)
+    const { children, top } = useMemo(() => {
+        const byId = new Map(filtered.map(i => [i.id, i])), children = {}, top = []
+        for (const i of filtered) {
+            let root = i
+            const seen = new Set([i.id])
+            while (root.causedBy && byId.has(root.causedBy) && !seen.has(root.causedBy)) { root = byId.get(root.causedBy); seen.add(root.id) }
+            if (root === i) top.push(i); else (children[root.id] ||= []).push(i)
+        }
+        return { children, top }
     }, [filtered])
-    const ids = new Set(filtered.map(i => i.id))
-    const roots = filtered.filter(i => !i.causedBy || !ids.has(i.causedBy))
+    const roots = [...top]
         .sort((a, b) => (CLOSED.has(a.status) - CLOSED.has(b.status)) || (['critical', 'warning', 'info'].indexOf(sevOf(a, cat)) - ['critical', 'warning', 'info'].indexOf(sevOf(b, cat))) || (new Date(b.lastSeen) - new Date(a.lastSeen)))
 
     const watched = monitor?.clusters || []
+    const filtering = !!(q.trim() || sevFilter || clusterFilter)
+    const openCount = incidents.filter(i => !CLOSED.has(i.status)).length
     const offline = watched.filter(c => !c.connected && !c.maintenance)
     const current = incidents.find(i => i.id === openId)
 
@@ -122,9 +132,16 @@ export default function Incidents() {
             <PageHeader icon={ShieldAlert} eyebrow="Overview" title="Incidents & Auto-Healing"
                 description="Nodes, pods, workloads, storage and the control plane are checked every 1–2 minutes. Known problems are fixed automatically; everything else is diagnosed and explained."
                 actions={<>
-                    {canManage && <button onClick={() => setPolicyOpen(true)} className="kz-btn-ghost"><SlidersHorizontal className="w-4 h-4" /> Policies</button>}
+                    {canManage && <button onClick={() => { if (!catalog) loadCatalog(); setPolicyOpen(true) }} className="kz-btn-ghost"><SlidersHorizontal className="w-4 h-4" /> Policies</button>}
                     <button onClick={load} className="kz-btn-ghost" aria-label="Refresh"><RotateCcw className="w-4 h-4" /></button>
                 </>} />
+
+            {loadError && (
+                <div role="alert" className="kz-card p-4 flex items-center gap-3 text-sm text-amber-200">
+                    <AlertTriangle className="w-4 h-4 shrink-0" /><span className="flex-1">Could not load the incidents: {loadError}{incidents.length ? ' — showing the last known state.' : ''}</span>
+                    <button onClick={load} className="kz-btn-ghost !py-1.5 !text-xs">Try again</button>
+                </div>
+            )}
 
             {/* Numbers */}
             <section className="grid gap-3 grid-cols-2 lg:grid-cols-4">
@@ -181,12 +198,12 @@ export default function Incidents() {
                                             {pc?.open ? ` · ${pc.open} open` : ''}
                                         </span>
                                     </div>
-                                    {canAct && <MaintenanceMenu c={c} onSet={(h) => act(`/api/incidents/maintenance/${c.clusterId}`, { hours: h }, h ? `Paused for ${h} h — no checks, fixes or alerts` : `Watching ${c.clusterName} again`)} />}
+                                    {can(user?.role, 'incident:act', c.clusterId) && <MaintenanceMenu c={c} onSet={(h) => act(`/api/incidents/maintenance/${c.clusterId}`, { hours: h }, h ? `Paused for ${h} h — no checks, fixes or alerts` : `Watching ${c.clusterName} again`)} />}
                                 </div>
                                 {c.maintenance && (
                                     <div className="mt-2.5 flex items-center gap-2 pl-5">
                                         <span className="flex-1 text-[11px] text-slate-500">No checks, fixes or alerts while paused.</span>
-                                        {canAct && (
+                                        {can(user?.role, 'incident:act', c.clusterId) && (
                                             <button onClick={() => act(`/api/incidents/maintenance/${c.clusterId}`, { hours: 0 }, `Watching ${c.clusterName} again`)}
                                                 className="flex items-center gap-1.5 shrink-0 rounded-lg border border-emerald-400/30 bg-emerald-500/10 px-3 py-1.5 text-xs font-bold text-emerald-300 hover:bg-emerald-500/20">
                                                 <Play className="w-3.5 h-3.5" /> Resume now
@@ -217,7 +234,7 @@ export default function Incidents() {
             <section>
                 <div className="flex flex-wrap items-center gap-2 mb-3">
                     <div className="flex p-1 rounded-xl border border-white/10 bg-black/25">
-                        {[['open', `Open (${incidents.filter(i => !CLOSED.has(i.status)).length})`], ['all', `All 7 days (${incidents.length})`]].map(([k, l]) => (
+                        {[['open', `Open (${openCount})`], ['all', `All 7 days (${incidents.length})`]].map(([k, l]) => (
                             <button key={k} onClick={() => setView(k)} className={`px-3 py-1.5 rounded-lg text-xs font-semibold ${view === k ? 'bg-white/10 text-white' : 'text-slate-400 hover:text-white'}`}>{l}</button>
                         ))}
                     </div>
@@ -240,11 +257,17 @@ export default function Incidents() {
 
                 {loading ? (
                     <div className="kz-card py-16 flex justify-center"><Loader2 className="w-6 h-6 animate-spin text-blue-400" /></div>
+                ) : roots.length === 0 && loadError && !incidents.length ? null : roots.length === 0 && (filtering || (view === 'open' && openCount > 0)) ? (
+                    <div className="kz-card py-12 text-center">
+                        <h3 className="font-display text-lg font-semibold text-white">No incident matches</h3>
+                        <p className="mt-1 text-sm text-slate-400">{openCount ? `${openCount} open problem${openCount === 1 ? ' is' : 's are'} hidden by the search or filters.` : 'Nothing found for this search or filter.'}</p>
+                        <button onClick={() => { setQ(''); setSevFilter(''); setClusterFilter('') }} className="kz-btn-ghost !py-1.5 !text-xs mt-4">Clear filters</button>
+                    </div>
                 ) : roots.length === 0 ? (
                     <div className="kz-card py-16 text-center">
                         <div className="inline-flex w-14 h-14 rounded-2xl bg-emerald-500/10 border border-emerald-400/20 items-center justify-center"><CheckCircle2 className="w-7 h-7 text-emerald-300" /></div>
                         <h3 className="mt-4 font-display text-lg font-semibold text-white">{watched.length ? 'All clear' : 'Nothing to watch yet'}</h3>
-                        <p className="mt-1 text-sm text-slate-400">{watched.length ? (view === 'open' ? `No open problems on ${watched.length === 1 ? 'your cluster' : `your ${watched.length} clusters`}.` : 'No incidents match these filters.') : 'Monitoring starts within a minute for every installed, running cluster.'}</p>
+                        <p className="mt-1 text-sm text-slate-400">{watched.length ? (view === 'open' ? `No open problems on ${watched.length === 1 ? 'your cluster' : `your ${watched.length} clusters`}.` : 'No incidents in the last 7 days.') : 'Monitoring starts within a minute for every installed, running cluster.'}</p>
                     </div>
                 ) : (
                     <div className="space-y-2">
@@ -258,14 +281,14 @@ export default function Incidents() {
             {current && createPortal(
                 <IncidentDrawer inc={current} meta={cat[current.reason]} label={labelOf(current.reason)} sev={sevOf(current, cat)}
                     kids={incidents.filter(i => i.causedBy === current.id)} cause={incidents.find(i => i.id === current.causedBy)}
-                    labelOf={labelOf} canAct={canAct} canAi={canAi} explorer={investigate(current)} onOpen={setOpenId}
+                    labelOf={labelOf} canAct={can(user?.role, 'incident:act', current.clusterId)} canAi={canAi} explorer={investigate(current)} onOpen={setOpenId}
                     onClose={() => setOpenId(null)}
                     onAck={() => act(`/api/incidents/${current.id}/ack`, null, 'Acknowledged')}
                     onRun={() => act(`/api/incidents/${current.id}/run`, null, 'Fix started — follow it in the timeline')}
                     onMute={(h) => act(`/api/incidents/${current.id}/mute`, { hours: h }, h ? `Muted for ${h} h` : 'Unmuted')} />,
                 document.body)}
             {policyOpen && catalog && createPortal(
-                <PolicyDialog catalog={catalog} onClose={() => setPolicyOpen(false)} onSaved={(p) => { setCatalog(c => ({ ...c, policies: p })); setPolicyOpen(false); toast({ title: 'Policies saved', type: 'success' }) }} />,
+                <PolicyDialog catalog={catalog} onClose={() => setPolicyOpen(false)} onError={(m) => toast({ title: 'Policies not saved', message: m, type: 'error' })} onSaved={(p) => { setCatalog(c => ({ ...c, policies: p })); setPolicyOpen(false); toast({ title: 'Policies saved', type: 'success' }) }} />,
                 document.body)}
         </div>
     )
@@ -519,7 +542,7 @@ function Block({ icon: Icon, title, children }) {
     )
 }
 
-function PolicyDialog({ catalog, onClose, onSaved }) {
+function PolicyDialog({ catalog, onClose, onSaved, onError }) {
     const backdrop = useBackdropClose(onClose)
     const [p, setP] = useState(catalog.policies)
     const [busy, setBusy] = useState(false)
@@ -530,8 +553,8 @@ function PolicyDialog({ catalog, onClose, onSaved }) {
         try {
             const r = await apiFetch('/api/incidents/policy', { method: 'PUT', body: JSON.stringify({ policies: p }) })
             const j = await r.json().catch(() => ({}))
-            if (r.ok) onSaved(j.policies)
-        } finally { setBusy(false) }
+            if (r.ok) onSaved(j.policies); else onError(j.error || `The server answered ${r.status}`)
+        } catch (e) { onError(e.message || 'No connection to KubeEZ') } finally { setBusy(false) }
     }
     const opt = { auto: 'Fix automatically', notify: 'Alert only', off: 'Off' }
     return (

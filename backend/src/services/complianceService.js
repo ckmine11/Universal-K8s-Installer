@@ -8,6 +8,8 @@ import { writeFileAtomicSync } from '../utils/atomicWrite.js'
 import { evaluateControls, ATTESTATIONS, CONTROLS, FRAMEWORKS, gradeOf } from '../config/compliance.js'
 import { scanControlPlane, scanNodes, fixNtp } from './complianceScanner.js'
 import { k8sReleases } from './k8sReleases.js'
+import { isPaidPlan } from '../config/planFeatures.js'
+import { neverInstalled } from '../utils/clusterState.js'
 import { auditLog, AUDIT_RETENTION_DAYS } from './auditLog.js'
 
 // Compliance reports: scan → evidence → controls → score, kept per cluster
@@ -27,10 +29,18 @@ export const sealOf = (report) => {
 
 class ComplianceStore {
     _read() { try { return JSON.parse(fs.readFileSync(FILE, 'utf8')) } catch { return { orgs: {}, reports: {} } } }
-    _write(d) { fs.mkdirSync(DATA_DIR, { recursive: true }); writeFileAtomicSync(FILE, JSON.stringify(d)) }
+    _write(d) { fs.mkdirSync(DATA_DIR, { recursive: true }); writeFileAtomicSync(FILE, JSON.stringify(d)); this._hit = null }
+    // For reading only: the file holds up to 24 full reports per cluster and lists ask
+    // for it once per cluster — parsed again only when it changed.
+    _cached() {
+        let key
+        try { const s = fs.statSync(FILE); key = `${s.mtimeMs}|${s.size}|${s.ino}` } catch { return { orgs: {}, reports: {} } }
+        if (this._hit?.key !== key) this._hit = { key, data: this._read() }
+        return this._hit.data
+    }
     _org(d, orgId) { return (d.orgs[orgId || '_'] ||= { attestations: {}, schedule: { enabled: false }, lastScheduledAt: null }) }
 
-    org(orgId) { return this._org(this._read(), orgId) }
+    org(orgId) { return structuredClone(this._org(this._cached(), orgId)) }
     setAttestation(orgId, key, values, by) {
         if (!ATTESTATIONS[key]) throw Object.assign(new Error('Unknown attestation'), { status: 400 })
         const clean = {}
@@ -62,9 +72,9 @@ class ComplianceStore {
         d.reports[report.clusterId] = list.slice(0, KEEP_REPORTS)
         this._write(d)
     }
-    reports(clusterId) { return this._read().reports[clusterId] || [] }
+    reports(clusterId) { return this._cached().reports[clusterId] || [] }
     report(id) {
-        for (const list of Object.values(this._read().reports)) { const r = list.find(x => x.id === id); if (r) return r }
+        for (const list of Object.values(this._cached().reports)) { const r = list.find(x => x.id === id); if (r) return r }
         return null
     }
     /** Reports of clusters that are gone. → how many clusters' reports */
@@ -197,13 +207,15 @@ export const complianceJobs = {
             progress: (p, step) => { job.progress = Math.max(job.progress, p); if (step) job.step = step },
             log: (level, msg) => job.logs.push({ level, msg, at: Date.now() })
         }
-        Promise.resolve().then(() => fn(ctx))
-            .then(r => { job.status = 'succeeded'; job.result = r; job.progress = 100 })
-            .catch(e => { job.status = 'failed'; job.error = e.message })
+        const done = Promise.resolve().then(() => fn(ctx))
+            .then(r => { job.status = 'succeeded'; job.result = r; job.progress = 100; return r })
+            .catch(e => { job.status = 'failed'; job.error = e.message; return null })
             .finally(() => { job.finishedAt = new Date().toISOString() })
+        Object.defineProperty(job, 'done', { value: done, enumerable: false })   // (never sent to the browser)
         return job
     },
-    get(id) { return jobs.get(id) || null }
+    get(id) { return jobs.get(id) || null },
+    runningFor(clusterId) { return [...jobs.values()].find(j => j.clusterId === clusterId && j.status === 'running') || null }
 }
 
 export async function runNtpFix(cluster, by, ctx) {
@@ -225,11 +237,16 @@ export async function runSchedule(now = Date.now()) {
     for (const [orgId, o] of Object.entries(all.orgs)) {
         if (!o.schedule?.enabled || orgId === '_') continue
         if (o.lastScheduledAt && now - Date.parse(o.lastScheduledAt) < 30 * 86400e3) continue
+        if (!isPaidPlan(authService.getOrgPlan(orgId))) continue   // monthly reports are part of Pro (kept on for when it returns)
         complianceStore.markScheduled(orgId)
         const admins = authService.getUsersByOrgId(orgId).filter(u => u.role === 'admin' && u.email && !u.isSuspended)
-        for (const c of clusters.filter(x => x.orgId === orgId && x.status !== 'failed')) {
+        for (const c of clusters.filter(x => x.orgId === orgId && !neverInstalled(x))) {
             try {
-                const r = await runScan(c, { by: 'KubeEZ (monthly)', cis: o.schedule.cis !== false })
+                // as a job: never next to a scan or fix someone started, and visible as running
+                let r = null
+                const job = complianceJobs.start(c.id, 'scan', async (ctx) => { r = await runScan(c, { by: 'KubeEZ (monthly)', cis: o.schedule.cis !== false, onProgress: ctx.progress }); return summaryOf(r) })
+                await job.done
+                if (!r) throw new Error(job.error || 'the scan did not finish')
                 ran++
                 if (mailConfigured() && admins.length) {
                     const pdf = await reportPdf(r, complianceStore.org(orgId))

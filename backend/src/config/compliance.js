@@ -229,7 +229,10 @@ export const CONTROLS = [
             if (!c?.length) return { status: 'partial', evidence: 'Certificate expiry could not be read (kubeadm certs check-expiration).' }
             const soon = c.filter(x => x.days < 30)
             const min = Math.min(...c.map(x => x.days))
-            return soon.length ? { status: soon.some(x => x.days < 7) ? 'fail' : 'partial', evidence: `Expiring soon: ${list(soon.map(x => `${x.name} (${x.days} days)`))}.`, fix: 'Upgrade the cluster (renews them) or run "kubeadm certs renew all" and restart the control-plane pods.' }
+            return soon.length ? { status: soon.some(x => x.days < 7) ? 'fail' : 'partial', evidence: [
+                c.some(x => x.days < 0) && `Expired: ${list(c.filter(x => x.days < 0).map(x => x.name))}.`,
+                soon.some(x => x.days >= 0) && `Expiring soon: ${list(soon.filter(x => x.days >= 0).map(x => `${x.name} (${x.days} days)`))}.`
+            ].filter(Boolean).join(' '), fix: 'Upgrade the cluster (renews them) or run "kubeadm certs renew all" and restart the control-plane pods.' }
                 : { status: 'pass', evidence: `${plural(c.length, 'certificate')}, the first expires in ${min} days.` }
         }
     },

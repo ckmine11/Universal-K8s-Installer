@@ -46,6 +46,10 @@ import { clusterStore } from './services/clusterStore.js'
 import { can } from './config/permissions.js'
 
 
+// A background check that fails (a cluster that went away mid-read …) must never
+// stop the server for everyone: it is logged, and the work goes on.
+process.on('unhandledRejection', (e) => console.error('[Server] Unhandled rejection:', e?.stack || e))
+
 const app = express()
 // Trust the reverse proxy (nginx) so req.ip is the REAL client IP from
 // X-Forwarded-For. Without this, every user shares one rate-limit bucket

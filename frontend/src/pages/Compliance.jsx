@@ -54,7 +54,8 @@ function Trend({ history }) {
 }
 
 async function download(path, fallbackName, toast) {
-    const r = await apiFetch(path)
+    let r
+    try { r = await apiFetch(path) } catch (e) { return toast({ title: 'Download failed', message: e.message, type: 'error' }) }
     if (!r.ok) {
         const j = await r.json().catch(() => ({}))
         toast({ title: r.status === 402 ? 'Part of Pro' : 'Download failed', message: j.error || r.statusText, type: 'error' })
@@ -69,18 +70,31 @@ async function download(path, fallbackName, toast) {
 function useJob(onDone) {
     const [job, setJob] = useState(null)
     const t = useRef(null)
+    const stop = () => { clearInterval(t.current); t.current = null }
     const watch = (id) => {
-        clearInterval(t.current)
-        t.current = setInterval(async () => {
-            const r = await apiFetch(`/api/compliance/jobs/${id}`)
-            if (!r.ok) return
-            const j = await r.json()
-            setJob(j)
-            if (j.status !== 'running') { clearInterval(t.current); onDone?.(j) }
+        stop()
+        let busy = false, misses = 0
+        const timer = t.current = setInterval(async () => {
+            if (busy) return
+            busy = true
+            try {
+                const r = await apiFetch(`/api/compliance/jobs/${id}`).catch(() => null)
+                if (t.current !== timer) return
+                if (!r?.ok) {
+                    // gone (KubeEZ restarted), or no answer for a minute: do not show "running" forever
+                    if (r?.status === 404 || ++misses >= 24) { stop(); setJob(null); onDone?.({ status: 'lost', error: 'KubeEZ lost track of it (it may have restarted) — run it again.' }) }
+                    return
+                }
+                misses = 0
+                const j = await r.json()
+                setJob(j)
+                if (j.status !== 'running') { stop(); onDone?.(j) }
+            } finally { busy = false }
         }, 2500)
     }
+    const forget = () => { stop(); setJob(null) }
     useEffect(() => () => clearInterval(t.current), [])
-    return [job, setJob, watch]
+    return [job, setJob, watch, forget]
 }
 
 export default function Compliance() {
@@ -93,49 +107,74 @@ export default function Compliance() {
     const [meta, setMeta] = useState(null)
     const [ov, setOv] = useState(null)
     const [report, setReport] = useState(null)
+    const [reportState, setReportState] = useState('loading')   // loading | ready | error
+    const [error, setError] = useState(null)
+    const wanted = useRef(null)
     const [tab, setTab] = useState(params.get('tab') || 'controls')
     const [cis, setCis] = useState(true)
-    const clusterId = params.get('cluster') || ov?.clusters?.[0]?.id || ''
-    const cluster = ov?.clusters?.find(c => c.id === clusterId)
+    // (a link to a cluster that is gone falls back to the first one)
+    const cluster = ov?.clusters?.find(c => c.id === params.get('cluster')) || ov?.clusters?.[0]
+    const clusterId = cluster?.id || ''
 
+    const getJson = async (url) => {
+        const r = await apiFetch(url)
+        const j = await r.json().catch(() => ({}))
+        if (!r.ok) throw new Error(j.error || `The server answered ${r.status}`)
+        return j
+    }
     const loadOverview = async () => {
-        const r = await apiFetch('/api/compliance/overview')
-        if (r.ok) setOv(await r.json())
+        try { setOv(await getJson('/api/compliance/overview')); setError(null) } catch (e) { setError(e.message) }
     }
+    const loadAll = async () => {
+        setError(null)
+        getJson('/api/compliance/meta').then(setMeta).catch(e => setError(e.message))
+        await loadOverview()
+    }
+    // the answer for a cluster the user has left meanwhile is dropped
     const loadReport = async (id) => {
-        if (!id) { setReport(null); return }
-        const r = await apiFetch(`/api/compliance/reports/${id}`)
-        setReport(r.ok ? await r.json() : null)
+        wanted.current = id || null
+        setReport(r => r && r.id === id ? r : null)
+        if (!id) { setReportState('ready'); return }
+        setReportState('loading')
+        try {
+            const r = await getJson(`/api/compliance/reports/${id}`)
+            if (wanted.current === id) { setReport(r); setReportState('ready') }
+        } catch { if (wanted.current === id) setReportState('error') }
     }
-    useEffect(() => {
-        apiFetch('/api/compliance/meta').then(r => r.ok ? r.json() : null).then(setMeta).catch(() => { })
-        loadOverview()
-    }, [])
-    useEffect(() => { loadReport(cluster?.latest?.id) }, [cluster?.latest?.id])
+    useEffect(() => { loadAll() }, [])
+    useEffect(() => { if (ov) loadReport(cluster?.latest?.id) }, [!ov, clusterId, cluster?.latest?.id])
 
-    const [job, setJob, watch] = useJob(async (j) => {
-        if (j.status === 'succeeded') toast({ title: j.kind === 'scan' ? 'Scan finished' : 'Fix applied', message: j.kind === 'scan' ? `Score ${j.result?.score}/100` : 'Run the scan again to see the result', type: 'success' })
+    const [job, setJob, watch, forget] = useJob(async (j) => {
+        const bad = j.kind === 'fix-ntp' ? (j.result?.results || []).filter(x => !x.ok) : []
+        if (j.status === 'succeeded' && bad.length) toast({ title: `Not synchronised on ${bad.length} node${bad.length === 1 ? '' : 's'}`, message: bad.map(x => `${x.node}: ${x.error || 'set, but not synchronised yet — is UDP 123 to the internet allowed?'}`).join(' · '), type: 'error' })
+        else if (j.status === 'succeeded') toast({ title: j.kind === 'scan' ? 'Scan finished' : 'Fix applied', message: j.kind === 'scan' ? `Score ${j.result?.score}/100` : 'Run the scan again to see the result', type: 'success' })
         else toast({ title: 'Did not finish', message: j.error, type: 'error' })
         await loadOverview()
     })
+    // the scan or fix running on the chosen cluster — also after a page reload, or started by someone else
+    const runningJob = cluster?.runningJob
+    useEffect(() => {
+        forget()
+        if (runningJob) { setJob({ status: 'running', progress: 2, step: 'Running' }); watch(runningJob) }
+    }, [clusterId, runningJob])
     const running = job?.status === 'running'
 
-    const scan = async () => {
-        const r = await apiFetch(`/api/compliance/clusters/${clusterId}/scan`, { method: 'POST', body: JSON.stringify({ cis }) })
-        const j = await r.json()
-        if (!r.ok) return toast({ title: 'Scan not started', message: j.error, type: 'error' })
-        setJob({ status: 'running', progress: 2, step: 'Starting', kind: 'scan' }); watch(j.jobId)
+    const start = async (path, body, first, failed) => {
+        try {
+            const r = await apiFetch(`/api/compliance/clusters/${clusterId}/${path}`, { method: 'POST', body: body && JSON.stringify(body) })
+            const j = await r.json().catch(() => ({}))
+            if (r.status === 409 && j.jobId) { setJob({ status: 'running', progress: 2, step: 'Already running' }); watch(j.jobId); return }
+            if (!r.ok) return toast({ title: r.status === 402 ? 'Part of Pro' : failed, message: j.error, type: 'error' })
+            setJob({ status: 'running', ...first }); watch(j.jobId)
+        } catch (e) { toast({ title: failed, message: e.message, type: 'error' }) }
     }
-    const fix = async (action) => {
-        const r = await apiFetch(`/api/compliance/clusters/${clusterId}/fix/${action}`, { method: 'POST' })
-        const j = await r.json()
-        if (!r.ok) return toast({ title: r.status === 402 ? 'Part of Pro' : 'Fix not started', message: j.error, type: 'error' })
-        setJob({ status: 'running', progress: 5, step: 'Setting NIC / NPL time servers on every node', kind: 'fix-ntp' }); watch(j.jobId)
-    }
+    const scan = () => start('scan', { cis }, { progress: 2, step: 'Starting', kind: 'scan' }, 'Scan not started')
+    const fix = (action) => start(`fix/${action}`, null, { progress: 5, step: 'Setting NIC / NPL time servers on every node', kind: 'fix-ntp' }, 'Fix not started')
     const verify = async () => {
-        const r = await apiFetch(`/api/compliance/reports/${report.id}/verify`)
-        const j = await r.json()
-        toast({ title: j.ok ? 'Seal verified' : 'Seal does NOT match', message: j.ok ? `SHA-256 ${j.sha256.slice(0, 16)}… — the report is unchanged.` : 'The stored report was changed after it was sealed.', type: j.ok ? 'success' : 'error' })
+        try {
+            const j = await getJson(`/api/compliance/reports/${report.id}/verify`)
+            toast({ title: j.ok ? 'Seal verified' : 'Seal does NOT match', message: j.ok ? `SHA-256 ${j.sha256.slice(0, 16)}… — the report is unchanged.` : 'The stored report was changed after it was sealed.', type: j.ok ? 'success' : 'error' })
+        } catch (e) { toast({ title: 'Could not verify', message: e.message, type: 'error' }) }
     }
 
     const TABS = [
@@ -144,6 +183,14 @@ export default function Compliance() {
     ]
     const setTabUrl = (t) => { setTab(t); const p = new URLSearchParams(params); p.set('tab', t); setParams(p, { replace: true }) }
 
+    if ((!ov || !meta) && error) return (
+        <div role="alert" className="kz-card p-8 text-center">
+            <AlertTriangle className="w-8 h-8 mx-auto text-amber-300" />
+            <p className="mt-3 text-slate-200">Compliance could not be loaded</p>
+            <p className="mt-1 text-sm text-slate-400">{error}</p>
+            <button onClick={loadAll} className="kz-btn-ghost !py-2 mt-4"><RotateCcw className="w-4 h-4" /> Try again</button>
+        </div>
+    )
     if (!ov || !meta) return <div className="flex items-center gap-2 text-slate-400"><Loader2 className="w-4 h-4 animate-spin" /> Loading compliance…</div>
     const todoAttest = Object.values(ov.attestations).filter(a => a.state !== 'valid').length
 
@@ -174,7 +221,12 @@ export default function Compliance() {
                 </div>
             )}
 
-            {cluster && !report && !running && (
+            {cluster && !report && reportState === 'loading' && <div className="kz-card p-6 mb-6 flex items-center gap-2 text-sm text-slate-400"><Loader2 className="w-4 h-4 animate-spin" /> Loading the last report…</div>}
+            {cluster && !report && reportState === 'error' && (
+                <div role="alert" className="kz-card p-6 mb-6 flex items-center gap-3 text-sm text-amber-200"><AlertTriangle className="w-4 h-4" /><span className="flex-1">The last report of {cluster.name} could not be loaded.</span>
+                    <button onClick={() => loadReport(cluster.latest?.id)} className="kz-btn-ghost !py-1.5 !text-xs">Try again</button></div>
+            )}
+            {cluster && !cluster.latest && !running && (
                 <div className="kz-card p-8 text-center">
                     <ShieldCheck className="w-10 h-10 mx-auto text-blue-300/70" />
                     <p className="mt-3 text-slate-300">{cluster.name} has not been scanned yet.</p>
@@ -228,7 +280,7 @@ export default function Compliance() {
 
             {tab === 'controls' && report && <Controls report={report} meta={meta} canFix={canManage} pro={ov.pro} onFix={fix} running={running} />}
             {tab === 'attest' && <Attestations ov={ov} meta={meta} canManage={canManage} reload={loadOverview} toast={toast} />}
-            {tab === 'certin' && <CertIn clusterId={clusterId} meta={meta} pro={ov.pro} toast={toast} attest={ov.attestations.certin_poc} />}
+            {tab === 'certin' && <CertIn key={clusterId} clusterId={clusterId} meta={meta} pro={ov.pro} toast={toast} attest={ov.attestations.certin_poc} />}
             {tab === 'audit' && canAudit && <Audit clusters={ov.clusters} toast={toast} />}
             {tab === 'access' && canApprove && <Access toast={toast} />}
             {tab === 'schedule' && <Schedule ov={ov} canManage={canManage} reload={loadOverview} toast={toast} />}
@@ -374,7 +426,8 @@ function CertIn({ clusterId, meta, pro, toast, attest }) {
             if (!r.ok) { const j = await r.json().catch(() => ({})); return toast({ title: r.status === 402 ? 'Part of Pro' : 'Not created', message: j.error, type: 'error' }) }
             const url = URL.createObjectURL(await r.blob())
             const a = document.createElement('a'); a.href = url; a.download = `cert-in-incident-${sel.id.slice(0, 8)}.pdf`; a.click()
-        } finally { setBusy(false) }
+            setTimeout(() => URL.revokeObjectURL(url), 5000)
+        } catch (e) { toast({ title: 'Not created', message: e.message, type: 'error' }) } finally { setBusy(false) }
     }
     const left = (i) => Math.round((Date.parse(i.timestamp) + 6 * 3600e3 - Date.now()) / 60e3)
     return (
@@ -424,8 +477,19 @@ function Audit({ clusters, toast }) {
     const [days, setDays] = useState(30)
     const [action, setAction] = useState('')
     const q = useMemo(() => `from=${Date.now() - days * 86400e3}${action ? `&action=${encodeURIComponent(action)}` : ''}`, [days, action])
-    const load = () => apiFetch(`/api/compliance/audit?${q}`).then(r => r.ok ? r.json() : null).then(setData).catch(() => { })
-    useEffect(() => { load() }, [q])
+    const [error, setError] = useState(null)
+    const asked = useRef(0)
+    const load = async () => {
+        const n = ++asked.current   // typing in the filter: only the last answer counts
+        try {
+            const r = await apiFetch(`/api/compliance/audit?${q}`)
+            const j = await r.json().catch(() => ({}))
+            if (n !== asked.current) return
+            if (!r.ok) throw new Error(j.error || `The server answered ${r.status}`)
+            setData(j); setError(null)
+        } catch (e) { if (n === asked.current) setError(e.message) }
+    }
+    useEffect(() => { const t = setTimeout(load, 250); return () => clearTimeout(t) }, [q])
     const name = (id) => clusters.find(c => c.id === id)?.name || id
     return (
         <div className="kz-card">
@@ -439,6 +503,7 @@ function Audit({ clusters, toast }) {
                 <button onClick={load} className="kz-btn-ghost !py-1 !text-xs ml-auto"><RotateCcw className="w-3.5 h-3.5" /></button>
                 <button onClick={() => download(`/api/compliance/audit.csv?${q}`, 'audit.csv', toast)} className="kz-btn-ghost !py-1 !text-xs"><Download className="w-3.5 h-3.5" /> CSV</button>
             </div>
+            {error && <p role="alert" className="px-3 py-2 text-xs text-amber-200">The audit trail could not be loaded: {error}</p>}
             <div className="overflow-x-auto max-h-[32rem]">
                 <table className="w-full text-xs">
                     <thead className="text-slate-500 text-left sticky top-0 bg-[#0e0e13]"><tr>{['Time', 'Who', 'Action', 'Cluster', 'Result', 'IP'].map(h => <th key={h} className="px-3 py-2 font-semibold">{h}</th>)}</tr></thead>
@@ -499,11 +564,16 @@ function Schedule({ ov, canManage, reload, toast }) {
 function Access({ toast }) {
     const [data, setData] = useState(null)
     const [sessions, setSessions] = useState([])
+    const [error, setError] = useState(null)
     const [view, setView] = useState(null)
     const load = async () => {
-        const [g, s] = await Promise.all([apiFetch('/api/terminal/grants'), apiFetch('/api/terminal/sessions')])
-        if (g.ok) setData(await g.json())
-        if (s.ok) setSessions((await s.json()).sessions)
+        try {
+            const [g, s] = await Promise.all([apiFetch('/api/terminal/grants'), apiFetch('/api/terminal/sessions')])
+            const j = await g.json().catch(() => ({}))
+            if (!g.ok) throw new Error(j.error || `The server answered ${g.status}`)
+            setData(j); setError(null)
+            if (s.ok) setSessions((await s.json()).sessions)
+        } catch (e) { setError(e.message) }
     }
     useEffect(() => { load(); const t = setInterval(load, 10000); return () => clearInterval(t) }, [])
     const act = async (id, what) => {
@@ -515,12 +585,15 @@ function Access({ toast }) {
     }
     const setApproval = async (v) => {
         const r = await apiFetch('/api/terminal/settings', { method: 'PUT', body: JSON.stringify({ requireApproval: v }) })
-        if (r.ok) load()
+        if (!r.ok) toast({ title: 'Not saved', message: (await r.json().catch(() => ({}))).error, type: 'error' })
+        load()
     }
     const open = async (id) => {
         const r = await apiFetch(`/api/terminal/sessions/${id}`)
-        if (r.ok) setView({ id, events: (await r.json()).events })
+        if (!r.ok) return toast({ title: 'Could not open the recording', message: (await r.json().catch(() => ({}))).error, type: 'error' })
+        setView({ id, events: (await r.json()).events })
     }
+    if (!data && error) return <div role="alert" className="kz-card p-6 text-sm text-amber-200">Access could not be loaded: {error} <button onClick={load} className="kz-btn-ghost !py-1 !text-xs ml-2">Try again</button></div>
     if (!data) return <div className="flex items-center gap-2 text-slate-400"><Loader2 className="w-4 h-4 animate-spin" /> Loading…</div>
     const pending = data.grants.filter(g => g.status === 'pending')
     const live = data.grants.filter(g => g.status === 'active')

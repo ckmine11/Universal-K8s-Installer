@@ -29,10 +29,10 @@ export default function Fleet() {
     const [summary, setSummary] = useState(null)
     const load = useCallback(() => {
         setLoading(true)
-        apiFetch('/api/clusters/fleet').then(async r => { const d = await r.json(); if (!r.ok) throw new Error(d.error); setF(d); setError(null) }).catch(e => setError(e.message)).finally(() => setLoading(false))
+        apiFetch('/api/clusters/fleet').then(async r => { const d = await r.json().catch(() => ({})); if (!r.ok) throw new Error(d.error || `The server answered ${r.status}`); setF(d); setError(null) }).catch(e => setError(e.message)).finally(() => setLoading(false))
     }, [])
     useEffect(() => { load() }, [load])
-    const summarize = async () => { setSummary({ loading: true }); const { ok, data } = await aiJob('/api/ai/fleet/summary', {}); setSummary(ok ? data : { error: data.error }) }
+    const summarize = async () => { setSummary({ loading: true }); try { const { ok, data } = await aiJob('/api/ai/fleet/summary', {}); setSummary(ok ? data : { error: data.error }) } catch (e) { setSummary({ error: e.message || 'No connection to KubeEZ' }) } }
 
     return (
         <div className="max-w-7xl mx-auto space-y-6">
@@ -41,7 +41,7 @@ export default function Fleet() {
                 <button onClick={load} disabled={loading} className="kz-btn-ghost !py-2"><RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} /> Refresh</button>
                 {can(user?.role, 'ai:use') && f?.clusters.length > 0 && <button onClick={summarize} disabled={summary?.loading} className="kz-btn-primary !py-2">{summary?.loading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Sparkles className="w-4 h-4" />} What needs attention (AI)</button>}
             </div>
-            {error && <p className="text-sm text-red-300">{error}</p>}
+            {error && <p role="alert" className="text-sm text-red-300">The fleet could not be loaded: {error}{f ? ' — showing the last known state.' : ''}</p>}
             {!f && loading && <div className="flex justify-center py-16"><Loader2 className="w-6 h-6 animate-spin text-blue-400" /></div>}
             {summary && !summary.loading && (
                 <div className={`rounded-2xl border p-4 text-sm ${summary.error ? 'border-amber-400/25 text-amber-100' : 'border-violet-400/25 bg-violet-500/[0.05] text-slate-200'}`}>
@@ -63,8 +63,8 @@ export default function Fleet() {
                             <h3 className="flex items-center gap-2 text-base font-semibold text-white"><Layers className="w-4 h-4 text-amber-300" /> The same problem on several clusters</h3>
                             <p className="text-xs text-slate-400">Often one root cause — the same image, setting or dependency rolled out everywhere. Fix it once.</p>
                             <ul className="space-y-2">
-                                {f.shared.map((s, i) => (
-                                    <li key={i} className="flex flex-wrap items-center gap-3 rounded-xl border border-amber-400/20 bg-amber-500/[0.04] p-3 text-sm">
+                                {f.shared.map(s => (
+                                    <li key={`${s.reason}|${s.workload}`} className="flex flex-wrap items-center gap-3 rounded-xl border border-amber-400/20 bg-amber-500/[0.04] p-3 text-sm">
                                         <AlertTriangle className="w-4 h-4 text-amber-300" />
                                         <span className="text-white font-semibold">{s.label}</span>
                                         {s.workload && <span className="font-mono text-xs text-slate-400">{s.workload}</span>}
@@ -88,7 +88,7 @@ export default function Fleet() {
                                             <td className="py-2.5 pr-3"><Link to={`/cluster/${c.id}`} className="font-semibold text-white hover:text-blue-300">{c.name}</Link></td>
                                             <td className="pr-3">{c.risk ? <span className={`inline-flex rounded-full border px-2 py-0.5 text-[11px] font-bold ${RISK_TONE[c.risk.level]?.chip}`} title="Health score — 100 is safest">{c.risk.score}/100 · {c.risk.level} risk</span> : '—'}</td>
                                             <td className="pr-3 text-xs text-slate-400">{c.risk?.top || '—'}</td>
-                                            <td className="pr-3 font-mono text-xs text-slate-300">{c.k8sVersion}</td>
+                                            <td className="pr-3 font-mono text-xs text-slate-300">{c.k8sVersion || '—'}</td>
                                             <td className="pr-3 text-xs text-slate-400">{c.nodes}{c.controlPlanes > 1 ? ` (${c.controlPlanes} CP)` : ''}</td>
                                             <td className={`pr-3 text-xs ${c.critical ? 'text-red-300' : c.open ? 'text-amber-300' : 'text-slate-500'}`}>{c.open}{c.critical ? ` (${c.critical} critical)` : ''}</td>
                                             <td className="text-[11px] text-slate-500">{c.addons.join(', ') || '—'}</td>
@@ -105,6 +105,7 @@ export default function Fleet() {
                             {f.k8s.versions.map(v => (
                                 <p key={v.version} className="text-xs"><span className={`font-mono font-semibold ${v.supported === false ? 'text-red-300' : 'text-slate-200'}`}>{v.version}</span>{v.supported === false && <span className="ml-1 text-red-300">out of support</span>} <span className="text-slate-400">— {v.clusters.join(', ')}</span></p>
                             ))}
+                            {!f.k8s.versions.length && <p className="text-xs text-slate-400">No clusters yet.</p>}
                         </section>
                         <section className="kz-card p-5 space-y-2">
                             <h3 className="flex items-center gap-2 text-base font-semibold text-white"><GitCompareArrows className="w-4 h-4 text-violet-300" /> Add-ons on different versions</h3>

@@ -106,6 +106,20 @@ echo "========================================="
 echo "Joining as Additional Control Plane..."
 echo "========================================="
 
+# Never reset a control-plane that already belongs to THIS cluster (it would
+# destroy its etcd member): same cluster CA as the join command's hash, and the
+# node is registered in the cluster through its own API server.
+WANT_CA=$(echo "$JOIN_COMMAND" | grep -oE 'sha256:[0-9a-f]{64}' | head -1 | cut -d: -f2)
+HAVE_CA=""
+if [ -f /etc/kubernetes/pki/ca.crt ]; then
+    HAVE_CA=$(openssl x509 -pubkey -noout -in /etc/kubernetes/pki/ca.crt 2>/dev/null | openssl pkey -pubin -outform der 2>/dev/null | sha256sum | cut -d' ' -f1)
+fi
+if [ -n "$WANT_CA" ] && [ "$WANT_CA" = "$HAVE_CA" ] && [ -f /etc/kubernetes/manifests/kube-apiserver.yaml ] \
+    && systemctl is-active --quiet kubelet && [ -f /var/lib/etcd/member/snap/db ]; then
+    echo "This control-plane already belongs to the cluster. Skipping join — nothing was changed."
+    exit 0
+fi
+
 # Clean up any previous cluster state
 echo "Cleaning up control plane node and killing port usage..."
 kubeadm reset -f 2>/dev/null || true

@@ -47,7 +47,9 @@ class InstallationManager {
     /** A job (install/upgrade/add-on…) still running on this cluster, if any. */
     runningJobFor(clusterId) {
         for (const job of this.installations.values()) {
-            if (job.status === 'running' && (job.originalClusterId === clusterId || job.id === clusterId)) return job
+            // (a cancelled job still finishes its current step on the nodes)
+            const active = job.status === 'running' || this.cancelRequests.has(job.id)
+            if (active && (job.originalClusterId === clusterId || job.id === clusterId)) return job
         }
         return null
     }
@@ -143,73 +145,65 @@ class InstallationManager {
 
         // Start automation engine
         try {
-            const callbacks = {
-                onLog: (level, message) => {
-                    this.addLog(id, level, message)
-                    this.broadcast(id, {
-                        type: 'log',
-                        level,
-                        message
-                    })
-                },
-                onProgress: (progress, step) => {
-                    this.updateProgress(id, progress, step)
-                    this.broadcast(id, {
-                        type: 'progress',
-                        progress,
-                        step
-                    })
-                },
-                onComplete: (clusterInfo) => {
-                    this.completeInstallation(id, clusterInfo)
-                    this.broadcast(id, {
-                        type: 'status',
-                        status: 'completed',
-                        clusterInfo
-                    })
-                },
-                onError: (error) => {
-                    // If the user cancelled, keep the 'cancelled' state (don't mark failed)
-                    if (this.cancelRequests.has(id)) {
-                        this.addLog(id, 'warning', '⛔ Installation cancelled by user')
-                        this.broadcast(id, { type: 'status', status: 'cancelled' })
-                        return
-                    }
-                    this.failInstallation(id, error)
-                    this.broadcast(id, {
-                        type: 'status',
-                        status: 'failed',
-                        error: error.message,
-                        diagnosis: error.diagnosis
-                    })
-                },
-                // Cancellation checkpoint — automationEngine calls this between steps
-                checkCancel: () => {
-                    if (this.cancelRequests.has(id)) {
-                        throw new Error('Installation cancelled by user')
-                    }
-                }
-            }
+            const callbacks = this._callbacks(id)
 
             if (installation.mode === 'upgrade') {
                 await automationEngine.upgradeCluster(installation, installation.targetVersion, callbacks)
             } else {
                 await automationEngine.install(installation, callbacks)
             }
-
         } catch (error) {
-            if (this.cancelRequests.has(id)) {
-                this.addLog(id, 'warning', '⛔ Installation cancelled by user')
-                this.broadcast(id, { type: 'status', status: 'cancelled' })
-                return
+            this._onError(id, error)
+        } finally {
+            this.cancelRequests.delete(id)   // the engine has stopped
+        }
+    }
+
+    _onError(id, error) {
+        // If the user cancelled, keep the 'cancelled' state (don't mark failed)
+        if (this.cancelRequests.has(id)) {
+            this.addLog(id, 'warning', '⛔ Stopped — cancelled by user')
+            this.broadcast(id, { type: 'status', status: 'cancelled' })
+            return
+        }
+        this.failInstallation(id, error)
+        this.broadcast(id, {
+            type: 'status',
+            status: 'failed',
+            error: error.message,
+            diagnosis: error.diagnosis
+        })
+    }
+
+    // What the automation engine reports back while a job runs
+    _callbacks(id) {
+        return {
+            onLog: (level, message) => {
+                this.addLog(id, level, message)
+                this.broadcast(id, {
+                    type: 'log',
+                    level,
+                    message
+                })
+            },
+            onProgress: (progress, step) => {
+                this.updateProgress(id, progress, step)
+                this.broadcast(id, {
+                    type: 'progress',
+                    progress,
+                    step
+                })
+            },
+            onComplete: (clusterInfo) => {
+                this.completeInstallation(id, clusterInfo)
+                    .catch(e => console.error('[InstallationManager] Could not save the finished job:', e.message))
+                    .finally(() => this.broadcast(id, { type: 'status', status: 'completed', clusterInfo }))
+            },
+            onError: (error) => this._onError(id, error),
+            // Cancellation checkpoint — automationEngine calls this between steps
+            checkCancel: () => {
+                if (this.cancelRequests.has(id)) throw new Error('Installation cancelled by user')
             }
-            this.failInstallation(id, error)
-            this.broadcast(id, {
-                type: 'status',
-                status: 'failed',
-                error: error.message,
-                diagnosis: error.diagnosis
-            })
         }
     }
 
@@ -277,6 +271,8 @@ class InstallationManager {
                 addons: installation.addons,
                 ...info,
                 status: 'healthy',
+                // an earlier failed / cancelled job of this cluster is over
+                mode: undefined, error: undefined, failedAt: undefined, cancelledAt: undefined,
                 // clear job leftovers an older KubeEZ saved on the cluster
                 logs: undefined, progress: undefined, targetVersion: undefined, originalClusterId: undefined
             }
@@ -290,11 +286,12 @@ class InstallationManager {
             // Handle Scaling Merge Logic
             if (installation.mode === 'scale') {
                 const existingClusters = await clusterStore.getClusters()
-                // Find existing cluster by Bridge Master IP (first node in list)
+                // The cluster being scaled — or, when the job does not name it, the one
+                // with this Bridge Master IP (first node in list)
                 const bridgeIp = installation.masterNodes[0]?.ip
 
                 // Only ever merge into a cluster of the SAME tenant
-                const existingCluster = existingClusters.find(c =>
+                const existingCluster = existingClusters.find(c => c.id === installation.originalClusterId && sameTenant(c, installation)) || existingClusters.find(c =>
                     sameTenant(c, installation) &&
                     c.masterNodes && c.masterNodes.some(n => n.ip === bridgeIp)
                 )
@@ -303,12 +300,16 @@ class InstallationManager {
                     // Preserve original Cluster ID
                     finalCluster.id = existingCluster.id
 
+                    // Adding nodes changes nothing else about the cluster
+                    for (const k of ['ownerId', 'orgId', 'clusterName', 'k8sVersion', 'networkPlugin', 'addons']) if (existingCluster[k] !== undefined) finalCluster[k] = existingCluster[k]
+
                     // Merge Nodes (filtering duplicates based on IP)
                     const mergeNodes = (oldNodes, newNodes) => {
                         const uniqueMap = new Map()
                         if (oldNodes) oldNodes.forEach(n => uniqueMap.set(n.ip, n))
                         if (newNodes) newNodes.forEach(n => uniqueMap.set(n.ip, n))
-                        return Array.from(uniqueMap.values())
+                        // joined now — no longer waiting for a retry (see _saveStopped)
+                        return Array.from(uniqueMap.values()).map(({ notJoined, ...n }) => n)
                     }
 
                     finalCluster.masterNodes = mergeNodes(existingCluster.masterNodes, installation.masterNodes)
@@ -337,8 +338,14 @@ class InstallationManager {
                     finalCluster.status = 'failed'
                     finalCluster.mode = existing.mode
                     finalCluster.error = existing.error
+                    finalCluster.failedAt = existing.failedAt
+                } else if (existing?.status === 'cancelled') {
+                    Object.assign(finalCluster, { status: 'cancelled', mode: existing.mode, cancelledAt: existing.cancelledAt })
                 }
             }
+
+            // deleted while the job ran: it must not come back
+            if (installation.discarded) return
 
             // Persist
             await clusterStore.saveCluster(finalCluster)
@@ -389,25 +396,38 @@ class InstallationManager {
             if (ADDON_JOB_MODES.has(installation.mode)) return
 
             // Persist to disk so resume works after server restart (fire-and-forget)
-            clusterStore.saveCluster({
-                id:            installation.originalClusterId || installationId,
-                ownerId:       installation.ownerId,
-                orgId:         installation.orgId,
-                clusterName:   installation.clusterName,
-                k8sVersion:    installation.k8sVersion,
-                networkPlugin: installation.networkPlugin,
-                ...(installation.controlPlaneVip ? { controlPlaneVip: installation.controlPlaneVip } : {}),
-                masterNodes:   installation.masterNodes,
-                workerNodes:   installation.workerNodes,
-                addons:        installation.addons,
-                mode:          installation.mode,
-                status:        'failed',
-                error:         error.message,
-                failedAt:      installation.failedAt
-            }).catch(e =>
-                console.error('[InstallationManager] Could not persist failed cluster:', e.message)
-            )
+            this._saveStopped(installation, { status: 'failed', error: error.message, failedAt: installation.failedAt })
+                .catch(e => console.error('[InstallationManager] Could not persist failed cluster:', e.message))
         }
+    }
+
+    // A job that failed or was cancelled → the saved cluster says so (Resume / retry).
+    async _saveStopped(installation, fields) {
+        // an add-on job says nothing about the cluster; a deleted one stays deleted
+        if (installation.discarded || ADDON_JOB_MODES.has(installation.mode)) return
+        const existingId = installation.originalClusterId
+        // An upgrade or added nodes: a running cluster. Only its state changes —
+        // its id, owner, version, add-ons and nodes stay. New nodes are kept (marked:
+        // not joined yet), so the job can be tried again.
+        if (existingId && (installation.mode === 'upgrade' || installation.mode === 'scale')) {
+            const waiting = (nodes) => (nodes || []).map(n => ({ ...n, notJoined: true }))
+            return clusterStore.patchCluster(existingId, { mode: installation.mode, ...fields },
+                installation.mode === 'scale' ? { addNodes: { masterNodes: waiting(installation.masterNodes), workerNodes: waiting(installation.workerNodes) } } : {})
+        }
+        return clusterStore.saveCluster({
+            id:            existingId || installation.id,
+            ownerId:       installation.ownerId,
+            orgId:         installation.orgId,
+            clusterName:   installation.clusterName,
+            k8sVersion:    installation.k8sVersion,
+            networkPlugin: installation.networkPlugin,
+            ...(installation.controlPlaneVip ? { controlPlaneVip: installation.controlPlaneVip } : {}),
+            masterNodes:   installation.masterNodes,
+            workerNodes:   installation.workerNodes,
+            addons:        installation.addons,
+            mode:          installation.mode,
+            ...fields
+        })
     }
 
     async resumeInstallation(clusterId, analysis, userId, orgId) {
@@ -424,8 +444,8 @@ class InstallationManager {
             ...cluster,
             id: resumeId,
             originalClusterId: clusterId,
-            ownerId: userId,
-            orgId,
+            ownerId: cluster.ownerId || userId,   // resuming does not change who owns it
+            orgId: cluster.orgId || orgId,
             mode: 'resume',
             status: 'pending',
             progress: 0,
@@ -442,28 +462,9 @@ class InstallationManager {
         this.broadcast(resumeId, { type: 'status', status: 'running' })
 
         // Run resume in background
-        const callbacks = {
-            onLog: (level, message) => {
-                this.addLog(resumeId, level, message)
-                this.broadcast(resumeId, { type: 'log', level, message })
-            },
-            onProgress: (progress, step) => {
-                this.updateProgress(resumeId, progress, step)
-                this.broadcast(resumeId, { type: 'progress', progress, step })
-            },
-            onComplete: (clusterInfo) => {
-                this.completeInstallation(resumeId, clusterInfo)
-                this.broadcast(resumeId, { type: 'status', status: 'completed', clusterInfo })
-            },
-            onError: (error) => {
-                this.failInstallation(resumeId, error)
-                this.broadcast(resumeId, { type: 'status', status: 'failed', error: error.message })
-            }
-        }
-
-        automationEngine.resume(cluster, analysis, callbacks).catch(err => {
-            this.failInstallation(resumeId, err)
-        })
+        automationEngine.resume(cluster, analysis, this._callbacks(resumeId))
+            .catch(err => this._onError(resumeId, err))
+            .finally(() => this.cancelRequests.delete(resumeId))
 
         return resumeId
     }
@@ -511,7 +512,7 @@ class InstallationManager {
 
     cancelInstallation(installationId) {
         const installation = this.installations.get(installationId)
-        if (!installation) return false
+        if (!installation || installation.status !== 'running') return false   // finished already
 
         // Flag for the automation engine's checkCancel() to abort mid-run
         this.cancelRequests.add(installationId)
@@ -522,24 +523,9 @@ class InstallationManager {
         this.broadcast(installationId, { type: 'status', status: 'cancelled' })
 
         // Persist as 'cancelled' so the user can Resume later (skips completed steps)
-        clusterStore.saveCluster({
-            id:            installation.originalClusterId || installationId,
-            ownerId:       installation.ownerId,
-            orgId:         installation.orgId,
-            clusterName:   installation.clusterName,
-            k8sVersion:    installation.k8sVersion,
-            networkPlugin: installation.networkPlugin,
-            ...(installation.controlPlaneVip ? { controlPlaneVip: installation.controlPlaneVip } : {}),
-            masterNodes:   installation.masterNodes,
-            workerNodes:   installation.workerNodes,
-            addons:        installation.addons,
-            mode:          installation.mode,
-            status:        'cancelled',
-            cancelledAt:   installation.cancelledAt
-        }).catch(e => console.error('[InstallationManager] Could not persist cancelled cluster:', e.message))
-
-        // Clear the cancel flag after a grace period (engine will have aborted by then)
-        setTimeout(() => this.cancelRequests.delete(installationId), 60000)
+        this._saveStopped(installation, { status: 'cancelled', cancelledAt: installation.cancelledAt })
+            .catch(e => console.error('[InstallationManager] Could not persist cancelled cluster:', e.message))
+        // (the cancel flag stays until the engine has stopped: a step can take many minutes)
         return true
     }
 
@@ -556,6 +542,7 @@ class InstallationManager {
             // Cancel any in-progress installation/upgrade/resume for this cluster
             for (const [instId, inst] of this.installations.entries()) {
                 const belongs = instId === id || inst.originalClusterId === id
+                if (belongs) inst.discarded = true   // whatever it still reports, the cluster is not saved again
                 if (belongs && inst.status === 'running') {
                     console.log(`[Cleanup] Cancelling running installation ${instId} for deleted cluster ${id}`)
                     this.cancelInstallation(instId)

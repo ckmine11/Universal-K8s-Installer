@@ -34,7 +34,9 @@ after(async () => {
 
 /** A real SSH server. Records logins, commands and what each command got on stdin. */
 function sshServer({ port = 0, sudoReady = false } = {}) {
-    const hostKey = utils.generateKeyPairSync('ed25519').private
+    // (about 1 in 250 keys ssh2 generates is malformed: take the next one)
+    let hostKey
+    do hostKey = utils.generateKeyPairSync('ed25519').private; while (utils.parseKey(hostKey) instanceof Error)
     const pub = utils.parseKey(hostKey).getPublicSSH()
     const seen = { logins: 0, commands: [], stdin: [] }
     let sudoOk = sudoReady

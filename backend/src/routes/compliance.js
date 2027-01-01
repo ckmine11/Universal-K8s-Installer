@@ -52,7 +52,7 @@ router.get('/overview', async (req, res) => {
         const org = orgOf(req)
         res.json({
             pro: paid(req),
-            clusters: clusters.map(c => ({ id: c.id, name: c.clusterName || c.id, k8sVersion: c.k8sVersion, status: c.status, latest: summaryOf(complianceStore.reports(c.id)[0]), history: complianceStore.reports(c.id).slice(0, 12).map(r => ({ id: r.id, at: r.at, score: r.score })).reverse() })),
+            clusters: clusters.map(c => ({ c, reports: complianceStore.reports(c.id) })).map(({ c, reports }) => ({ id: c.id, name: c.clusterName || c.id, k8sVersion: c.k8sVersion, status: c.status, latest: summaryOf(reports[0]), runningJob: complianceJobs.runningFor(c.id)?.id || null, history: reports.slice(0, 12).map(r => ({ id: r.id, at: r.at, score: r.score })).reverse() })),
             attestations: Object.fromEntries(Object.keys(ATTESTATIONS).map(k => [k, org.attestations[k] ? { ...org.attestations[k], state: attestationStatus(org.attestations[k]) } : { state: 'todo' }])),
             schedule: org.schedule, lastScheduledAt: org.lastScheduledAt, addonScan: org.addonScan || 'off'
         })
@@ -156,7 +156,7 @@ router.post('/incidents/:id/certin', async (req, res) => {
         const { incidentDetector } = await import('../services/incidentDetector.js')
         const inc = incidentDetector.find(req.params.id)
         const c = inc && (await clusterStore.getClusters()).find(x => x.id === inc.clusterId)
-        if (!inc || !c || !canSeeCluster(req.user, c)) return res.status(404).json({ error: 'Incident not found (incidents are kept 7 days)' })
+        if (!inc || !c || !canSeeCluster(req.user, c) || !canOn(req.user, 'incident:view', c)) return res.status(404).json({ error: 'Incident not found (incidents are kept 7 days)' })
         const form = Object.fromEntries(['type', 'occurredAt', 'description', 'actions', 'organisation', 'logs'].map(k => [k, String(req.body?.[k] || '').slice(0, 4000)]))
         if (form.type && !CERTIN_TYPES.includes(form.type)) return res.status(400).json({ error: 'Choose an incident type from the list' })
         const pdf = await certinReportPdf({ incident: inc, org: orgOf(req), form })
@@ -168,11 +168,12 @@ router.post('/incidents/:id/certin', async (req, res) => {
 })
 
 // ── audit trail ─────────────────────────────────────────────────────────────
+const dateOr = (v, other) => v && !Number.isNaN(new Date(v).getTime()) ? v : other   // an unreadable date: the default, not an error
 const auditQuery = (req) => ({
     orgId: req.user.role === 'superadmin' && req.query.all === '1' ? undefined : req.user.orgId,
-    from: req.query.from || Date.now() - 30 * 86400e3, to: req.query.to || undefined,
+    from: dateOr(req.query.from, Date.now() - 30 * 86400e3), to: dateOr(req.query.to, undefined),
     clusterId: req.query.clusterId || undefined, actor: req.query.actor || undefined, action: req.query.action || undefined,
-    limit: Math.min(5000, Number(req.query.limit) || 500)
+    limit: Math.max(1, Math.min(5000, Number(req.query.limit) || 500))
 })
 router.get('/audit', requirePermission('audit:view'), (req, res) => {
     res.json({ entries: auditLog.query(auditQuery(req)), coverage: auditLog.coverage(req.user.orgId), chain: auditLog.verify() })

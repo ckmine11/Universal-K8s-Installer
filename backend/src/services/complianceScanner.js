@@ -134,8 +134,9 @@ export function parseApiserver(text) {
 export function parseCerts(text) {
     const out = []
     for (const l of String(text || '').split('\n')) {
-        const m = /^(\S+)\s+[A-Z][a-z]{2} \d{2}, \d{4} \d{2}:\d{2} \w+\s+(\d+)([ydhm])\s/.exec(l)
+        const m = /^(\S+)\s+[A-Z][a-z]{2} \d{2}, \d{4} \d{2}:\d{2} \w+\s+(?:(\d+)([ydhm])|<invalid>)\s/.exec(l)
         if (!m) continue
+        if (!m[2]) { out.push({ name: m[1], days: -1 }); continue }   // kubeadm: <invalid> = expired
         const n = Number(m[2]), u = m[3]
         out.push({ name: m[1], days: u === 'y' ? n * 365 : u === 'd' ? n : 0 })
     }
@@ -232,11 +233,15 @@ async function onNode(node, script, timeoutMs) {
     } finally { ssh.dispose?.() }
 }
 
+// The nodes KubeEZ can log in to. An imported cluster: its SSH nodes, if any
+// were given (otherwise its node controls do not count).
+function loginNodes(cluster) {
+    if (usesApi(cluster)) return (cluster.sshNodes || []).map(n => ({ ...n, role: n.role === 'control-plane' ? 'control-plane' : 'worker' }))
+    return [...(cluster.masterNodes || []).map(n => ({ ...n, role: 'control-plane' })), ...(cluster.workerNodes || []).map(n => ({ ...n, role: 'worker' }))].filter(n => !n.notJoined)
+}
+
 export async function scanNodes(cluster, onProgress = () => { }) {
-    // an imported cluster: its SSH nodes if any were given (otherwise its node controls do not count)
-    if (usesApi(cluster) && !cluster.sshNodes?.length) return []
-    if (usesApi(cluster)) cluster = { ...cluster, masterNodes: cluster.sshNodes.filter(n => n.role === 'control-plane'), workerNodes: cluster.sshNodes.filter(n => n.role !== 'control-plane') }
-    const nodes = [...(cluster.masterNodes || []).map(n => ({ ...n, role: 'control-plane' })), ...(cluster.workerNodes || []).map(n => ({ ...n, role: 'worker' }))]
+    const nodes = loginNodes(cluster)
     const out = []
     for (let i = 0; i < nodes.length; i += 4) {
         const batch = nodes.slice(i, i + 4)
@@ -300,7 +305,8 @@ for i in $(seq 1 20); do [ "$(timedatectl show -p NTPSynchronized --value 2>/dev
 echo "RESULT $D $(timedatectl show -p NTPSynchronized --value 2>/dev/null)"`
 
 export async function fixNtp(cluster, log = () => { }) {
-    const nodes = [...(cluster.masterNodes || []), ...(cluster.workerNodes || [])]
+    const nodes = loginNodes(cluster)
+    if (!nodes.length) throw new Error('KubeEZ has no SSH access to the nodes of this cluster — set the time servers on the nodes yourself (chrony: samay1.nic.in, time.nplindia.org).')
     const results = []
     for (const n of nodes) {
         const name = n.hostname || n.ip

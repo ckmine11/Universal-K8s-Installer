@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import { useParams, useNavigate, useSearchParams, Link } from 'react-router-dom'
 import { useToast } from '../components/ToastProvider'
 import { apiFetch, useAuth } from '../context/AuthContext'
@@ -40,6 +40,7 @@ import AppsTab from '../components/apps/AppsTab'
 import SecurityTab from '../components/security/SecurityTab'
 import DoraTab from '../components/delivery/DoraTab'
 import CertificatesTab from '../components/security/CertificatesTab'
+import { clusterState } from '../utils/clusterStatus'
 import { rememberCluster, forgetCluster } from '../utils/lastCluster'
 import { visibleSections } from '../config/clusterSections'
 import UpgradeSafetyCheck from '../components/explorer/UpgradeSafetyCheck'
@@ -58,7 +59,13 @@ const ADDON_SECTIONS = [
     { key: 'manage', label: 'Manage & logs' }
 ]
 
-export default function ClusterDetails({ onScaleCluster }) {
+// another cluster: a fresh page — nothing of the previous one may stay on screen
+export default function ClusterDetails(props) {
+    const { id } = useParams()
+    return <ClusterPage key={id} {...props} />
+}
+
+function ClusterPage({ onScaleCluster }) {
     const { toast } = useToast()
     const { user, access } = useAuth()   // access: re-render when it loads
     const { id } = useParams()
@@ -73,15 +80,20 @@ export default function ClusterDetails({ onScaleCluster }) {
     const fullAccess = !imported || cluster?.access?.level === 'full'
     // (an imported cluster with SSH: as far as the server says it works — features)
     const featureOk = (k) => cluster?.features?.[k]?.ok !== false
-    const canUpgrade = can(user?.role, 'cluster:upgrade', id) && !imported && featureOk('upgrade')
-    const canScale = can(user?.role, 'cluster:scale', id) && !imported && featureOk('scale')
+    // (an installation that did not finish has nothing to upgrade or add nodes to)
+    const installed = !['failed', 'cancelled', 'installing'].includes(clusterState(cluster))
+    const canUpgrade = installed && can(user?.role, 'cluster:upgrade', id) && !imported && featureOk('upgrade')
+    const canScale = installed && can(user?.role, 'cluster:scale', id) && !imported && featureOk('scale')
     const canResume = can(user?.role, 'cluster:resume', id) && !imported
     const canManageAddons = can(user?.role, 'addon:install', id) && fullAccess
     const canKubeconfig = can(user?.role, 'kubeconfig:download', id) && fullAccess && !(imported && cluster?.access?.mode === 'agent')
     const canTerminal = can(user?.role, 'terminal:access', id) && fullAccess
     const canBackupVolumes = can(user?.role, 'cluster:upgrade', id) && fullAccess
     const isAdmin = ['admin', 'superadmin'].includes(user?.role)
-    const failedUpgrade = cluster?.status === 'failed' && cluster?.mode === 'upgrade'
+    const state = clusterState(cluster)
+    const failedUpgrade = state === 'upgradeFailed' || state === 'upgradeCancelled'
+    const failedScale = state === 'scaleFailed' || state === 'scaleCancelled'
+    const [loadError, setLoadError] = useState(null)
     const [loading, setLoading] = useState(true)
     const [health, setHealth] = useState(null)
     const [healthLoading, setHealthLoading] = useState(true)
@@ -126,6 +138,7 @@ export default function ClusterDetails({ onScaleCluster }) {
         })
             .then(res => res.json())
             .then(data => {
+                setUpgradeLoading(false)
                 if (data.safetyCheck) setSafety(data.safetyCheck)
                 if (data.success) {
                     // Redirect to installation view to watch progress
@@ -150,19 +163,7 @@ export default function ClusterDetails({ onScaleCluster }) {
 
     useEffect(() => {
         // 1. Fetch Cluster Config
-        apiFetch('/api/clusters/list')
-            .then(res => res.json())
-            .then(data => {
-                const found = data.find(c => c.id === id)
-                if (found) {
-                    setCluster(found)
-                } else {
-                    forgetCluster(id)   // removed, or no longer visible to this member
-                    navigate('/')
-                }
-            })
-            .catch(() => navigate('/'))
-            .finally(() => setLoading(false))
+        loadCluster()
 
         // 2. Fetch Real Health Data
         fetchHealthData()
@@ -170,30 +171,50 @@ export default function ClusterDetails({ onScaleCluster }) {
         return () => clearInterval(interval)
     }, [id, navigate])
 
+    const loadCluster = async () => {
+        try {
+            const res = await apiFetch('/api/clusters/list')
+            const data = await res.json().catch(() => ({}))
+            if (!res.ok || !Array.isArray(data)) throw new Error(data.error || `The server answered ${res.status}`)
+            const found = data.find(c => c.id === id)
+            if (!found) { forgetCluster(id); navigate('/'); return }   // removed, or no longer visible to this member
+            setCluster(found); setLoadError(null)
+        } catch (e) { setLoadError(e.message || 'No connection to KubeEZ') } finally { setLoading(false) }
+    }
+
+    const healthBusy = useRef(false)
     const fetchHealthData = () => {
+        if (healthBusy.current) return   // the last check is still waiting for the cluster
+        healthBusy.current = true
         apiFetch(`/api/clusters/${id}/health`)
             .then(res => res.json())
             .then(data => {
                 if (data.error) {
-                    setHealthError({ error: data.error, details: data.details })
+                    setHealthError({ error: data.error, details: data.details, down: true })
                 } else {
                     setHealth(data)
                     setHealthError(data.nodesError ? { error: 'Connected, but the node list could not be read', details: data.nodesError } : null)
                 }
             })
             .catch(err => setHealthError({ error: 'Could not reach KubeEZ', details: err.message }))
-            .finally(() => setHealthLoading(false))
+            .finally(() => { healthBusy.current = false; setHealthLoading(false) })
     }
 
     const downloadKubeconfig = async () => {
-        const res = await apiFetch(`/api/clusters/${id}/kubeconfig`)
-        const blob = await res.blob()
-        const url = URL.createObjectURL(blob)
-        const a = document.createElement('a')
-        a.href = url
-        a.download = `kubeconfig-${id}.yaml`
-        a.click()
-        URL.revokeObjectURL(url)
+        try {
+            const res = await apiFetch(`/api/clusters/${id}/kubeconfig`)
+            if (!res.ok) {
+                const j = await res.json().catch(() => ({}))
+                throw new Error(j.details || j.error || `The server answered ${res.status}`)
+            }
+            const name = (res.headers.get('content-disposition') || '').match(/filename="([^"]+)"/)?.[1] || `kubeconfig-${id}.yaml`
+            const url = URL.createObjectURL(await res.blob())
+            const a = document.createElement('a')
+            a.href = url
+            a.download = name
+            a.click()
+            setTimeout(() => URL.revokeObjectURL(url), 5000)
+        } catch (e) { toast({ title: 'Kubeconfig not downloaded', message: e.message, type: 'error' }) }
     }
 
     if (loading) {
@@ -204,6 +225,14 @@ export default function ClusterDetails({ onScaleCluster }) {
         )
     }
 
+    if (!cluster && loadError) return (
+        <div role="alert" className="max-w-xl mx-auto mt-16 kz-card p-8 text-center">
+            <AlertTriangle className="w-8 h-8 mx-auto text-amber-300" />
+            <p className="mt-3 text-slate-200">The cluster could not be loaded</p>
+            <p className="mt-1 text-sm text-slate-400">{loadError}</p>
+            <button onClick={loadCluster} className="kz-btn-ghost !py-2 mt-4">Try again</button>
+        </div>
+    )
     if (!cluster) return null
 
     // Determine nodes list (merge with real status if available)
@@ -275,13 +304,12 @@ export default function ClusterDetails({ onScaleCluster }) {
                             // Live health badge — derived from real node status, not the static field
                             const liveNodes = health?.nodes || []
                             const notReady = liveNodes.filter(n => n.status && n.status !== 'Ready')
-                            if (cluster.status === 'failed') {
-                                return <span className="flex items-center text-red-400"><AlertTriangle className="w-4 h-4 mr-1" /> {failedUpgrade ? 'Upgrade Failed' : 'Installation Failed'}</span>
+                            const ended = { failed: 'Installation Failed', cancelled: 'Installation Cancelled', upgradeFailed: 'Upgrade Failed', upgradeCancelled: 'Upgrade Cancelled', scaleFailed: 'Adding Nodes Failed', scaleCancelled: 'Adding Nodes Cancelled' }[state]
+                            if (ended) {
+                                return <span className={`flex items-center ${state === 'failed' || state === 'upgradeFailed' ? 'text-red-400' : 'text-amber-400'}`}><AlertTriangle className="w-4 h-4 mr-1" /> {ended}</span>
                             }
-                            if (cluster.status === 'cancelled') {
-                                return <span className="flex items-center text-amber-400"><AlertTriangle className="w-4 h-4 mr-1" /> Installation Cancelled</span>
-                            }
-                            if (health?.error || (healthError && !health)) {
+                            if (!health && !healthError) return <span className="flex items-center text-slate-400"><Activity className="w-4 h-4 mr-1" /> Checking…</span>
+                            if (healthError?.down || (healthError && !health)) {
                                 return <span className="flex items-center text-red-400"><AlertTriangle className="w-4 h-4 mr-1" /> Unreachable</span>
                             }
                             if (notReady.length > 0) {
@@ -292,7 +320,7 @@ export default function ClusterDetails({ onScaleCluster }) {
                         <span className="hidden sm:inline">•</span>
                         <span className="hidden sm:inline break-all" title={cluster.id}>ID: {cluster.id}</span>
                         <span>•</span>
-                        <span>Created: {new Date(cluster.createdAt).toLocaleDateString()}</span>
+                        <span>Created: {cluster.createdAt ? new Date(cluster.createdAt).toLocaleDateString() : '—'}</span>
                     </div>
                     {imported && (
                         <Link to={`/connect/cluster/${cluster.id}`} className="mt-2 inline-flex items-center gap-1.5 rounded-full border border-sky-400/30 bg-sky-500/10 px-2.5 py-0.5 text-[11px] font-semibold text-sky-100 hover:bg-sky-500/20" title="Connected cluster — its connection settings">
@@ -330,17 +358,25 @@ export default function ClusterDetails({ onScaleCluster }) {
             </div>
 
             {/* What went wrong + what to do — one place, with shortcuts */}
-            {(cluster.status === 'failed' || cluster.status === 'cancelled') && (
+            {!['healthy', 'installing'].includes(state) && (
                 <div className="mb-6 flex flex-wrap items-center gap-3 p-4 rounded-2xl border border-amber-500/20 bg-amber-500/5 text-sm text-amber-200">
                     <AlertTriangle className="w-5 h-5 shrink-0 text-amber-400" />
                     <span className="flex-1 min-w-[16rem]">
-                        {failedUpgrade
+                        {failedScale
+                            ? <>The new nodes were not all added. The cluster itself keeps running — try again: nodes that joined already are not touched.</>
+                            : state === 'upgradeCancelled'
+                            ? <>The upgrade was stopped. Some nodes may run the new version already — run the upgrade again to finish it; finished nodes are skipped.</>
+                            : failedUpgrade
                             ? <>The upgrade failed. Usually the cluster still runs its previous version — retry the upgrade first. If the cluster is broken, restore the <b>Before upgrade (automatic)</b> snapshot.</>
-                            : cluster.status === 'cancelled'
+                            : state === 'cancelled'
                                 ? <>The installation was cancelled. Resume it to finish the remaining steps.</>
                                 : <>The installation did not finish. Resume it — completed steps are skipped.</>}
                     </span>
-                    {failedUpgrade ? (
+                    {failedScale ? canScale && (
+                        <button onClick={() => onScaleCluster(cluster)} className={`${actionBtn} bg-white/5 hover:bg-white/10 text-white border border-white/10`}>
+                            <Plus className="w-4 h-4" /> Add the nodes again
+                        </button>
+                    ) : failedUpgrade ? (
                         <>
                             {canUpgrade && availableUpgrades.length > 0 && (
                                 <button onClick={() => setUpgradeModalOpen(true)} className={`${actionBtn} bg-emerald-600 hover:bg-emerald-700 text-white`}>
@@ -409,7 +445,7 @@ export default function ClusterDetails({ onScaleCluster }) {
                             <p className="text-slate-500 text-xs font-bold uppercase tracking-widest mb-2">Network Plugin</p>
                             <p className="text-xl font-bold text-white flex items-center">
                                 <Network className="w-5 h-5 mr-2 text-blue-400" />
-                                {cluster.networkPlugin}
+                                {cluster.networkPlugin || '—'}
                             </p>
                         </div>
                         <div className="glass p-6 rounded-2xl border border-white/5">
@@ -547,16 +583,16 @@ export default function ClusterDetails({ onScaleCluster }) {
                                         <div>
                                             <div className="flex justify-between text-sm mb-2">
                                                 <span className="text-slate-400">Cluster CPU</span>
-                                                <span className="text-blue-400 font-bold">{health.cpu}%</span>
+                                                <span className="text-blue-400 font-bold">{health.cpu == null ? '—' : `${health.cpu}%`}</span>
                                             </div>
                                             <div className="w-full bg-white/5 rounded-full h-2 overflow-hidden">
-                                                <div className="h-full bg-blue-500 rounded-full transition-all duration-1000" style={{ width: `${Math.min(health.cpu, 100)}%` }}></div>
+                                                <div className="h-full bg-blue-500 rounded-full transition-all duration-1000" style={{ width: `${Math.min(health.cpu || 0, 100)}%` }}></div>
                                             </div>
                                         </div>
                                         <div>
                                             <div className="flex justify-between text-sm mb-2">
                                                 <span className="text-slate-400">Cluster Memory</span>
-                                                <span className="text-purple-400 font-bold">{health.mem}%</span>
+                                                <span className="text-purple-400 font-bold">{health.mem == null ? '—' : `${health.mem}%`}</span>
                                             </div>
                                             <div className="w-full bg-white/5 rounded-full h-2 overflow-hidden">
                                                 <div className="h-full bg-purple-500 rounded-full transition-all duration-1000" style={{ width: `${Math.min(health.mem || 0, 100)}%` }}></div>
@@ -565,10 +601,10 @@ export default function ClusterDetails({ onScaleCluster }) {
                                         <div>
                                             <div className="flex justify-between text-sm mb-2">
                                                 <span className="text-slate-400">Storage (Root)</span>
-                                                <span className="text-green-400 font-bold">{health.disk}%</span>
+                                                <span className="text-green-400 font-bold">{health.disk == null ? '—' : `${health.disk}%`}</span>
                                             </div>
                                             <div className="w-full bg-white/5 rounded-full h-2 overflow-hidden">
-                                                <div className="h-full bg-green-500 rounded-full transition-all duration-1000" style={{ width: `${Math.min(health.disk, 100)}%` }}></div>
+                                                <div className="h-full bg-green-500 rounded-full transition-all duration-1000" style={{ width: `${Math.min(health.disk || 0, 100)}%` }}></div>
                                             </div>
                                         </div>
                                         <div className="text-right text-[10px] text-slate-600 font-mono mt-2">
@@ -600,7 +636,8 @@ export default function ClusterDetails({ onScaleCluster }) {
                                     <p className="mt-2 text-xs text-slate-500 leading-relaxed">
                                         {health && health.cpu > 80 ? 'High CPU usage detected. Consider adding more worker nodes.' :
                                             health && health.mem > 80 ? 'High Memory usage detected. Check for memory leaks or scale up.' :
-                                                'Cluster is running within optimal parameters.'}
+                                                health.cpu == null || health.mem == null ? 'CPU and memory are not measured on this cluster — install metrics-server to see them.' :
+                                                    'Cluster is running within optimal parameters.'}
                                     </p>
                                 </div>}
                             </div>
