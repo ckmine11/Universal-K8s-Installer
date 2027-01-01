@@ -48,7 +48,7 @@ export default function UpgradeSafetyCheck({ clusterId, target, onResult }) {
         let gone = false
         setLoading(true); setData(null); onResult?.(null)
         apiFetch(`/api/clusters/${clusterId}/explorer-insights/upgrade?target=${encodeURIComponent(target)}`)
-            .then(r => r.json())
+            .then(async r => { const j = await r.json().catch(() => ({})); return r.ok || j.error ? j : { error: `the server answered ${r.status}` } })
             .then(j => { if (!gone) { setData(j); onResult?.(j) } })
             .catch(e => { if (!gone) { const j = { installed: true, error: e.message }; setData(j); onResult?.(j) } })
             .finally(() => { if (!gone) setLoading(false) })
@@ -62,7 +62,8 @@ export default function UpgradeSafetyCheck({ clusterId, target, onResult }) {
         </div>
     )
     if (!data) return null
-    if (!data.installed) return (
+    // only its own "not installed" means that; another error (no access, cluster gone) is said below
+    if (data.installed === false) return (
         <div className="flex gap-2 rounded-xl border border-white/10 bg-white/[0.02] p-3 text-[11px] text-slate-400">
             <Info className="w-4 h-4 shrink-0 text-slate-500" />
             <span>Install the <span className="text-white font-bold">KubeEZ Explorer</span> add-on to check this upgrade for removed APIs, skew and other blockers before it starts. An etcd snapshot is taken automatically either way.</span>

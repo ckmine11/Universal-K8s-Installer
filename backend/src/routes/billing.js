@@ -21,7 +21,9 @@ router.get('/subscription', requireAuth, (req, res) => {
         const owner = authService.getOrgOwner(req.user.orgId) || user
         // as it applies now: a running Pro trial counts as Pro (services/plans.js)
         const sub = authService.orgSubscription(req.user.orgId)
-        res.json({ ...sub, isOwner: owner.id === user.id })
+        // the Super Admin's notes on a deal, and the payment ids, are not for the workspace
+        const { billing: { notes, ...billing } = {}, paidOrders, ...own } = sub
+        res.json({ ...own, ...(sub.billing ? { billing } : {}), isOwner: owner.id === user.id })
     } catch (e) {
         res.status(500).json({ error: e.message })
     }

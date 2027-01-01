@@ -1,457 +1,193 @@
-import { useState, useEffect } from 'react'
+import { useState, useMemo } from 'react'
 import { useToast } from './ToastProvider'
-import { apiFetch } from '../context/AuthContext'
-import { Loader2, Users, Shield, AlertTriangle, CheckCircle2, ShieldOff, Edit3, X, CreditCard, ExternalLink, Building2, Trash2 } from 'lucide-react'
+import { apiFetch, useAuth } from '../context/AuthContext'
+import { useList, json } from '../utils/useList'
+import LoadError from './ui/LoadError'
+import FormDialog, { Field } from './ui/FormDialog'
+import { useAsk } from './ui/Dialog'
+import { money, day } from './admin/format'
+import { Loader2, CheckCircle2, ShieldOff, Edit3, CreditCard, ExternalLink, Trash2, Search, RefreshCw, AlertTriangle } from 'lucide-react'
 
-const EMPTY_BILLING = { amount: '', cycle: 'monthly', currency: 'USD', paymentLink: '', notes: '' }
+const EMPTY_BILLING = { amount: '', cycle: 'monthly', currency: 'USD', paymentLink: '', notes: '', renewsAt: '' }
+// choosing a plan fills in its usual limits (9999 = unlimited)
+const PRESETS = {
+    FREE: { maxClusters: 1, maxNodes: 5, maxMembers: 1 },
+    PRO: { maxClusters: 10, maxNodes: 50, maxMembers: 5 },
+    ENTERPRISE: { maxClusters: 9999, maxNodes: 9999, maxMembers: 9999 }
+}
+const ROLE = {
+    superadmin: ['Super Admin', 'text-purple-300 border-purple-500/30'], admin: ['Admin', 'text-blue-300 border-blue-500/30'],
+    operator: ['Operator', 'text-emerald-300 border-emerald-500/30'], viewer: ['Viewer', 'text-slate-400 border-slate-500/30']
+}
+const planOf = (u) => String(u.subscription?.plan || 'FREE').toUpperCase()
+// a renewing Cashfree subscription sets the plan itself
+const renewing = (u) => !!u.subscription?.cashfreeSubscriptionId && ['active', 'past_due'].includes(u.subscription.paymentStatus) && planOf(u) !== 'FREE'
+const many = (n) => n >= 9999 ? '∞' : n
 
-// Human-readable role label + color (mirrors backend RBAC roles)
-const ROLE_META = {
-    superadmin: { label: 'Super Admin', cls: 'bg-purple-500/10 text-purple-400 border-purple-500/30' },
-    admin:      { label: 'Org Admin',   cls: 'bg-blue-500/10 text-blue-400 border-blue-500/30' },
-    operator:   { label: 'Operator',    cls: 'bg-emerald-500/10 text-emerald-400 border-emerald-500/30' },
-    viewer:     { label: 'Viewer',      cls: 'bg-slate-500/10 text-slate-400 border-slate-500/30' },
-}
-function RoleBadge({ role }) {
-    const m = ROLE_META[role] || { label: role || 'Member', cls: 'bg-slate-500/10 text-slate-400 border-slate-500/30' }
-    return <span className={`inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-black uppercase tracking-wider border ${m.cls}`}>{m.label}</span>
-}
-function StatusBadge({ suspended }) {
-    return suspended
-        ? <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider bg-red-500/10 text-red-400 border border-red-500/20"><ShieldOff className="w-3 h-3" /> Suspended</span>
-        : null
+const Badge = ({ cls, children }) => <span className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[11px] font-bold border ${cls}`}>{children}</span>
+function Person({ u, owner }) {
+    const [label, cls] = ROLE[u.role] || ['Custom role', 'text-slate-300 border-slate-500/30']
+    return (
+        <div className="min-w-0">
+            <div className="flex items-center gap-2 flex-wrap">
+                <span className="font-bold text-white break-all">{u.username}</span>
+                <Badge cls={cls}>{label}</Badge>
+                {owner && <Badge cls="text-slate-400 border-white/10">Owner</Badge>}
+                {u.isSuspended && <Badge cls="text-red-300 border-red-500/30"><ShieldOff className="w-3 h-3" /> Suspended</Badge>}
+            </div>
+            <div className="text-xs text-slate-500 break-all">{u.email || 'No email'}</div>
+        </div>
+    )
 }
 
+/** Every workspace on this server: its owner (who holds the plan) and its members. */
 export default function TenantManager() {
+    const { user: me } = useAuth()
     const { toast } = useToast()
-    const [tenants, setTenants] = useState([])
-    const [loading, setLoading] = useState(true)
+    const list = useList('/api/superadmin/users')
+    const [editing, setEditing] = useState(null)
+    const [busy, setBusy] = useState(null)
+    const [q, setQ] = useState('')
+    const [ask, question] = useAsk()
 
-    // Edit modal state
-    const [editingTenant, setEditingTenant] = useState(null)
-    const [editForm, setEditForm] = useState({ plan: '', maxClusters: 1, maxNodes: 5, maxMembers: 1, billing: { ...EMPTY_BILLING } })
-    const [saving, setSaving] = useState(false)
+    const workspaces = useMemo(() => {
+        const groups = {}
+        for (const u of Array.isArray(list.data) ? list.data : []) (groups[u.orgId || u.id] ||= []).push(u)
+        return Object.entries(groups).map(([orgId, people]) => {
+            const owner = people.find(u => u.isOwner) || people[0]
+            return { orgId, owner, members: people.filter(u => u !== owner) }
+        }).sort((a, b) => b.members.length - a.members.length || a.owner.username.localeCompare(b.owner.username))
+    }, [list.data])
+    const words = q.trim().toLowerCase()
+    const shown = words ? workspaces.filter(w => [w.orgId, w.owner, ...w.members].some(u => (typeof u === 'string' ? u : `${u.username} ${u.email || ''}`).toLowerCase().includes(words))) : workspaces
 
-    // Plan presets — selecting a plan auto-fills the standard quotas
-    // (Unlimited = 9999, NOT 0 — the backend treats 0 as "block everything")
-    const PLAN_PRESETS = {
-        FREE:       { maxClusters: 1,    maxNodes: 5,    maxMembers: 1 },
-        PRO:        { maxClusters: 10,   maxNodes: 50,   maxMembers: 5 },
-        ENTERPRISE: { maxClusters: 9999, maxNodes: 9999, maxMembers: 9999 }
-    }
-
-    const fetchTenants = async () => {
-        setLoading(true)
+    const call = async (u, method, path, body) => {
+        setBusy(u.id)
         try {
-            const res = await apiFetch('/api/superadmin/users')
-            const data = await res.ok ? await res.json() : null
-            if (data && Array.isArray(data)) {
-                setTenants(data)
-            } else {
-                throw new Error('Failed to load tenants data')
-            }
-        } catch (err) {
-            toast({ title: 'Error', message: err.message, type: 'error' })
-        } finally {
-            setLoading(false)
-        }
+            const d = await json(await apiFetch(`/api/superadmin/users/${u.id}${path}`, { method, body: JSON.stringify(body || {}) }))
+            toast({ title: 'Done', message: d.message, type: 'success' })
+            list.reload()
+        } catch (e) { toast({ title: 'Nothing was changed', message: e.message, type: 'error' }) } finally { setBusy(null) }
+    }
+    const toggle = async (u, members = 0) => {
+        const on = u.isSuspended
+        if (await ask(on ? { title: `Activate ${u.username}?`, text: 'They can sign in again.', confirm: 'Activate' }
+            : { title: `Suspend ${u.username}?`, text: `They are signed out now and cannot sign in until you activate the account.${members ? ` The other ${members === 1 ? 'person' : `${members} people`} in the workspace can still sign in — suspend them one by one.` : ''}\nClusters keep running, and KubeEZ goes on watching them.`, confirm: 'Suspend', danger: true })) call(u, 'PUT', '/status', { isSuspended: !on })
+    }
+    const remove = async (u, w) => {
+        const n = w?.members.length || 0, c = (w && u.clusters) || 0
+        const whole = n || c
+        const a = await ask(whole ? {
+            title: `Delete the workspace of ${u.username}?`, confirm: 'Delete the workspace', danger: true,
+            text: `Deleted for good: ${n + 1} account${n ? 's' : ''}, and what KubeEZ holds about ${c} cluster${c === 1 ? '' : 's'} (logins, settings, history). The clusters themselves keep running on their servers.\nTo only lock the workspace, suspend it instead.`,
+            reason: { label: `Type ${u.username} to confirm`, placeholder: u.username }
+        } : { title: `Delete ${u.username}?`, text: 'The account is deleted for good.', confirm: 'Delete', danger: true })
+        if (!a) return
+        if (whole && a.reason !== u.username) return toast({ title: 'Nothing was deleted', message: 'The name does not match.', type: 'error' })
+        call(u, 'DELETE', '', whole ? { workspace: true } : {})
     }
 
-    useEffect(() => {
-        fetchTenants()
-    }, [])
-
-    const handleStatusToggle = async (tenant) => {
-        const confirmMsg = tenant.isSuspended 
-            ? `Are you sure you want to activate ${tenant.username}'s account?`
-            : `Are you sure you want to suspend ${tenant.username}'s account? They will lose access immediately.`
-            
-        if (!window.confirm(confirmMsg)) return
-
-        try {
-            const res = await apiFetch(`/api/superadmin/users/${tenant.id}/status`, {
-                method: 'PUT',
-                body: JSON.stringify({ isSuspended: !tenant.isSuspended })
-            })
-            const data = await res.json()
-            if (!res.ok) throw new Error(data.error || 'Failed to update status')
-            
-            toast({ title: 'Success', message: data.message, type: 'success' })
-            fetchTenants()
-        } catch (err) {
-            toast({ title: 'Error', message: err.message, type: 'error' })
-        }
-    }
-
-    const openEditModal = (tenant) => {
-        setEditingTenant(tenant)
-        setEditForm({
-            plan: tenant.subscription?.plan || 'FREE',
-            maxClusters: tenant.subscription?.maxClusters ?? 1,
-            maxNodes: tenant.subscription?.maxNodes ?? 2,
-            maxMembers: tenant.subscription?.maxMembers ?? 1,
-            billing: { ...EMPTY_BILLING, ...(tenant.subscription?.billing || {}) }
-        })
-    }
-
-    // When the plan changes, snap quotas to that plan's preset (editable after)
-    const handlePlanChange = (plan) => {
-        const preset = PLAN_PRESETS[plan] || {}
-        setEditForm(f => ({ ...f, plan, ...preset }))
-    }
-
-    const handleSaveLimits = async () => {
-        setSaving(true)
-        try {
-            const res = await apiFetch(`/api/superadmin/users/${editingTenant.id}/limits`, {
-                method: 'PUT',
-                body: JSON.stringify(editForm)
-            })
-            const data = await res.json()
-            if (!res.ok) throw new Error(data.error || 'Failed to update limits')
-            
-            toast({ title: 'Success', message: 'Tenant limits updated successfully', type: 'success' })
-            setEditingTenant(null)
-            fetchTenants()
-        } catch (err) {
-            toast({ title: 'Error', message: err.message, type: 'error' })
-        } finally {
-            setSaving(false)
-        }
-    }
-
-    const handleDelete = async (tenant) => {
-        if (!window.confirm(`Permanently DELETE ${tenant.username}? This removes the account and cannot be undone. Their clusters/data are not auto-deleted.`)) return
-        try {
-            const res = await apiFetch(`/api/superadmin/users/${tenant.id}`, { method: 'DELETE' })
-            const data = await res.json()
-            if (!res.ok) throw new Error(data.error || 'Failed to delete user')
-            toast({ title: 'Deleted', message: data.message, type: 'success' })
-            fetchTenants()
-        } catch (err) {
-            toast({ title: 'Error', message: err.message, type: 'error' })
-        }
-    }
-
-    const handleRoleToggle = async (tenant) => {
-        const newRole = tenant.role === 'superadmin' ? 'admin' : 'superadmin'
-        if (!window.confirm(`Are you sure you want to make ${tenant.username} a ${newRole}?`)) return
-
-        try {
-            const res = await apiFetch(`/api/superadmin/users/${tenant.id}/role`, {
-                method: 'PUT',
-                body: JSON.stringify({ role: newRole })
-            })
-            const data = await res.json()
-            if (!res.ok) throw new Error(data.error || 'Failed to update role')
-            
-            toast({ title: 'Success', message: data.message, type: 'success' })
-            fetchTenants()
-        } catch (err) {
-            toast({ title: 'Error', message: err.message, type: 'error' })
-        }
-    }
-
-    // Group users by workspace (orgId): owner = the account that holds the
-    // subscription (plan !== MEMBER); everyone else is a team member.
-    const groups = {}
-    tenants.forEach(t => { (groups[t.orgId] = groups[t.orgId] || []).push(t) })
-    const workspaces = Object.entries(groups).map(([orgId, members]) => {
-        const owner = members.find(m => String(m.subscription?.plan || 'FREE').toUpperCase() !== 'MEMBER') || members[0]
-        const team = members.filter(m => m.id !== owner.id)
-        return { orgId, owner, members: team }
-    }).sort((a, b) => b.members.length - a.members.length) // workspaces with teams first
-
-    if (loading) {
+    const actions = (u, w) => {
+        const wait = busy === u.id, self = u.id === me?.id
         return (
-            <div className="flex flex-col items-center justify-center py-20 gap-4">
-                <Loader2 className="w-8 h-8 text-blue-500 animate-spin" />
-                <p className="text-xs tracking-widest text-slate-500 uppercase font-black">Loading Global Tenants...</p>
+            <div className="flex items-center gap-2 shrink-0">
+                {w && <button type="button" onClick={() => setEditing(u)} disabled={wait} className="kz-btn-ghost !px-2.5 !py-1.5 !text-xs"><Edit3 className="w-3.5 h-3.5" /> Plan</button>}
+                {!self && <button type="button" onClick={() => toggle(u, w?.members.length)} disabled={wait} aria-label={`${u.isSuspended ? 'Activate' : 'Suspend'} ${u.username}`} title={u.isSuspended ? 'Activate' : 'Suspend'}
+                    className={`p-2 border rounded-lg disabled:opacity-50 ${u.isSuspended ? 'border-emerald-500/30 text-emerald-300 hover:bg-emerald-500/10' : 'border-amber-500/25 text-amber-300 hover:bg-amber-500/10'}`}>
+                    {wait ? <Loader2 className="w-4 h-4 animate-spin" /> : u.isSuspended ? <CheckCircle2 className="w-4 h-4" /> : <ShieldOff className="w-4 h-4" />}</button>}
+                {!self && u.role !== 'superadmin' && <button type="button" onClick={() => remove(u, w)} disabled={wait} aria-label={`Delete ${u.username}`} title="Delete" className="p-2 border border-red-500/25 text-red-300 hover:bg-red-500/10 rounded-lg disabled:opacity-50"><Trash2 className="w-4 h-4" /></button>}
             </div>
         )
     }
 
     return (
-        <div className="space-y-6 animate-in fade-in duration-300">
-            {/* Stats Row */}
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-                <div className="glass rounded-3xl p-6 border border-white/5">
-                    <div className="flex items-center justify-between mb-4">
-                        <span className="text-xs font-black uppercase text-slate-500 tracking-wider">Total Tenants</span>
-                        <Users className="w-4 h-4 text-blue-500" />
-                    </div>
-                    <h2 className="text-3xl font-black text-white">{tenants.length}</h2>
+        <div className="space-y-4">
+            {question}
+            <div className="flex flex-wrap items-center gap-3">
+                <h2 className="text-lg font-black text-slate-200 mr-auto">Workspaces{list.data ? ` (${workspaces.length})` : ''}</h2>
+                <div className="relative w-full sm:w-64 order-last sm:order-none">
+                    <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-slate-500" />
+                    <input type="search" value={q} onChange={e => setQ(e.target.value)} placeholder="Name, email or workspace id" aria-label="Find a workspace" className="kz-input !pl-9 !py-2 !text-xs" />
                 </div>
-                <div className="glass rounded-3xl p-6 border border-white/5">
-                    <div className="flex items-center justify-between mb-4">
-                        <span className="text-xs font-black uppercase text-slate-500 tracking-wider">Workspaces</span>
-                        <CheckCircle2 className="w-4 h-4 text-emerald-500" />
-                    </div>
-                    <h2 className="text-3xl font-black text-white">{workspaces.length}</h2>
-                </div>
-                <div className="glass rounded-3xl p-6 border border-white/5">
-                    <div className="flex items-center justify-between mb-4">
-                        <span className="text-xs font-black uppercase text-slate-500 tracking-wider">Super Admins</span>
-                        <Shield className="w-4 h-4 text-purple-500" />
-                    </div>
-                    <h2 className="text-3xl font-black text-white">{tenants.filter(t => t.role === 'superadmin').length}</h2>
-                </div>
+                <button type="button" onClick={list.reload} disabled={list.loading} aria-label="Refresh" className="p-2.5 bg-white/5 hover:bg-white/10 border border-white/5 rounded-xl text-slate-300 disabled:opacity-60"><RefreshCw className={`w-4 h-4 ${list.loading ? 'animate-spin' : ''}`} /></button>
             </div>
+            {list.error && <LoadError what="Could not load the workspaces" error={list.error} onRetry={list.reload} busy={list.loading} />}
+            {!list.data && !list.error && <div role="status" className="flex items-center justify-center gap-3 py-20 text-sm text-slate-500"><Loader2 className="w-6 h-6 text-blue-400 animate-spin" /> Loading the workspaces…</div>}
+            {list.data && shown.length === 0 && <p className="glass rounded-2xl border border-white/5 p-8 text-center text-sm text-slate-500">{words ? `Nobody matches “${q.trim()}”.` : 'No workspace yet.'}</p>}
 
-            {/* Workspaces — grouped by org, owner + their team members */}
-            <div className="space-y-5">
-                <h3 className="text-lg font-black uppercase tracking-wider text-slate-200">Workspaces & Members</h3>
-                {workspaces.map(ws => (
-                    <div key={ws.orgId} className="glass rounded-3xl border border-white/5 overflow-hidden">
-                        {/* Owner header */}
-                        <div className="p-5 border-b border-white/5 bg-white/[0.02]">
-                            <div className="flex items-start justify-between gap-4 flex-wrap">
-                                <div className="flex items-center gap-3 min-w-0">
-                                    <div className="w-11 h-11 rounded-2xl bg-gradient-to-br from-blue-500 to-blue-700 flex items-center justify-center text-white font-black shrink-0">
-                                        {ws.owner.username?.charAt(0).toUpperCase()}
-                                    </div>
-                                    <div className="min-w-0">
-                                        <div className="flex items-center gap-2 flex-wrap">
-                                            <span className="font-black text-white">{ws.owner.username}</span>
-                                            <RoleBadge role={ws.owner.role} />
-                                            <span className="inline-flex items-center gap-1 text-[10px] font-bold text-slate-400 bg-white/5 border border-white/10 rounded px-1.5 py-0.5">
-                                                <Building2 className="w-3 h-3" /> Owner
-                                            </span>
-                                            {ws.owner.isSuspended && <StatusBadge suspended />}
-                                        </div>
-                                        <div className="text-xs text-slate-500">{ws.owner.email || 'No email'}</div>
-                                        <div className="text-[10px] font-mono text-slate-600 mt-0.5 select-all">org: {ws.orgId}</div>
-                                    </div>
+            {shown.map(w => {
+                const o = w.owner, s = o.subscription || {}, now = o.effective || s, bill = s.billing
+                const late = bill?.amount && s.renewsAt && Date.parse(s.renewsAt) < Date.now()
+                return (
+                    <section key={w.orgId} aria-label={`Workspace of ${o.username}`} className="glass rounded-2xl border border-white/5 overflow-hidden">
+                        <div className="p-4 sm:p-5 flex flex-wrap items-start justify-between gap-4">
+                            <div className="min-w-0"><Person u={o} owner /><div className="text-[11px] font-mono text-slate-600 mt-0.5 select-all break-all">{w.orgId}</div></div>
+                            <div className="flex flex-wrap items-center gap-4">
+                                <div className="sm:text-right text-[11px] text-slate-400">
+                                    <div className={`font-black text-xs ${now.trial?.daysLeft ? 'text-emerald-300' : now.plan === 'ENTERPRISE' ? 'text-purple-300' : now.plan === 'PRO' ? 'text-blue-300' : 'text-slate-300'}`}>{now.trial?.daysLeft ? `Pro trial · ${now.trial.daysLeft} day${now.trial.daysLeft === 1 ? '' : 's'} left` : now.plan || 'FREE'}</div>
+                                    <div>{o.clusters || 0} of {many(now.maxClusters)} clusters · {many(now.maxNodes)} nodes</div>
+                                    <div>{w.members.length + 1} of {many(now.maxMembers)} seats</div>
                                 </div>
-                                <div className="flex items-center gap-3">
-                                    <div className="text-right">
-                                        <div className={`font-black text-xs ${ws.owner.subscription?.plan === 'ENTERPRISE' ? 'text-purple-400' : ws.owner.subscription?.plan === 'PRO' ? 'text-blue-400' : 'text-slate-400'}`}>
-                                            {ws.owner.subscription?.plan || 'FREE'}
-                                        </div>
-                                        <div className="text-[10px] text-slate-500">
-                                            {ws.owner.subscription?.maxClusters} Clusters • {ws.owner.subscription?.maxNodes} Nodes
-                                        </div>
-                                        <div className="text-[10px] text-slate-500">
-                                            Seats: <span className="text-slate-300 font-bold">{ws.members.length + 1}/{ws.owner.subscription?.maxMembers ?? 1}</span>
-                                        </div>
-                                    </div>
-                                    <div className="flex items-center gap-2">
-                                        <button onClick={() => openEditModal(ws.owner)} title="Edit Plan & Quotas"
-                                            className="p-2 bg-blue-500/10 hover:bg-blue-500/20 border border-blue-500/20 text-blue-400 rounded-lg transition-colors">
-                                            <Edit3 className="w-4 h-4" />
-                                        </button>
-                                        <button onClick={() => handleStatusToggle(ws.owner)} title={ws.owner.isSuspended ? 'Activate' : 'Suspend'}
-                                            className={`p-2 border rounded-lg transition-colors ${ws.owner.isSuspended ? 'bg-emerald-500/10 hover:bg-emerald-500/20 border-emerald-500/20 text-emerald-400' : 'bg-red-500/10 hover:bg-red-500/20 border-red-500/20 text-red-400'}`}>
-                                            {ws.owner.isSuspended ? <CheckCircle2 className="w-4 h-4" /> : <ShieldOff className="w-4 h-4" />}
-                                        </button>
-                                        {ws.owner.role !== 'superadmin' && (
-                                            <button onClick={() => handleDelete(ws.owner)} title="Delete User"
-                                                className="p-2 bg-red-500/10 hover:bg-red-500/20 border border-red-500/20 text-red-400 rounded-lg transition-colors">
-                                                <Trash2 className="w-4 h-4" />
-                                            </button>
-                                        )}
-                                    </div>
-                                </div>
+                                {actions(o, w)}
                             </div>
-                            {/* Enterprise billing line */}
-                            {ws.owner.subscription?.billing?.amount && (
-                                <div className="mt-2 flex items-center gap-2 flex-wrap pl-14">
-                                    <span className="inline-flex items-center gap-1 text-[10px] font-bold text-purple-300 bg-purple-500/10 border border-purple-500/20 rounded px-1.5 py-0.5">
-                                        <CreditCard className="w-3 h-3" />
-                                        {({ USD: '$', EUR: '€', INR: '₹', GBP: '£' }[ws.owner.subscription.billing.currency] || '$')}{ws.owner.subscription.billing.amount}/{ws.owner.subscription.billing.cycle === 'annual' ? 'yr' : 'mo'}
-                                    </span>
-                                    {ws.owner.subscription.renewsAt && (
-                                        <span className="text-[10px] text-slate-500">renews {new Date(ws.owner.subscription.renewsAt).toLocaleDateString()}</span>
-                                    )}
-                                </div>
-                            )}
                         </div>
-
-                        {/* Team members */}
-                        {ws.members.length === 0 ? (
-                            <div className="px-5 py-3 text-[11px] text-slate-600">No team members in this workspace.</div>
-                        ) : (
-                            <div className="divide-y divide-white/5">
-                                <div className="px-5 pt-3 pb-1 text-[10px] font-black uppercase tracking-widest text-slate-600">Team Members ({ws.members.length})</div>
-                                {ws.members.map(m => (
-                                    <div key={m.id} className="px-5 py-3 flex items-center justify-between gap-3 hover:bg-white/[0.02]">
-                                        <div className="flex items-center gap-3 min-w-0">
-                                            <div className="w-8 h-8 rounded-xl bg-white/5 border border-white/10 flex items-center justify-center text-slate-300 font-bold text-xs shrink-0">
-                                                {m.username?.charAt(0).toUpperCase()}
-                                            </div>
-                                            <div className="min-w-0">
-                                                <div className="flex items-center gap-2 flex-wrap">
-                                                    <span className="font-bold text-white text-sm">{m.username}</span>
-                                                    <RoleBadge role={m.role} />
-                                                    {m.isSuspended && <StatusBadge suspended />}
-                                                </div>
-                                                <div className="text-[11px] text-slate-500">{m.email || 'No email'}</div>
-                                            </div>
-                                        </div>
-                                        <div className="flex items-center gap-2">
-                                            <button onClick={() => handleStatusToggle(m)} title={m.isSuspended ? 'Activate' : 'Suspend'}
-                                                className={`p-2 border rounded-lg transition-colors ${m.isSuspended ? 'bg-emerald-500/10 hover:bg-emerald-500/20 border-emerald-500/20 text-emerald-400' : 'bg-red-500/10 hover:bg-red-500/20 border-red-500/20 text-red-400'}`}>
-                                                {m.isSuspended ? <CheckCircle2 className="w-4 h-4" /> : <ShieldOff className="w-4 h-4" />}
-                                            </button>
-                                            <button onClick={() => handleDelete(m)} title="Delete User"
-                                                className="p-2 bg-red-500/10 hover:bg-red-500/20 border border-red-500/20 text-red-400 rounded-lg transition-colors">
-                                                <Trash2 className="w-4 h-4" />
-                                            </button>
-                                        </div>
-                                    </div>
-                                ))}
+                        {(bill?.amount || s.provider === 'cashfree' && planOf(o) !== 'FREE') && (
+                            <div className="px-4 sm:px-5 pb-3 flex items-center gap-x-3 gap-y-1 flex-wrap text-[11px] text-slate-400">
+                                <CreditCard className="w-3.5 h-3.5 text-purple-300" />
+                                {bill?.amount ? <span className="font-bold text-purple-200">{money(bill.amount, bill.currency)} / {bill.cycle === 'annual' ? 'year' : 'month'}</span> : <span>Cashfree{s.paymentStatus === 'past_due' ? <b className="text-red-300"> — a payment failed</b> : s.paymentStatus === 'canceled' ? ' — cancelled' : ''}</span>}
+                                {s.endsAt ? <span>until {day(s.endsAt)}</span> : s.renewsAt && <span className={late ? 'text-amber-200 font-bold' : ''}>{late ? `was due ${day(s.renewsAt)}` : `renews ${day(s.renewsAt)}`}</span>}
+                                {/^https:\/\//i.test(bill?.paymentLink || '') && <a href={bill.paymentLink} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-blue-300 hover:underline">Payment link <ExternalLink className="w-3 h-3" /></a>}
                             </div>
                         )}
-                    </div>
-                ))}
-            </div>
-
-            {/* Edit Limits Modal */}
-            {editingTenant && (
-                <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-in fade-in">
-                    <div className="glass rounded-3xl w-full max-w-md border border-white/10 overflow-hidden shadow-2xl">
-                        <div className="flex items-center justify-between p-6 border-b border-white/5">
-                            <h3 className="text-lg font-black text-white">Edit Limits for {editingTenant.username}</h3>
-                            <button onClick={() => setEditingTenant(null)} className="text-slate-400 hover:text-white transition-colors">
-                                <X className="w-5 h-5" />
-                            </button>
-                        </div>
-                        <div className="p-6 space-y-6">
-                            <div>
-                                <label className="block text-xs font-bold uppercase tracking-wider text-slate-400 mb-2">Subscription Plan</label>
-                                <select
-                                    value={editForm.plan}
-                                    onChange={(e) => handlePlanChange(e.target.value)}
-                                    className="w-full bg-black/40 border border-white/10 rounded-xl px-4 py-3 text-white outline-none focus:border-blue-500"
-                                >
-                                    <option value="FREE">FREE</option>
-                                    <option value="PRO">PRO</option>
-                                    <option value="ENTERPRISE">ENTERPRISE (Custom)</option>
-                                </select>
-                                <p className="text-[10px] text-slate-500 mt-1.5">Selecting a plan fills its standard quotas — adjust below for custom Enterprise deals.</p>
-                            </div>
-                            <div className="grid grid-cols-3 gap-3">
-                                <div>
-                                    <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-2">Clusters</label>
-                                    <input
-                                        type="number"
-                                        min="1"
-                                        value={editForm.maxClusters}
-                                        onChange={(e) => setEditForm({...editForm, maxClusters: parseInt(e.target.value) || 0})}
-                                        className="w-full bg-black/40 border border-white/10 rounded-xl px-3 py-3 text-white outline-none focus:border-blue-500 font-mono"
-                                    />
-                                </div>
-                                <div>
-                                    <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-2">Nodes</label>
-                                    <input
-                                        type="number"
-                                        min="1"
-                                        value={editForm.maxNodes}
-                                        onChange={(e) => setEditForm({...editForm, maxNodes: parseInt(e.target.value) || 0})}
-                                        className="w-full bg-black/40 border border-white/10 rounded-xl px-3 py-3 text-white outline-none focus:border-blue-500 font-mono"
-                                    />
-                                </div>
-                                <div>
-                                    <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-2">Members</label>
-                                    <input
-                                        type="number"
-                                        min="1"
-                                        value={editForm.maxMembers}
-                                        onChange={(e) => setEditForm({...editForm, maxMembers: parseInt(e.target.value) || 0})}
-                                        className="w-full bg-black/40 border border-white/10 rounded-xl px-3 py-3 text-white outline-none focus:border-blue-500 font-mono"
-                                    />
-                                </div>
-                            </div>
-                            <p className="text-[10px] text-slate-500">Use <span className="text-slate-300 font-mono">9999</span> for "Unlimited" (Enterprise). Do not use 0 — it blocks the resource.</p>
-
-                            {/* Enterprise Billing — negotiated deal record */}
-                            {editForm.plan === 'ENTERPRISE' && (
-                                <div className="rounded-2xl border border-purple-500/20 bg-purple-500/[0.03] p-4 space-y-4">
-                                    <div className="flex items-center gap-2">
-                                        <Building2 className="w-4 h-4 text-purple-400" />
-                                        <span className="text-xs font-black uppercase tracking-wider text-purple-300">Enterprise Billing</span>
-                                    </div>
-                                    <div className="grid grid-cols-2 gap-3">
-                                        <div>
-                                            <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-2">Amount</label>
-                                            <div className="flex items-center gap-2">
-                                                <select
-                                                    value={editForm.billing.currency}
-                                                    onChange={(e) => setEditForm(f => ({ ...f, billing: { ...f.billing, currency: e.target.value } }))}
-                                                    className="bg-black/40 border border-white/10 rounded-xl px-2 py-3 text-white outline-none focus:border-purple-500 text-xs"
-                                                >
-                                                    <option value="USD">$</option>
-                                                    <option value="EUR">€</option>
-                                                    <option value="INR">₹</option>
-                                                    <option value="GBP">£</option>
-                                                </select>
-                                                <input
-                                                    type="number"
-                                                    min="0"
-                                                    placeholder="499"
-                                                    value={editForm.billing.amount}
-                                                    onChange={(e) => setEditForm(f => ({ ...f, billing: { ...f.billing, amount: e.target.value } }))}
-                                                    className="w-full bg-black/40 border border-white/10 rounded-xl px-3 py-3 text-white outline-none focus:border-purple-500 font-mono"
-                                                />
-                                            </div>
-                                        </div>
-                                        <div>
-                                            <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-2">Billing Cycle</label>
-                                            <select
-                                                value={editForm.billing.cycle}
-                                                onChange={(e) => setEditForm(f => ({ ...f, billing: { ...f.billing, cycle: e.target.value } }))}
-                                                className="w-full bg-black/40 border border-white/10 rounded-xl px-3 py-3 text-white outline-none focus:border-purple-500"
-                                            >
-                                                <option value="monthly">Monthly</option>
-                                                <option value="annual">Annual</option>
-                                            </select>
-                                        </div>
-                                    </div>
-                                    <div>
-                                        <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-2">Payment / Invoice Link</label>
-                                        <input
-                                            type="url"
-                                            placeholder="https://payments.cashfree.com/links/..."
-                                            value={editForm.billing.paymentLink}
-                                            onChange={(e) => setEditForm(f => ({ ...f, billing: { ...f.billing, paymentLink: e.target.value } }))}
-                                            className="w-full bg-black/40 border border-white/10 rounded-xl px-3 py-3 text-white outline-none focus:border-purple-500 text-xs font-mono"
-                                        />
-                                    </div>
-                                    <div>
-                                        <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-2">Contract Notes</label>
-                                        <textarea
-                                            rows="2"
-                                            placeholder="SLA tier, PO number, contact person, contract term..."
-                                            value={editForm.billing.notes}
-                                            onChange={(e) => setEditForm(f => ({ ...f, billing: { ...f.billing, notes: e.target.value } }))}
-                                            className="w-full bg-black/40 border border-white/10 rounded-xl px-3 py-3 text-white outline-none focus:border-purple-500 text-xs resize-none"
-                                        />
-                                    </div>
-                                    <p className="text-[10px] text-slate-500 leading-relaxed">
-                                        Negotiate the deal → create a Payment Link or invoice in the Cashfree Dashboard → paste it here → Save.
-                                        Renewal auto-sets to <span className="text-slate-300 font-mono">{editForm.billing.cycle === 'annual' ? '+365 days' : '+30 days'}</span> from now.
-                                    </p>
-                                </div>
-                            )}
-                        </div>
-                        <div className="p-6 border-t border-white/5 flex gap-3">
-                            <button 
-                                onClick={() => setEditingTenant(null)}
-                                className="flex-1 py-3 px-4 rounded-xl border border-white/10 text-white font-bold uppercase text-xs tracking-wider hover:bg-white/5 transition-colors"
-                            >
-                                Cancel
-                            </button>
-                            <button 
-                                onClick={handleSaveLimits}
-                                disabled={saving}
-                                className="flex-1 py-3 px-4 rounded-xl bg-blue-600 hover:bg-blue-500 text-white font-bold uppercase text-xs tracking-wider transition-colors flex items-center justify-center gap-2"
-                            >
-                                {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : 'Save Changes'}
-                            </button>
-                        </div>
-                    </div>
-                </div>
-            )}
+                        {w.members.length > 0 && (
+                            <ul className="divide-y divide-white/5 border-t border-white/5" aria-label="Members">
+                                {w.members.map(m => <li key={m.id} className="px-4 sm:px-5 py-3 flex items-center justify-between gap-3"><Person u={m} />{actions(m)}</li>)}
+                            </ul>
+                        )}
+                    </section>
+                )
+            })}
+            {editing && <PlanDialog u={editing} onClose={() => setEditing(null)} onSaved={(m) => { toast({ title: 'Saved', message: m, type: 'success' }); list.reload() }} />}
         </div>
+    )
+}
+
+function PlanDialog({ u, onClose, onSaved }) {
+    const s = u.subscription || {}, locked = renewing(u)
+    const initial = {
+        plan: planOf(u), ...Object.fromEntries(['maxClusters', 'maxNodes', 'maxMembers'].map(k => [k, String(s[k] || PRESETS[planOf(u)]?.[k] || 1)])),
+        billing: { ...EMPTY_BILLING, ...(s.billing || {}), renewsAt: s.billing && s.renewsAt ? s.renewsAt.slice(0, 10) : '' }
+    }
+    const whole = (v) => /^\d+$/.test(v) && Number(v) >= 1
+    const save = async (f) => {
+        const { billing, ...rest } = f
+        await json(await apiFetch(`/api/superadmin/users/${u.id}/limits`, { method: 'PUT', body: JSON.stringify(f.plan === 'ENTERPRISE' ? { ...rest, billing } : rest) }))
+        onSaved(`${u.username} is on ${f.plan}.`)
+    }
+    return (
+        <FormDialog title={`Plan of ${u.username}`} subtitle={u.email} icon={Edit3} initial={initial} submit={save} onClose={onClose}
+            ready={f => !locked && ['maxClusters', 'maxNodes', 'maxMembers'].every(k => whole(f[k]))}>
+            {(f, set) => {
+                const bill = (patch) => set(x => ({ billing: { ...x.billing, ...patch } }))
+                return <>
+                    {locked && <p className="sm:col-span-2 flex gap-2 rounded-xl border border-amber-400/25 bg-amber-500/[0.06] p-3 text-xs text-amber-100"><AlertTriangle className="w-4 h-4 shrink-0" />This workspace pays with a renewing Cashfree subscription, which sets its plan and limits. To change them here, the subscription has to be cancelled first — otherwise they would go on being charged.</p>}
+                    <Field label="Plan" wide hint={u.effective?.trial?.daysLeft && f.plan === 'FREE' ? `In the Pro trial for ${u.effective.trial.daysLeft} more days: Pro limits apply until then.` : 'Another plan fills in its usual limits; change them for a custom deal.'}>{(id) =>
+                        <select id={id} value={f.plan} disabled={locked} onChange={e => set({ plan: e.target.value, ...Object.fromEntries(Object.entries(PRESETS[e.target.value]).map(([k, v]) => [k, String(v)])) })} className="kz-input">
+                            <option value="FREE">Free</option><option value="PRO">Pro</option><option value="ENTERPRISE">Enterprise</option></select>}</Field>
+                    <div className="sm:col-span-2 grid grid-cols-3 gap-3">{[['maxClusters', 'Clusters'], ['maxNodes', 'Nodes'], ['maxMembers', 'Members']].map(([k, label]) =>
+                        <Field key={k} label={label}>{(id) => <input id={id} type="number" min="1" disabled={locked} value={f[k]} onChange={e => set({ [k]: e.target.value })} className="kz-input font-mono" />}</Field>)}
+                        <p className="col-span-3 -mt-1 text-[11px] text-slate-500">9999 = unlimited.</p></div>
+                    {f.plan === 'ENTERPRISE' && <>
+                        <Field label="Price of the deal">{(id) => <div className="flex gap-2">
+                            <select aria-label="Currency" value={f.billing.currency} onChange={e => bill({ currency: e.target.value })} className="kz-input !w-24">{['USD', 'EUR', 'INR', 'GBP'].map(c => <option key={c}>{c}</option>)}</select>
+                            <input id={id} type="number" min="0" step="any" placeholder="499" value={f.billing.amount} onChange={e => bill({ amount: e.target.value })} className="kz-input font-mono" /></div>}</Field>
+                        <Field label="Paid">{(id) => <select id={id} value={f.billing.cycle} onChange={e => bill({ cycle: e.target.value, renewsAt: '' })} className="kz-input"><option value="monthly">Monthly</option><option value="annual">Yearly</option></select>}</Field>
+                        <Field label="Renews on" hint={`Empty: ${f.billing.cycle === 'annual' ? 'a year' : '30 days'} from today. Move it on after each payment.`}>{(id) => <input id={id} type="date" value={f.billing.renewsAt} onChange={e => bill({ renewsAt: e.target.value })} className="kz-input" />}</Field>
+                        <Field label="Payment or invoice link">{(id) => <input id={id} type="url" placeholder="https://payments.cashfree.com/links/…" value={f.billing.paymentLink} onChange={e => bill({ paymentLink: e.target.value })} className="kz-input" />}</Field>
+                        <Field label="Notes" wide hint="Only Super Admins see the notes.">{(id) => <textarea id={id} rows="2" maxLength={2000} placeholder="Support level, PO number, contact, contract term…" value={f.billing.notes} onChange={e => bill({ notes: e.target.value })} className="kz-input" />}</Field>
+                    </>}
+                </>
+            }}
+        </FormDialog>
     )
 }

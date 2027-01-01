@@ -1,11 +1,12 @@
 import { useState, useEffect, useMemo } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useLocation } from 'react-router-dom'
 import {
     Bell, BookOpen, Server, Terminal, CheckCircle2, Cloud, Cpu, Shield, Users, Activity,
     Copy, Check, ArrowUpCircle, RotateCcw, Puzzle, DatabaseBackup, HeartPulse, Search,
     LifeBuoy, LayoutGrid, Info, AlertTriangle, Plus, HardDrive, Compass, ShieldCheck, Rocket,
     HelpCircle, Lock, Settings as SettingsIcon, X, Bot, PlugZap, Boxes, Layers, GitBranch, ToggleLeft } from 'lucide-react'
 import { useAuth } from '../context/AuthContext'
+import { copyText } from '../utils/copyText'
 
 // ── Small building blocks ────────────────────────────────────────────────────
 
@@ -15,9 +16,9 @@ function Code({ children }) {
         <div className="relative group">
             <pre className="bg-black/50 border border-white/5 rounded-xl p-4 pr-12 text-xs font-mono text-slate-300 overflow-x-auto whitespace-pre-wrap break-all">{children}</pre>
             <button
-                onClick={() => { navigator.clipboard.writeText(children); setCopied(true); setTimeout(() => setCopied(false), 1500) }}
+                onClick={async () => { if (await copyText(children)) { setCopied(true); setTimeout(() => setCopied(false), 1500) } }}
                 className="absolute top-2.5 right-2.5 p-1.5 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-slate-400"
-                title="Copy"
+                title="Copy" aria-label={copied ? 'Copied' : 'Copy'}
             >
                 {copied ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
             </button>
@@ -154,10 +155,10 @@ const NAV = [
     ] },
     { title: 'Operations', items: [
         { id: 'healing', label: 'Auto-Healing & Incidents', k: 'node down crash fix maintenance' },
-        { id: 'ai', label: 'KubeEZ AI', k: 'ai model sign in openrouter login google ollama lm studio vllm llama.cpp localai tgi jan openrouter mistral deepseek connect llm openai gemini claude groq engine fallback mask kill switch explain doctor incident what changed rollback undo dry-run quality test exam compare feedback risk score prediction memory leak specialist runbook chatops telegram slack hinglish yaml generate create advisor security cost savings fleet mcp claude cursor token ai-bom cyclonedx offline air-gapped learning fine-tuning dataset' },
         { id: 'alerts', label: 'Alerts', k: 'telegram slack teams whatsapp email webhook quiet hours' },
         { id: 'compliance', label: 'Compliance & Audit', k: 'cert-in dpdp iso cis report audit trail' },
         { id: 'roles', label: 'Team & Roles', k: 'admin operator viewer invite permissions custom role cluster access label access review namespace approval two-person temporary elevation kubeconfig' },
+        { id: 'ai', label: 'KubeEZ AI', k: 'ai model sign in openrouter login google ollama lm studio vllm llama.cpp localai tgi jan openrouter mistral deepseek connect llm openai gemini claude groq engine fallback mask kill switch explain doctor incident what changed rollback undo dry-run quality test exam compare feedback risk score prediction memory leak specialist runbook chatops telegram slack hinglish yaml generate create advisor security cost savings fleet mcp claude cursor token ai-bom cyclonedx offline air-gapped learning fine-tuning dataset' },
         { id: 'security', label: 'Security & Privacy', k: 'encryption data credentials' },
         { id: 'plans', label: 'Plans', k: 'free pro enterprise pricing trial limits upgrade' }
     ] },
@@ -181,13 +182,26 @@ export default function Docs() {
         fetch('/api/config').then(r => r.ok ? r.json() : {}).then(c => setMode(c.mode || 'selfhosted')).catch(() => setMode(null))
     }, [])
 
+    // the search: topics by name and keyword first, then those whose text mentions every word
     const nav = useMemo(() => {
-        const q = query.trim().toLowerCase()
-        return NAV.map(g => ({
-            ...g,
-            items: g.items.filter(i => (!i.selfHostedAdmin || showServerSetup) && (!q || `${i.label} ${i.k}`.toLowerCase().includes(q)))
-        })).filter(g => g.items.length)
+        const words = query.toLowerCase().split(/\s+/).filter(Boolean)
+        const has = (text) => words.every(w => text.toLowerCase().includes(w))
+        const all = NAV.map(g => ({ ...g, items: g.items.filter(i => !i.selfHostedAdmin || showServerSetup) }))
+        if (!words.length) return all
+        const named = all.map(g => ({ ...g, items: g.items.filter(i => has(`${i.label} ${i.k}`)) })).filter(g => g.items.length)
+        const found = new Set(named.flatMap(g => g.items))
+        const mentioned = all.flatMap(g => g.items).filter(i => !found.has(i) && has(document.getElementById(i.id)?.textContent || ''))
+        return mentioned.length ? [...named, { title: 'Mentioned in', items: mentioned }] : named
     }, [query, showServerSetup])
+
+    // a link to one topic: /docs#upgrade
+    const { hash } = useLocation()
+    useEffect(() => {
+        const id = hash.slice(1)
+        if (!NAV.some(g => g.items.some(i => i.id === id))) return
+        const t = requestAnimationFrame(() => { setActive(id); document.getElementById(id)?.scrollIntoView() })
+        return () => cancelAnimationFrame(t)
+    }, [hash, showServerSetup])
 
     // Highlight the section being read
     useEffect(() => {
@@ -202,12 +216,14 @@ export default function Docs() {
     const go = (id) => {
         setActive(id)
         document.getElementById(id)?.scrollIntoView({ behavior: 'smooth' })
+        window.history.replaceState(window.history.state, '', `#${id}`)   // the address can be shared
     }
 
     const searchBox = (
         <div className="relative">
             <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-slate-500" />
-            <input type="search" name="docs-search" autoComplete="off" spellCheck={false} value={query} onChange={e => setQuery(e.target.value)} placeholder="Search the docs…" aria-label="Search the docs"
+            <input type="search" name="docs-search" autoComplete="off" spellCheck={false} value={query} onChange={e => setQuery(e.target.value)} placeholder="Search the docs…"
+                onKeyDown={e => { const first = nav[0]?.items[0]; if (e.key === 'Enter' && query.trim() && first) go(first.id) }} aria-label="Search the docs"
                 className="w-full bg-black/35 border border-white/10 focus:border-blue-500/40 rounded-xl pl-9 pr-8 py-2 text-xs text-white placeholder-slate-500 outline-none" />
             {query && <button onClick={() => setQuery('')} className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-500 hover:text-white" aria-label="Clear"><X className="w-3.5 h-3.5" /></button>}
         </div>
@@ -245,6 +261,7 @@ export default function Docs() {
                 {/* Topics (phones/tablets) */}
                 <div className="lg:hidden space-y-3">
                     {searchBox}
+                    {nav.length === 0 && <p className="text-xs text-slate-500">No topic matches “{query}”.</p>}
                     <div className="-mx-4 px-4 flex gap-2 overflow-x-auto pb-2">
                         {nav.flatMap(g => g.items).map(item => (
                             <button key={item.id} onClick={() => go(item.id)}
@@ -310,9 +327,9 @@ export default function Docs() {
                             ['Cluster · name', 'The cluster you opened last: Overview, Explorer, Apps, GitOps, Security, Certificates, Delivery metrics, Add-ons, Backups. Click the heading to switch cluster; you stay on the same section. Security shows new critical vulnerabilities, and Certificates new certificate problems (red: expired or failing, amber: expiring soon) — opening the tab clears the number until something new comes.'],
                             ['Add & connect', 'Deploy new cluster (the install wizard), Existing clusters (bring in EKS, AKS, GKE, k3s, … — with tabs for connection agents and setup guides) and Gateway agents (reach servers in private networks). Two kinds of agent: a Gateway agent runs on a server so KubeEZ can install or manage it over SSH from outside; a connection agent runs inside an existing cluster so KubeEZ can reach its API.'],
                             ['AI', 'Ask AI, Create YAML, Advisor, What changed and AI settings.'],
-                            ['Workspace', 'Delivery settings (environments, repositories, freezes, tokens, previews, promotions), Team & Roles, Approvals, Alerts and Settings (admins).'],
+                            ['Workspace', 'Delivery settings (environments, repositories, freezes, tokens, previews, promotions), Team & Roles, Approvals, Alerts and Settings. Team & Roles and Alerts are for admins; in Settings everyone can change their own password.'],
                             ['Help', 'This guide, and what each plan includes.'],
-                            ['Platform', 'Super Admin only: Admin Console (workspaces, users, trials) and Server features (what this server offers).']
+                            ['Platform', 'Super Admin only: Admin Console (workspaces and their people, plans, every cluster, incidents, the server itself) and Server features (what this server offers).']
                         ]} />
                         <P>Each page is in the sidebar once. The arrow next to a group heading folds it (remembered in this browser). On a phone the cluster's sections are also tabs at the top of the cluster page.</P>
                         <P>Press <C>Ctrl</C> + <C>K</C> (<C>⌘K</C> on a Mac) anywhere to jump to a cluster, a page or a tab of any cluster — several words narrow it (<C>prod security</C>). What you opened last is listed first; <B>Today's focus</B> and the theme switch are there too. The <B>palette</B> button in the top bar chooses the theme and an accent colour (Ocean, Teal, Fuchsia, Sunset); on a phone a bar at the bottom holds Clusters, your last cluster, Search, Incidents and the full Menu. The <B>✦</B> button in the top bar lists new add-on versions, and the bell shows open incidents.</P>
@@ -375,7 +392,7 @@ export default function Docs() {
                             ['The installer says the agent did not start', 'It shows the agent’s last log lines, or the command to start it by hand and see the error.'],
                             ['After a KubeEZ update', 'Run the install command again (same token): a new agent checks the servers’ SSH host keys and passes sudo passwords safely.'],
                             ['Agent offline', 'You get an alert, and another one when it is back. Its clusters show as unreachable meanwhile.'],
-                            ['Agent removed from the machine', <>Gateway agents → the agent → <B>Install / Reconnect</B> shows the same command again. Running it twice is safe.</>],
+                            ['Agent removed from the machine', <>Gateway agents → the agent → <B>Install command</B> (<B>Reinstall</B> while it is online) shows the same command again. Running it twice is safe.</>],
                             ['Agent deleted in KubeEZ', 'Its token stops working and the agent stops.']
                         ]} />
                         <P>Check the agent on Linux, macOS and Windows:</P>
@@ -434,7 +451,7 @@ export default function Docs() {
                             ['Apps', <>Helm releases: install, upgrade with a preview and a risk score, roll back, drift. Below them: canary rollouts, autoscaling, app metrics, cost per app, hibernate and debug containers. See <button onClick={() => go('apps')} className="text-blue-400 hover:underline">Helm Apps</button>.</>],
                             ['GitOps', 'Argo CD and Flux apps: sync and health, Sync now, new apps.'],
                             ['Security · Certificates', 'Trivy: scanner status, what to fix first, vulnerabilities, misconfigurations, RBAC risks and secrets in images, each with its fix; CSV and PDF (Pro) download. cert-manager certificates, expiry and Renew now.'],
-                            ['Delivery', 'DORA delivery metrics of the cluster.'],
+                            ['Delivery metrics', 'DORA delivery metrics of the cluster.'],
                             ['Add-ons', <><B>Access & logins</B>: addresses, usernames and passwords of the add-ons. <B>Manage & logs</B>: health, logs, settings, updates, install and uninstall.</>],
                             ['Backups', 'Cluster snapshots, restore, offsite backup, volume backups and disaster recovery.']
                         ]} />
@@ -445,7 +462,7 @@ export default function Docs() {
                         <H4>kubectl from your computer</H4>
                         <P>Click <B>Kubeconfig</B> on the cluster page and use the file with kubectl:</P>
                         <Code>{"kubectl --kubeconfig ./kubeconfig get nodes"}</Code>
-                        <Note kind="warn">The kubeconfig gives full admin access to the cluster. Keep it like a password.</Note>
+                        <Note kind="warn">Keep the file like a password. An admin&apos;s kubeconfig has full access to the cluster; everyone else gets their own, limited to what their role allows there and valid for 24 hours.</Note>
                         <H4>A shell on a node, in the browser</H4>
                         <Steps items={[
                             <>Click <B>Terminal</B> on the cluster page. You see the cluster&apos;s nodes.</>,
@@ -510,6 +527,9 @@ export default function Docs() {
                             ['Elasticsearch + Kibana', 'Elastic Stack for logs and search', 'Kibana :30561'],
                             ['Fluent Bit · Fluentd', 'Collect and route logs to Elasticsearch or another target', 'Access & logins'],
                             ['HashiCorp Vault', 'Secrets management with injection into pods; KubeEZ unseals it for you', 'UI :30820/ui'],
+                            ['External Secrets', 'Brings secrets from Vault, AWS, Azure or GCP into the cluster and keeps them in sync', 'Security tab'],
+                            ['Argo Rollouts', 'Canary and blue-green releases', 'Apps → Canary rollouts'],
+                            ['KEDA', 'Autoscaling on a schedule, CPU / memory or a metric', 'Apps → Autoscaling'],
                             ['Sealed Secrets', 'Encrypted secrets you can keep in Git', 'Manage & logs'],
                             ['Kyverno · OPA Gatekeeper', 'Policies: no "latest" images, limits required, no privileged pods; report or block', 'Access & logins'],
                             ['Falco', 'Runtime threat detection on every node', 'UI :30282'],
@@ -552,8 +572,9 @@ export default function Docs() {
                             ['Helm & GitOps', 'Releases, values and rollback; Argo CD / Flux sync status'],
                             ['Checks', 'Best-practice audit and the impact report for the next Kubernetes version']
                         ]} />
-                        <P><B>No extra login and no open port:</B> you use it with your KubeEZ account, and your role decides what you can do (Viewer: read-only, Operator: edit, Admin: everything).</P>
-                        <P>Not installed on an older cluster? Open its Explorer tab and click <B>Install</B>. It uses about 200 MB of memory.</P>
+                        <P><B>No extra login and no open port:</B> you use it with your KubeEZ account, and your role decides what you can do (Viewer: read-only, Operator: edit, Admin: everything; a cluster rule or a custom role can change it per cluster). A member limited to some namespaces sees only those.</P>
+                        <Note>Changes in the Explorer go straight to Kubernetes: two-person approval and change freezes do <B>not</B> stop them. Every change and every pod shell is in the audit trail (who, when, which object). To keep someone from changing things there, give their role <B>View</B> or <B>None</B> under <B>Inside the cluster</B>.</Note>
+                        <P>Not installed on an older cluster? Open its Explorer tab and click <B>Install the Explorer</B>. It uses about 200 MB of memory.</P>
                     </Section>
 
                     <Section id="s3" Icon={Cloud} color="text-cyan-400" title="S3 Object Storage">
@@ -565,7 +586,6 @@ export default function Docs() {
                         <Code>{"aws --endpoint-url http://<node-ip>:30833 --region us-east-1 s3 ls s3://backups/"}</Code>
                     </Section>
 
-                    {/* ── Backups ─────────────────────────────────────── */}
                     {/* ── Apps & Delivery ─────────────────────────────── */}
                     <Section id="apps" Icon={Boxes} color="text-blue-400" title="Helm Apps"
                         intro="Your own apps on a cluster, as Helm releases — not only KubeEZ's add-ons. Open a cluster → Apps.">
@@ -578,7 +598,7 @@ export default function Docs() {
                         ]} />
                         <H4>Install an app, step by step</H4>
                         <Steps items={[
-                            <>An admin adds a <B>chart repository</B> once (Delivery → Chart repositories, e.g. <C>https://stefanprodan.github.io/podinfo</C> or an <C>oci://</C> registry).</>,
+                            <>An admin adds a <B>chart repository</B> once (Delivery settings → Repositories & keys, e.g. <C>https://stefanprodan.github.io/podinfo</C> or an <C>oci://</C> registry).</>,
                             <>Cluster → <B>Apps → Install an app</B>: pick the repository, the chart (search), the version (newest by default), a release name and a namespace (a new one is created).</>,
                             <>Type the values you want to change (YAML) and click <B>Preview changes</B> — every resource that is added, changed or removed, line by line. Optional (Pro): <B>Assess risk</B>.</>,
                             <><B>Install</B>. A job runs; Helm waits until the pods are ready (<B>Wait up to</B> 10 minutes by default, 1–30). When it is done you see the revision and the chart&apos;s notes (how to open the app).</>,
@@ -594,7 +614,7 @@ export default function Docs() {
                     </Section>
 
                     <Section id="delivery-settings" Icon={Layers} color="text-blue-400" title="Environments & Delivery"
-                        intro="Sidebar → Delivery: how your team ships apps, for the whole workspace.">
+                        intro="Sidebar → Delivery settings (four tabs: Environments & freezes · Repositories & keys · CI, previews & chat · Compare & promote): how your team ships apps, for the whole workspace.">
                         <Table head={['', '']} rows={[
                             ['Environments', <>A name for a namespace on a cluster (dev, staging, prod). Per environment: <B>protected</B> (every deploy, rollback and uninstall needs a second person), a <B>CVE gate</B>, a <B>signature policy</B> and <B>auto-rollback</B> (off / suggest / by itself when a deploy breaks its workload within an hour).</>],
                             ['Chart repositories', 'The only places apps may be deployed from. A password is stored encrypted and never shown again.'],
@@ -612,7 +632,7 @@ export default function Docs() {
                             ['View & sync', <>Every Argo CD Application and Flux Kustomization / HelmRelease: synced or not, healthy or not, repository, revision and what drifted. <B>Sync now</B> / <B>Refresh</B> asks the tool to do its own job; KubeEZ never edits an app&apos;s spec or prunes. <B>Explain with AI</B> on an app with a problem.</>],
                             ['Alerts (Pro)', 'Checked every 3 minutes: a failed sync, an unhealthy app or one out of sync for 30 minutes becomes an incident and an alert.'],
                             ['New app', <>From a public https Git repository, into one namespace. <B>Argo CD</B>: its own AppProject — only that repository, only that namespace, nothing cluster-wide. <B>Flux</B>: a GitRepository and a Kustomization run as their own ServiceAccount that may only change that namespace; revision = a branch, a full commit SHA or <C>refs/tags/…</C>. Neither prunes while the app runs. <B>Remove</B> deletes the app <B>and everything it deployed</B> (Argo CD / Flux clean up first; the namespace stays) — or, if you choose, only the app, leaving its workloads running.</>],
-                            ['Promote by pull request (Pro)', <>Delivery → <B>Promote by pull request</B>: add a <B>GitHub</B>, <B>GitLab</B> or <B>Bitbucket</B> account, then change values in a YAML file (e.g. <C>image.tag</C> in <C>apps/web/prod.yaml</C>). KubeEZ makes a branch and opens a pull request (a merge request on GitLab, sub-groups allowed); Argo CD / Flux deploy it once merged. Comments and layout of the file stay. Self-hosted GitHub Enterprise or GitLab: change the API address. Bitbucket: an access token, or an app password with your user name.</>]
+                            ['Promote by pull request (Pro)', <>Delivery settings → Compare &amp; promote → <B>Promote by pull request</B>: add a <B>GitHub</B>, <B>GitLab</B> or <B>Bitbucket</B> account, then change values in a YAML file (e.g. <C>image.tag</C> in <C>apps/web/prod.yaml</C>). KubeEZ makes a branch and opens a pull request (a merge request on GitLab, sub-groups allowed); Argo CD / Flux deploy it once merged. Comments and layout of the file stay. Self-hosted GitHub Enterprise or GitLab: change the API address. Bitbucket: an access token, or an app password with your user name.</>]
                         ]} />
                         <H4>Deploy an app from Git, step by step</H4>
                         <Steps items={[
@@ -643,13 +663,13 @@ export default function Docs() {
 
                     <Section id="ci" Icon={Rocket} color="text-rose-400" title="CI Webhook & Previews"
                         intro="Deploy from your pipeline (GitHub Actions, GitLab CI, Jenkins) without giving it a cluster login.">
-                        <P>Delivery → <B>Deploy tokens</B> (admins, Pro): a token deploys exactly one release (cluster, namespace, chart, repository) and may change only the values you list. It is shown once, stored as a hash, expires (30–365 days) and can be revoked. Protected environments, freezes, the CVE gate and the signature policy still apply — a token never overrides them.</P>
+                        <P>Delivery settings → CI, previews &amp; chat → <B>Deploy tokens</B> (admins, Pro): a token deploys exactly one release (cluster, namespace, chart, repository) and may change only the values you list. It is shown once, stored as a hash, expires (30–365 days) and can be revoked. Protected environments, freezes, the CVE gate and the signature policy still apply — a token never overrides them.</P>
                         <Code>{`curl -fsS -X POST https://<your-kubeez>/api/hooks/deploy \\
   -H "Authorization: Bearer $KUBEEZ_TOKEN" -H "Content-Type: application/json" \\
   -d '{"set": {"image.tag": "'"$GIT_SHA"'"}, "commit": {"sha": "'"$GIT_SHA"'", "time": "'"$(git log -1 --format=%cI)"'"}}'`}</Code>
                         <P>The <C>commit</C> is optional: with it, the deploy counts for the DORA <B>lead time for changes</B> (commit → running). <C>GET /api/hooks/jobs/&lt;id&gt;</C> with the same token follows the job.</P>
                         <H4>Preview environments (Pro)</H4>
-                        <P>A short-lived copy of an app for one pull request or branch, in its own namespace (<C>web-pr-42</C>): the chart and version of the release it copies, its values plus what you change. It removes itself when it expires (default 72 hours, up to 14 days) — the whole namespace goes. KubeEZ deletes only namespaces it created for a preview. Start one under Delivery → <B>Preview environments</B>, or from CI with a token made with <B>Previews too</B>:</P>
+                        <P>A short-lived copy of an app for one pull request or branch, in its own namespace (<C>web-pr-42</C>): the chart and version of the release it copies, its values plus what you change. It removes itself when it expires (default 72 hours, up to 14 days) — the whole namespace goes. KubeEZ deletes only namespaces it created for a preview. Start one under Delivery settings → CI, previews &amp; chat → <B>Preview environments</B>, or from CI with a token made with <B>Previews too</B>:</P>
                         <Code>{`curl -fsS -X POST https://<your-kubeez>/api/hooks/preview -H "Authorization: Bearer $KUBEEZ_TOKEN" \\
   -H "Content-Type: application/json" -d '{"pr": 42, "set": {"image.tag": "'"$GIT_SHA"'"}, "ttlHours": 72}'
 # when the pull request is closed:
@@ -660,7 +680,7 @@ curl -fsS -X DELETE https://<your-kubeez>/api/hooks/preview -H "Authorization: B
                     <Section id="chat-deploy" Icon={Bot} color="text-violet-400" title="Deploy from Chat"
                         intro="Let a Slack or Telegram ChatOps channel deploy an app — only what an admin allowed for that chat (Pro).">
                         <Steps items={[
-                            <>An admin turns ChatOps on for the channel (AI settings), then allows an app under Delivery → <B>Deploy from chat</B>: the channel, a non-protected environment, the release, its repository, the value it sets (image.tag) and, optionally, which chat users may do it.</>,
+                            <>An admin turns ChatOps on for the channel (AI settings), then allows an app under Delivery settings → CI, previews &amp; chat → <B>Deploy from chat</B>: the channel, a non-protected environment, the release, its repository, the value it sets (image.tag) and, optionally, which chat users may do it.</>,
                             <>In the chat: <C>deploy web 1.4.2 to staging</C> (or <C>web 1.4.2 staging pe deploy karo</C>; in Telegram groups <C>/deploy web 1.4.2 staging</C>). KubeEZ repeats what it will do and gives a code.</>,
                             <>The same person replies <C>confirm 4821</C> within 5 minutes (or <C>cancel</C>). The deploy runs, and the result is posted in the chat when it finishes.</>
                         ]} />
@@ -671,7 +691,7 @@ curl -fsS -X DELETE https://<your-kubeez>/api/hooks/preview -H "Authorization: B
                         intro="Checks that run before Helm changes anything — on every deploy path: the Apps tab, the CI webhook, previews, promotions and chat.">
                         <Table head={['', '']} rows={[
                             ['CVE gate (Pro)', 'Per environment: warn or block when an image of the deploy has critical (or high) vulnerabilities in the Trivy Operator\'s reports. An image Trivy has not scanned yet is listed, never blocked.'],
-                            ['Signature gate (Pro)', <>Per environment: warn or block images that are not signed with <B>cosign</B> by one of the workspace&apos;s <B>signing keys</B> (Delivery → Signing keys: paste <C>cosign.pub</C>). KubeEZ reads the signature from the registry itself and verifies it with the key — key-based signing only (no keyless / Fulcio, no transparency log). With <B>block</B>, an image that cannot be checked (registry not reachable) counts as unsigned, and with no keys every image fails.</>],
+                            ['Signature gate (Pro)', <>Per environment: warn or block images that are not signed with <B>cosign</B> by one of the workspace&apos;s <B>signing keys</B> (Delivery settings → Repositories & keys: paste <C>cosign.pub</C>). KubeEZ reads the signature from the registry itself and verifies it with the key — key-based signing only (no keyless / Fulcio, no transparency log). With <B>block</B>, an image that cannot be checked (registry not reachable) counts as unsigned, and with no keys every image fails.</>],
                             ['Override', 'A blocked deploy can be pushed through only by an admin, with a reason that is recorded in the audit trail.'],
                             ['Deploy risk (Pro)', 'The risk score and AI review in the deploy dialog — see Helm Apps.']
                         ]} />
@@ -703,7 +723,7 @@ curl -fsS -X DELETE https://<your-kubeez>/api/hooks/preview -H "Authorization: B
                         <Steps items={[
                             <>Cluster → <B>Add-ons → Manage & logs → Install → Trivy Operator</B>. Keep the defaults, or open its settings: which scans to run, from which severity to report, and <B>Scans at the same time</B> (use 1 on a small cluster — each scan is a short-lived pod).</>,
                             <>Wait 10–20 minutes for the first scans, then open <B>Security</B>.</>,
-                            <>Optional (Pro): turn on <B>New CVE alerts</B> (Alerts) to be told when a fixable critical CVE appears in a running image, and a <B>CVE gate</B> per environment (Delivery) to warn or block deploys of vulnerable images.</>
+                            <>Optional (Pro): turn on <B>New CVE alerts</B> (Alerts) to be told when a fixable critical CVE appears in a running image, and a <B>CVE gate</B> per environment (Delivery settings) to warn or block deploys of vulnerable images.</>
                         ]} />
                         <H4>1. Is the scanner working?</H4>
                         <P>The box at the top of the page answers that before anything else — so “0 vulnerabilities” never means “not scanned”.</P>
@@ -784,13 +804,7 @@ curl -fsS -X DELETE https://<your-kubeez>/api/hooks/preview -H "Authorization: B
                             ['Secret in an image', 'Remove it from the image, rotate the password / key, and pass it as a Kubernetes Secret instead.']
                         ]} />
                         <H4>4. Download a report</H4>
-                        <P><B>Download</B> (top right of the page):</P>
-                        <Table head={['File', 'Plan', 'What is in it']} rows={[
-                            ['Security report (PDF)', 'Pro', 'For your team, management or an auditor: cluster, date and who made it, the scanner status, summary, what to fix first, every critical / high CVE, images, misconfigurations and RBAC risks with their fixes, secrets in images.'],
-                            ['Vulnerabilities (CSV)', 'Every plan', 'Every critical / high CVE of every workload (not only the first 40 shown on the page): namespace, workload, container, image, severity, CVE, score, package, installed and fixed version, advisory link. Open it in Excel or Google Sheets, filter and make tickets.'],
-                            ['Images (CSV)', 'Every plan', 'Per image: counts, what is fixable, the workloads and the package upgrades.'],
-                            ['Misconfigurations · RBAC · Secrets (CSV)', 'Every plan', 'Each failed check with its fix; risky roles; images with secrets (counts only).']
-                        ]} />
+                        <P><B>Download</B> (top right of the page): Excel, CSV or PDF — what each file holds is listed under Downloads above.</P>
                         <Note>A member limited to some namespaces sees — and downloads — only those namespaces. Every download is recorded in the audit trail.</Note>
                         <Note kind="tip">A routine that works: once a week open <B>Fix first</B>, update the top images, then download the PDF as evidence. With New CVE alerts (Pro) you hear about urgent ones in between.</Note>
                     </Section>
@@ -800,7 +814,7 @@ curl -fsS -X DELETE https://<your-kubeez>/api/hooks/preview -H "Authorization: B
                         <Table head={['Tab', 'What you find there']} rows={[
                             ['Security', <>Vulnerabilities, misconfigurations, RBAC risks and secrets in images, with fixes and downloads — see <button onClick={() => go('security-scans')} className="text-blue-400 hover:underline">Security Scans</button>. External Secrets (Pro): sync status of each ExternalSecret, Sync now.</>],
                             ['Certificates', <>From cert-manager (add-on): every certificate with days left, renewal date and issuer, worst first (expired, failing, expiring within 14 days); the issuers; ACME challenges that are stuck, with the reason. <B>Renew now</B> asks cert-manager to issue a certificate again (permission <C>cert:renew</C>: admins and operators; it can need two people). Certificate alerts (Pro) every 6 hours: failing, expired, or 14 / 7 / 3 / 1 days before expiry.</>],
-                            ['Delivery', <>DORA metrics over 7, 14 or 30 days: deployment frequency, change failure rate, failed deployment recovery time and <B>lead time for changes</B> (from deploys whose CI sent the commit), each graded Elite / High / Medium / Low, with a daily chart and the failed rollouts.</>],
+                            ['Delivery metrics', <>DORA metrics over 7, 14 or 30 days: deployment frequency, change failure rate, failed deployment recovery time and <B>lead time for changes</B> (from deploys whose CI sent the commit), each graded Elite / High / Medium / Low, with a daily chart and the failed rollouts.</>],
                             ['Apps → Metrics', 'CPU, memory, restarts and network per workload from Prometheus.'],
                             ['Apps → Cost', 'Monthly cost of each namespace and app from its CPU / memory requests, and the money left idle.']
                         ]} />
@@ -812,7 +826,8 @@ curl -fsS -X DELETE https://<your-kubeez>/api/hooks/preview -H "Authorization: B
                         <P>Free workspaces see every feature; the ones in the Pro plan ask to upgrade. Free includes the GitOps view and sync, Security, Certificates, DORA, Helm apps, app metrics, cost per app and Hibernate / Wake. <B>Pro and Enterprise include every feature</B> — Enterprise differs only in quantities (clusters, nodes, members).</P>
                     </Section>
 
-                    <Section id="etcd"Icon={DatabaseBackup} color="text-cyan-400" title="Cluster Snapshots"
+                    {/* ── Backups ─────────────────────────────────────── */}
+                    <Section id="etcd" Icon={DatabaseBackup} color="text-cyan-400" title="Cluster Snapshots"
                         intro="A snapshot saves the whole cluster state (apps, services, settings, secrets) so you can go back to it. Find them in the cluster's Backups tab.">
                         <Table head={['', '']} rows={[
                             ['When', <><B>Backup Now</B>, plus automatically before every upgrade and every restore. There is no daily snapshot: take one before risky changes.</>],
@@ -881,7 +896,8 @@ curl -fsS -X DELETE https://<your-kubeez>/api/hooks/preview -H "Authorization: B
                     </Section>
 
                     <Section id="config-backups" Icon={Shield} color="text-amber-400" title="KubeEZ Config Backups"
-                        intro="Settings → Config Backups saves your workspace's KubeEZ records (clusters, connections, settings) every day, encrypted, with one-click restore (Pro).">
+                        intro="Settings → Config backups (admins, Pro) saves KubeEZ's records of the clusters you added — connections and settings — every day, encrypted, with one-click restore.">
+                        <P>A backup belongs to the person who added the clusters: the page says whose clusters each one holds. It restores KubeEZ&apos;s records, not what runs in a cluster — for that, use Cluster Snapshots and Volume Backups.</P>
                     </Section>
 
                     {/* ── Operations ──────────────────────────────────── */}
@@ -923,7 +939,7 @@ curl -fsS -X DELETE https://<your-kubeez>/api/hooks/preview -H "Authorization: B
                     <Section id="compliance" Icon={ShieldCheck} color="text-emerald-400" title="Compliance & Audit"
                         intro="A live check of a cluster against CERT-In Directions 2022, the DPDP Act 2023 & Rules 2025, ISO/IEC 27001:2022 and the CIS Kubernetes Benchmark. A scan only reads, and takes 1–5 minutes.">
                         <Table head={['', 'What it gives you']} rows={[
-                            ['Controls', '30 checks: time sync, audit logs and retention, backups and restore tests, encryption, certificates, accounts and admins, SSH hardening, image vulnerabilities, OS updates, CIS benchmark, policies and more.'],
+                            ['Controls', '32 checks: time sync, audit logs and retention, backups and restore tests, encryption, certificates, accounts and admins, SSH hardening, image vulnerabilities, OS updates, CIS benchmark, policies and more.'],
                             ['Score', 'A score overall and per framework, with each finding marked Pass, Partial, Fail, To confirm or N/A, and the history of every scan.'],
                             ['Fix', 'Every finding says how to fix it; some have a one-click fix (Pro).'],
                             ['Attestations', 'What a scan cannot see (incident response plan, contacts, data location…) is confirmed by an admin, valid one year.'],
@@ -1155,11 +1171,11 @@ curl -fsS -X DELETE https://<your-kubeez>/api/hooks/preview -H "Authorization: B
                             ['AccessDenied on :30833', 'Normal: that is the S3 API. Use the Web UI on :30834.'],
                             ['Explorer does not open', 'Install it from the cluster’s Explorer tab. Behind a Gateway Agent, reinstall the agent with the same command.'],
                             ['No password reset email', 'Ask a workspace admin to reset it under Team & Roles.'],
-                            ['Deploy "Blocked by the CVE / signature policy"', 'Fix or sign the image, add the signing key (Delivery → Signing keys), or an admin deploys it anyway with a reason.'],
+                            ['Deploy "Blocked by the CVE / signature policy"', 'Fix or sign the image, add the signing key (Delivery settings → Repositories & keys), or an admin deploys it anyway with a reason.'],
                             ['423 Change freeze', 'A freeze covers this cluster. Wait for it to end, or an admin overrides it with a reason.'],
                             ['428 Needs approval', 'The action is protected: a second person approves it on Approvals, then it runs.'],
                             ['"… is turned off" / "part of the Pro plan"', 'The server turned the feature off (Platform → Server features), or the workspace plan does not include it (Plan & usage).'],
-                            ['Chat says "This chat may not deploy anything"', 'An admin allows apps for that channel under Delivery → Deploy from chat, and ChatOps is on for it (AI settings).']
+                            ['Chat says "This chat may not deploy anything"', 'An admin allows apps for that channel under Delivery settings → CI, previews & chat, and ChatOps is on for it (AI settings).']
                         ]} />
                         <Note>Still stuck? Send the error message and the last lines of the job log to your KubeEZ support contact.</Note>
                     </Section>

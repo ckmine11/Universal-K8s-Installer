@@ -14,7 +14,7 @@ import { writeFileAtomicSync } from '../utils/atomicWrite.js'
 import { SESSION_SECONDS } from '../utils/sessionTtl.js'
 import { licensedPlan } from './licensePlan.js'
 import { passwordProblem } from '../utils/passwordPolicy.js'
-import { newSubscription, effectiveSubscription } from './plans.js';
+import { newSubscription, effectiveSubscription, PLAN_LIMITS } from './plans.js';
 
 dotenv.config();
 
@@ -499,35 +499,62 @@ class AuthService {
         return n;
     }
 
+    /**
+     * The Super Admin sets a workspace's plan and limits. What is not edited stays:
+     * the trial, payments already counted, the renewal date. An Enterprise deal is
+     * recorded in `billing` { amount, cycle, currency, paymentLink, notes, renewsAt }.
+     */
     updateUserSubscription(id, plan, maxClusters, maxNodes, maxMembers, billing) {
+        const bad = (message, status = 400) => Object.assign(new Error(message), { status });
         const user = this.getUserById(id);
-        if (!user) throw new Error('User not found');
-
-        const planU = String(plan).toUpperCase();
-        // Sensible team-seat default per plan when not explicitly provided
-        const seats = (maxMembers != null && maxMembers !== '')
-            ? parseInt(maxMembers)
-            : (planU === 'ENTERPRISE' ? 9999 : planU === 'PRO' ? 5 : 1);
-
-        const sub = { plan, maxClusters, maxNodes, maxMembers: seats };
-
-        // Enterprise billing record (negotiated deal) — tracked for the superadmin
-        if (billing && (billing.amount || billing.paymentLink || billing.notes)) {
-            const cycle = billing.cycle === 'annual' ? 'annual' : 'monthly';
-            const days = cycle === 'annual' ? 365 : 30;
-            sub.billing = {
-                amount: billing.amount || '',
-                cycle,
-                currency: billing.currency || 'USD',
-                paymentLink: billing.paymentLink || '',
-                notes: billing.notes || '',
-                provisionedAt: new Date().toISOString()
-            };
-            sub.billingCycle = cycle;
-            sub.renewsAt = new Date(Date.now() + days * 24 * 60 * 60 * 1000).toISOString();
-        } else if (planU === 'PRO') {
+        if (!user) throw bad('User not found', 404);
+        const prev = user.subscription || {};
+        const before = String(prev.plan || 'FREE').toUpperCase();
+        const planU = String(plan || '').toUpperCase();
+        if (!['FREE', 'PRO', 'ENTERPRISE'].includes(planU)) throw bad('Plan must be FREE, PRO or ENTERPRISE');
+        if (before === 'MEMBER') throw bad(`${user.username} is a team member: the plan belongs to the workspace owner.`);
+        // Cashfree decides a running subscription's plan and limits: an edit here would be
+        // undone by its next check — and the customer would go on being charged
+        if (prev.cashfreeSubscriptionId && ['active', 'past_due'].includes(prev.paymentStatus) && before !== 'FREE') {
+            throw bad(`${user.username} pays for ${before} with a renewing Cashfree subscription, which sets the plan and its limits. Cancel it first (the customer under Settings → Plan, or in the Cashfree dashboard), then change the plan here.`, 409);
+        }
+        const count = (v, what, fallback) => {
+            if (v == null || v === '') return fallback;
+            const n = Number(v);
+            if (!Number.isInteger(n) || n < 1 || n > 1e6) throw bad(`${what}: a whole number from 1 (9999 = unlimited)`);
+            return n;
+        };
+        const preset = PLAN_LIMITS[planU] || { maxClusters: 9999, maxNodes: 9999, maxMembers: 9999 };
+        const limits = {
+            maxClusters: count(maxClusters, 'Clusters', preset.maxClusters),
+            maxNodes: count(maxNodes, 'Nodes', preset.maxNodes),
+            maxMembers: count(maxMembers, 'Members', preset.maxMembers),
+        };
+        // another plan starts afresh; the same plan keeps what came with it
+        const sub = planU === before ? { ...prev, plan: planU, ...limits } : { plan: planU, ...limits, ...(prev.paidOrders ? { paidOrders: prev.paidOrders } : {}) };
+        const inDays = (n) => new Date(Date.now() + n * 864e5).toISOString();
+        if (planU === 'ENTERPRISE' && billing) {
+            const amount = billing.amount === '' || billing.amount == null ? '' : Number(billing.amount);
+            if (amount !== '' && !(amount >= 0 && amount < 1e9)) throw bad('Amount: a number');
+            const link = String(billing.paymentLink || '').trim();
+            if (link && !/^https:\/\/[^\s]+$/i.test(link)) throw bad('The payment link must start with https://');
+            const notes = String(billing.notes || '').slice(0, 2000);
+            const renews = billing.renewsAt ? Date.parse(billing.renewsAt) : NaN;
+            if (billing.renewsAt && !Number.isFinite(renews)) throw bad('Renewal date: a date');
+            if (amount !== '' || link || notes) {
+                const cycle = billing.cycle === 'annual' ? 'annual' : 'monthly';
+                sub.billing = {
+                    amount, cycle, currency: ['USD', 'EUR', 'INR', 'GBP'].includes(billing.currency) ? billing.currency : 'USD',
+                    paymentLink: link, notes, provisionedAt: sub.billing?.provisionedAt || new Date().toISOString()
+                };
+                // the date given; else the one that stands, unless the cycle changed
+                const keep = sub.renewsAt && sub.billingCycle === cycle ? sub.renewsAt : null;
+                sub.billingCycle = cycle;
+                sub.renewsAt = Number.isFinite(renews) ? new Date(renews).toISOString() : keep || inDays(cycle === 'annual' ? 365 : 30);
+            } else { delete sub.billing; delete sub.billingCycle; delete sub.renewsAt; }
+        } else if (planU === 'PRO' && !sub.renewsAt && !sub.endsAt) {
             sub.billingCycle = 'monthly';
-            sub.renewsAt = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString();
+            sub.renewsAt = inDays(30);
         }
 
         user.subscription = sub;

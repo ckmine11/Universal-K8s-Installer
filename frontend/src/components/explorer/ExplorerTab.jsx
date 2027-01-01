@@ -22,14 +22,16 @@ const FEATURES = [
  */
 export default function ExplorerTab({ clusterId, installed, canInstall, level = 'view' }) {
     const navigate = useNavigate()
-    const [state, setState] = useState(installed ? 'checking' : 'absent')   // checking | ready | absent | error
-    const [error, setError] = useState(null)
+    const [state, show] = useState(installed ? 'checking' : 'absent')   // checking | ready | absent | error
+    const [error, say] = useState(null)
     const [installing, setInstalling] = useState(false)
     const [full, setFull] = useState(false)
-    const frame = useRef(null)
     const src = `${explorerBase(clusterId)}/`
 
+    const turn = useRef(0)
     const probe = async () => {
+        const t = ++turn.current
+        const setState = (v) => { if (t === turn.current) show(v) }, setError = (v) => { if (t === turn.current) say(v) }
         setState('checking'); setError(null)
         try {
             const r = await apiFetch(`${explorerBase(clusterId)}/api/health`)
@@ -45,7 +47,7 @@ export default function ExplorerTab({ clusterId, installed, canInstall, level = 
             setError(j.error || `The Explorer answered ${r.status}${who}.`); setState('error')
         } catch (e) { setError(e.message); setState('error') }
     }
-    useEffect(() => { if (installed) probe(); else setState('absent') }, [clusterId, installed])
+    useEffect(() => { if (installed) probe(); else { say(null); show('absent') } return () => { turn.current++ } }, [clusterId, installed])
 
     const install = async () => {
         setInstalling(true)
@@ -54,8 +56,16 @@ export default function ExplorerTab({ clusterId, installed, canInstall, level = 
             const j = await r.json().catch(() => ({}))
             if (!r.ok || !j.newInstallationId) throw new Error(j.error || 'Could not start the install')
             navigate(`/dashboard/${j.newInstallationId}`)
-        } catch (e) { setError(e.message); setState('error') } finally { setInstalling(false) }
+        } catch (e) { say(e.message) } finally { setInstalling(false) }   // the install page stays, with the reason
     }
+
+    // full screen: Escape leaves it (when the keyboard is not inside the Explorer)
+    useEffect(() => {
+        if (!full) return
+        const key = (e) => { if (e.key === 'Escape') setFull(false) }
+        window.addEventListener('keydown', key)
+        return () => window.removeEventListener('keydown', key)
+    }, [full])
 
     // a role with no Kubernetes access on this cluster (custom roles / cluster rules)
     if (level === 'none' && installed) {
@@ -114,7 +124,7 @@ export default function ExplorerTab({ clusterId, installed, canInstall, level = 
                     <span className="hidden sm:inline text-[10px] text-slate-500 truncate">signed in as you · {level === 'view' ? 'read-only' : level === 'edit' ? 'edit' : level === 'admin' ? 'full access' : 'no access'}</span>
                 </div>
                 <div className="flex items-center gap-1.5">
-                    <button onClick={() => { if (frame.current) frame.current.src = src; probe() }} aria-label="Reload" className="p-1.5 rounded-lg border border-white/10 text-slate-300 hover:bg-white/5"><RefreshCw className="w-3.5 h-3.5" /></button>
+                    <button onClick={probe} aria-label="Reload" className="p-1.5 rounded-lg border border-white/10 text-slate-300 hover:bg-white/5"><RefreshCw className="w-3.5 h-3.5" /></button>
                     <button onClick={() => setFull(f => !f)} aria-label={full ? 'Exit full screen' : 'Full screen'} className="p-1.5 rounded-lg border border-white/10 text-slate-300 hover:bg-white/5">
                         {full ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5" />}
                     </button>
@@ -135,8 +145,8 @@ export default function ExplorerTab({ clusterId, installed, canInstall, level = 
                 </div>
             )}
             {state === 'ready' && (
-                <iframe ref={frame} title="KubeEZ Explorer" src={src}
-                    className={full ? 'flex-1 w-full border-0' : 'w-full h-[78vh] border-0'}
+                <iframe title="KubeEZ Explorer" src={src}
+                    className={full ? 'flex-1 w-full border-0' : 'w-full h-[78vh] min-h-[420px] border-0'}
                     allow="clipboard-read; clipboard-write" />
             )}
         </div>

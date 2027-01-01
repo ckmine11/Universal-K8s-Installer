@@ -1,186 +1,145 @@
-import { useState, useEffect } from 'react'
-import { useAuth, apiFetch } from '../context/AuthContext'
-import { useToast } from '../components/ToastProvider'
+import { useEffect, useRef } from 'react'
+import { Link, useSearchParams } from 'react-router-dom'
+import { useAuth } from '../context/AuthContext'
 import TenantManager from '../components/TenantManager'
+import LoadError from '../components/ui/LoadError'
 import { PageTitle } from '../components/ui/PageHeader'
+import { useList } from '../utils/useList'
+import { clusterState } from '../utils/clusterStatus'
+import { money, day } from '../components/admin/format'
 import {
-    LayoutDashboard, Users, Server, ShieldAlert, Activity, DollarSign,
+    LayoutDashboard, Users, Server, ShieldAlert, Activity, Banknote,
     Boxes, TrendingUp, Loader2, Crown, RefreshCw, Cpu, Database,
-    AlertTriangle, CheckCircle2, ArrowUpRight, Building2, Zap
+    AlertTriangle, CheckCircle2, ArrowUpRight, Zap
 } from 'lucide-react'
 
 const SECTIONS = [
-    { key: 'overview',  label: 'Overview',   icon: LayoutDashboard },
-    { key: 'tenants',   label: 'Tenants',    icon: Users },
-    { key: 'clusters',  label: 'Clusters',   icon: Server },
-    { key: 'incidents', label: 'Incidents',  icon: ShieldAlert },
-    { key: 'system',    label: 'System',     icon: Activity },
+    { key: 'overview', label: 'Overview', icon: LayoutDashboard },
+    { key: 'tenants', label: 'Workspaces', icon: Users },
+    { key: 'clusters', label: 'Clusters', icon: Server },
+    { key: 'incidents', label: 'Incidents', icon: ShieldAlert },
+    { key: 'system', label: 'System', icon: Activity },
 ]
+const VIEWS = { overview: OverviewSection, tenants: TenantManager, clusters: ClustersSection, incidents: IncidentsSection, system: SystemSection }
 
 export default function AdminConsole() {
     const { user } = useAuth()
-    const [section, setSection] = useState('overview')
+    // the section is in the address: a reload, Back and a shared link keep it
+    const [params, setParams] = useSearchParams()
+    const section = VIEWS[params.get('section')] ? params.get('section') : 'overview'
+    const go = (key) => setParams(key === 'overview' ? {} : { section: key })
+    const View = VIEWS[section]
+    // on a phone the sections scroll sideways: keep the open one in view
+    const nav = useRef(null)
+    useEffect(() => { const n = nav.current, e = n?.querySelector('[aria-current]'); if (e) n.scrollLeft = e.offsetLeft - n.offsetLeft - 24 }, [section])
 
-    // Gate: superadmin only
     if (!user) return null
     if (user.role !== 'superadmin') {
         return (
             <div className="flex flex-col items-center justify-center min-h-[60vh] text-center">
                 <ShieldAlert className="w-12 h-12 text-red-500 mb-4" />
                 <h1 className="text-2xl font-black text-white mb-2">Access Denied</h1>
-                <p className="text-slate-400">The Super Admin Console is restricted to platform owners.</p>
+                <p className="text-slate-400">The Admin Console is for the Super Admin of this server.</p>
             </div>
         )
     }
 
     return (
         <div className="max-w-7xl mx-auto animate-in fade-in duration-300">
-            {/* Header */}
             <div className="mb-8">
                 <PageTitle icon={Crown} eyebrow="Platform" title="Admin Console"
-                    description="The whole platform — tenants, clusters, revenue and system health." />
+                    description="Every workspace on this server: people, plans, clusters, incidents and the server itself." />
             </div>
-
             <div className="flex flex-col lg:flex-row gap-6">
-                {/* Sidebar nav */}
-                <aside className="lg:w-56 shrink-0">
-                    <nav className="glass rounded-3xl border border-white/5 p-3 flex lg:flex-col gap-1 overflow-x-auto">
-                        {SECTIONS.map(s => {
-                            const Icon = s.icon
-                            const active = section === s.key
-                            return (
-                                <button
-                                    key={s.key}
-                                    onClick={() => setSection(s.key)}
-                                    className={`flex items-center gap-3 px-4 py-3 rounded-2xl text-sm font-bold transition-all whitespace-nowrap ${
-                                        active
-                                            ? 'bg-purple-600 text-white shadow-lg shadow-purple-500/20'
-                                            : 'text-slate-400 hover:bg-white/5 hover:text-white'
-                                    }`}
-                                >
-                                    <Icon className="w-4 h-4" />
-                                    {s.label}
-                                </button>
-                            )
-                        })}
+                <aside className="lg:w-56 shrink-0 min-w-0">
+                    <nav ref={nav} aria-label="Admin Console" className="glass rounded-2xl border border-white/5 p-2 flex lg:flex-col gap-1 overflow-x-auto">
+                        {SECTIONS.map(({ key, label, icon: Icon }) => (
+                            <button key={key} type="button" onClick={() => go(key)} aria-current={section === key ? 'page' : undefined}
+                                className={`flex items-center gap-3 px-4 py-2.5 rounded-xl text-sm font-bold transition-all whitespace-nowrap ${section === key ? 'bg-blue-600 text-white' : 'text-slate-400 hover:bg-white/5 hover:text-white'}`}>
+                                <Icon className="w-4 h-4" /> {label}
+                            </button>
+                        ))}
                     </nav>
                 </aside>
-
-                {/* Content */}
-                <div className="flex-1 min-w-0">
-                    {section === 'overview' && <OverviewSection onGoto={setSection} />}
-                    {section === 'tenants' && <TenantManager />}
-                    {section === 'clusters' && <ClustersSection />}
-                    {section === 'incidents' && <IncidentsSection />}
-                    {section === 'system' && <SystemSection />}
-                </div>
+                <div className="flex-1 min-w-0"><View onGoto={go} /></div>
             </div>
         </div>
     )
 }
 
+/* ─── shared ────────────────────────────────────────────────────────────── */
+const Refresh = ({ list }) => (
+    <button type="button" onClick={list.reload} disabled={list.loading} aria-label="Refresh" className="p-2.5 bg-white/5 hover:bg-white/10 border border-white/5 rounded-xl text-slate-300 disabled:opacity-60">
+        <RefreshCw className={`w-4 h-4 ${list.loading ? 'animate-spin' : ''}`} />
+    </button>
+)
+const Heading = ({ children, list }) => (
+    <div className="flex items-center justify-between gap-3"><h2 className="text-lg font-black text-slate-200">{children}</h2><Refresh list={list} /></div>
+)
+// waiting, or what went wrong with a way to try again; what was loaded before stays on the page
+function Wait({ list, what }) {
+    if (list.error) return <LoadError what={`Could not load ${what}`} error={list.error} onRetry={list.reload} busy={list.loading} />
+    if (list.data) return null
+    return <div role="status" className="flex items-center justify-center gap-3 py-20 text-sm text-slate-500"><Loader2 className="w-6 h-6 text-blue-400 animate-spin" /> Loading {what}…</div>
+}
+const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`
+
 /* ─── Overview ──────────────────────────────────────────────────────────── */
+const TONE = {
+    emerald: 'from-emerald-500/20 to-emerald-700/5 text-emerald-400 border-emerald-500/20',
+    blue: 'from-blue-500/20 to-blue-700/5 text-blue-400 border-blue-500/20',
+    purple: 'from-purple-500/20 to-purple-700/5 text-purple-400 border-purple-500/20',
+    red: 'from-red-500/20 to-red-700/5 text-red-400 border-red-500/20',
+    slate: 'from-slate-500/20 to-slate-700/5 text-slate-400 border-slate-500/20',
+}
+const STATE = { healthy: 'Working', installing: 'Installing', failed: 'Install failed', cancelled: 'Install cancelled', upgradeFailed: 'Upgrade failed', upgradeCancelled: 'Upgrade cancelled', scaleFailed: 'Adding nodes failed', scaleCancelled: 'Adding nodes cancelled' }
+
 function OverviewSection({ onGoto }) {
-    const { toast } = useToast()
-    const [stats, setStats] = useState(null)
-    const [loading, setLoading] = useState(true)
-
-    const load = async () => {
-        setLoading(true)
-        try {
-            const res = await apiFetch('/api/superadmin/stats')
-            const data = await res.json()
-            if (!res.ok) throw new Error(data.error || 'Failed to load stats')
-            setStats(data)
-        } catch (err) {
-            toast({ title: 'Error', message: err.message, type: 'error' })
-        } finally {
-            setLoading(false)
-        }
-    }
-    useEffect(() => { load() }, [])
-
-    if (loading) return <Loading label="Loading platform metrics..." />
-    if (!stats) return null
-
-    const cards = [
-        { label: 'Monthly Revenue', value: `$${stats.revenue.mrr.toLocaleString()}`, sub: `$${stats.revenue.arr.toLocaleString()} ARR`, icon: DollarSign, color: 'emerald' },
-        { label: 'Total Tenants',   value: stats.tenants.total, sub: `${stats.tenants.owners} orgs · ${stats.tenants.teamMembers} members`, icon: Users, color: 'blue' },
-        { label: 'Clusters',        value: stats.clusters.total, sub: `${stats.clusters.totalNodes} nodes total`, icon: Server, color: 'purple' },
-        { label: 'Open Incidents',  value: stats.incidents.unresolved, sub: `${stats.incidents.total} all-time`, icon: ShieldAlert, color: stats.incidents.unresolved > 0 ? 'red' : 'slate' },
+    const list = useList('/api/superadmin/stats')
+    const s = list.data
+    const cards = s && [
+        { label: 'Revenue per month', value: Object.entries(s.revenue.monthly).map(([cur, n]) => money(n, cur)).join(' + ') || '—', sub: [`${s.revenue.paying} paying`, s.revenue.pastDue && `${s.revenue.pastDue} payment failed`, s.revenue.ending && `${s.revenue.ending} cancelled, running out`, s.revenue.given && `${s.revenue.given} given by hand`].filter(Boolean).join(' · '), icon: Banknote, color: 'emerald' },
+        { label: 'Workspaces', value: s.workspaces.total, sub: [plural(s.users.total, 'person', 'people'), s.users.suspended && `${s.users.suspended} suspended`].filter(Boolean).join(' · '), icon: Users, color: 'blue', to: 'tenants' },
+        { label: 'Clusters', value: s.clusters.total, sub: plural(s.clusters.totalNodes, 'node'), icon: Server, color: 'purple', to: 'clusters' },
+        { label: 'Open incidents', value: s.incidents.unresolved, sub: `${s.incidents.total} in the last 7 days`, icon: ShieldAlert, color: s.incidents.unresolved > 0 ? 'red' : 'slate', to: 'incidents' },
     ]
-    const colorMap = {
-        emerald: 'from-emerald-500/20 to-emerald-700/5 text-emerald-400 border-emerald-500/20',
-        blue: 'from-blue-500/20 to-blue-700/5 text-blue-400 border-blue-500/20',
-        purple: 'from-purple-500/20 to-purple-700/5 text-purple-400 border-purple-500/20',
-        red: 'from-red-500/20 to-red-700/5 text-red-400 border-red-500/20',
-        slate: 'from-slate-500/20 to-slate-700/5 text-slate-400 border-slate-500/20',
-    }
-
     return (
-        <div className="space-y-6 animate-in fade-in duration-300">
-            <div className="flex items-center justify-between">
-                <h2 className="text-lg font-black uppercase tracking-wider text-slate-200">Platform Overview</h2>
-                <button onClick={load} className="p-2.5 bg-white/5 hover:bg-white/10 border border-white/5 rounded-xl transition-all active:scale-95 text-slate-300">
-                    <RefreshCw className="w-4 h-4" />
-                </button>
-            </div>
-
-            {/* Metric cards */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
-                {cards.map(c => {
-                    const Icon = c.icon
-                    return (
-                        <div key={c.label} className={`glass rounded-3xl p-6 border bg-gradient-to-br ${colorMap[c.color]}`}>
-                            <div className="flex items-center justify-between mb-4">
-                                <span className="text-[10px] font-black uppercase text-slate-400 tracking-wider">{c.label}</span>
-                                <Icon className="w-4 h-4" />
-                            </div>
-                            <h3 className="text-3xl font-black text-white">{c.value}</h3>
-                            <p className="text-[11px] text-slate-500 mt-1">{c.sub}</p>
-                        </div>
-                    )
-                })}
-            </div>
-
-            {/* Plan distribution + revenue breakdown */}
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-                <div className="glass rounded-3xl p-6 border border-white/5">
-                    <div className="flex items-center gap-2 mb-5">
-                        <Boxes className="w-4 h-4 text-blue-400" />
-                        <h3 className="text-sm font-black uppercase tracking-wider text-slate-200">Plan Distribution</h3>
-                    </div>
-                    <PlanBar label={stats.trials ? `Free (${stats.trials} in Pro trial)` : 'Free'} count={stats.plans.FREE} total={stats.tenants.owners} color="bg-slate-500" />
-                    <PlanBar label="Pro" count={stats.plans.PRO} total={stats.tenants.owners} color="bg-blue-500" />
-                    <PlanBar label="Enterprise" count={stats.plans.ENTERPRISE} total={stats.tenants.owners} color="bg-purple-500" />
+        <div className="space-y-6">
+            <Heading list={list}>Platform overview</Heading>
+            <Wait list={list} what="the platform numbers" />
+            {s && <>
+                <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+                    {cards.map(({ label, value, sub, icon: Icon, color, to }) => {
+                        const body = <>
+                            <span className="flex items-center justify-between mb-3"><span className="text-[11px] font-bold text-slate-400">{label}</span><Icon className="w-4 h-4" /></span>
+                            <span className="block text-2xl font-black text-white break-words">{value}</span>
+                            <span className="block text-[11px] text-slate-400 mt-1">{sub}</span>
+                        </>
+                        const cls = `glass rounded-2xl p-5 border bg-gradient-to-br text-left ${TONE[color]}`
+                        return to ? <button key={label} type="button" onClick={() => onGoto(to)} className={`${cls} hover:border-white/25 transition-colors`}>{body}</button> : <div key={label} className={cls}>{body}</div>
+                    })}
                 </div>
+                <p className="text-[11px] text-slate-500">Revenue: Cashfree plans at their list price (promo codes are not taken off) and Enterprise deals as recorded, each in its own currency. Trials, cancelled plans and plans given by hand are not counted.</p>
 
-                <div className="glass rounded-3xl p-6 border border-white/5">
-                    <div className="flex items-center gap-2 mb-5">
-                        <TrendingUp className="w-4 h-4 text-emerald-400" />
-                        <h3 className="text-sm font-black uppercase tracking-wider text-slate-200">Cluster Status</h3>
+                <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+                    <div className="glass rounded-2xl p-6 border border-white/5">
+                        <h3 className="flex items-center gap-2 mb-5 text-sm font-black text-slate-200"><Boxes className="w-4 h-4 text-blue-400" /> Plans</h3>
+                        <PlanBar label={s.trials ? `Free (${s.trials} in Pro trial)` : 'Free'} count={s.plans.FREE} total={s.workspaces.total} color="bg-slate-500" />
+                        <PlanBar label="Pro" count={s.plans.PRO} total={s.workspaces.total} color="bg-blue-500" />
+                        <PlanBar label="Enterprise" count={s.plans.ENTERPRISE} total={s.workspaces.total} color="bg-purple-500" />
                     </div>
-                    {Object.keys(stats.clusters.byStatus).length === 0 ? (
-                        <p className="text-sm text-slate-500">No clusters deployed yet.</p>
-                    ) : (
-                        <div className="space-y-2">
-                            {Object.entries(stats.clusters.byStatus).map(([status, count]) => (
-                                <div key={status} className="flex items-center justify-between py-2 border-b border-white/5 last:border-0">
-                                    <span className="text-sm text-slate-300 capitalize">{status}</span>
-                                    <span className="text-sm font-black text-white">{count}</span>
-                                </div>
-                            ))}
-                        </div>
-                    )}
+                    <div className="glass rounded-2xl p-6 border border-white/5">
+                        <h3 className="flex items-center gap-2 mb-5 text-sm font-black text-slate-200"><TrendingUp className="w-4 h-4 text-emerald-400" /> Clusters by saved status</h3>
+                        {Object.keys(s.clusters.byStatus).length === 0 ? <p className="text-sm text-slate-500">No clusters yet.</p>
+                            : Object.entries(s.clusters.byStatus).map(([status, count]) => <Row key={status} label={<span className="capitalize">{status}</span>} value={count} />)}
+                    </div>
                 </div>
-            </div>
-
-            {/* Quick actions */}
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                <QuickAction icon={Users} label="Manage Tenants" onClick={() => onGoto('tenants')} />
-                <QuickAction icon={Server} label="View All Clusters" onClick={() => onGoto('clusters')} />
-                <QuickAction icon={Activity} label="System Health" onClick={() => onGoto('system')} />
-            </div>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                    <QuickAction icon={Users} label="Manage workspaces" onClick={() => onGoto('tenants')} />
+                    <QuickAction icon={Server} label="All clusters" onClick={() => onGoto('clusters')} />
+                    <QuickAction icon={Activity} label="Server health" onClick={() => onGoto('system')} />
+                </div>
+            </>}
         </div>
     )
 }
@@ -193,234 +152,130 @@ function PlanBar({ label, count, total, color }) {
                 <span className="text-xs font-bold text-slate-300">{label}</span>
                 <span className="text-xs font-black text-white">{count} <span className="text-slate-500 font-normal">({pct}%)</span></span>
             </div>
-            <div className="h-2 bg-white/5 rounded-full overflow-hidden">
-                <div className={`h-full ${color} rounded-full transition-all`} style={{ width: `${pct}%` }} />
-            </div>
+            <div className="h-2 bg-white/5 rounded-full overflow-hidden"><div className={`h-full ${color} rounded-full`} style={{ width: `${pct}%` }} /></div>
         </div>
     )
 }
 
 function QuickAction({ icon: Icon, label, onClick }) {
     return (
-        <button onClick={onClick} className="glass rounded-2xl p-5 border border-white/5 hover:border-white/20 transition-all flex items-center justify-between group">
-            <span className="flex items-center gap-3 text-sm font-bold text-slate-200">
-                <Icon className="w-4 h-4 text-purple-400" />
-                {label}
-            </span>
+        <button type="button" onClick={onClick} className="glass rounded-2xl p-5 border border-white/5 hover:border-white/20 transition-all flex items-center justify-between group">
+            <span className="flex items-center gap-3 text-sm font-bold text-slate-200"><Icon className="w-4 h-4 text-blue-400" /> {label}</span>
             <ArrowUpRight className="w-4 h-4 text-slate-500 group-hover:text-white transition-colors" />
         </button>
     )
 }
 
 /* ─── Clusters ──────────────────────────────────────────────────────────── */
+const PLAN_INK = { ENTERPRISE: 'text-purple-300', PRO: 'text-blue-300', TRIAL: 'text-emerald-300' }
+
 function ClustersSection() {
-    const { toast } = useToast()
-    const [clusters, setClusters] = useState([])
-    const [loading, setLoading] = useState(true)
-
-    const load = async () => {
-        setLoading(true)
-        try {
-            const res = await apiFetch('/api/superadmin/clusters')
-            const data = await res.json()
-            if (!res.ok) throw new Error(data.error || 'Failed to load clusters')
-            setClusters(Array.isArray(data) ? data : [])
-        } catch (err) {
-            toast({ title: 'Error', message: err.message, type: 'error' })
-        } finally {
-            setLoading(false)
-        }
-    }
-    useEffect(() => { load() }, [])
-
-    if (loading) return <Loading label="Loading all clusters..." />
-
-    const statusColor = (s) => {
-        if (s === 'healthy' || s === 'completed') return 'bg-emerald-500/10 text-emerald-400 border-emerald-500/20'
-        if (s === 'failed') return 'bg-red-500/10 text-red-400 border-red-500/20'
-        if (s === 'cancelled') return 'bg-amber-500/10 text-amber-400 border-amber-500/20'
-        return 'bg-slate-500/10 text-slate-400 border-slate-500/20'
-    }
-
+    const list = useList('/api/superadmin/clusters')
+    const clusters = list.data || []
+    const chip = (st) => st === 'healthy' ? 'bg-emerald-500/10 text-emerald-300 border-emerald-500/20' : st === 'failed' ? 'bg-red-500/10 text-red-300 border-red-500/20'
+        : st === 'installing' ? 'bg-blue-500/10 text-blue-200 border-blue-500/20' : 'bg-amber-500/10 text-amber-200 border-amber-500/20'
     return (
-        <div className="glass rounded-3xl border border-white/5 overflow-hidden animate-in fade-in duration-300">
-            <div className="p-6 border-b border-white/5 flex items-center justify-between">
-                <h3 className="text-lg font-black uppercase tracking-wider text-slate-200">All Clusters ({clusters.length})</h3>
-                <button onClick={load} className="p-2.5 bg-white/5 hover:bg-white/10 border border-white/5 rounded-xl text-slate-300"><RefreshCw className="w-4 h-4" /></button>
-            </div>
-            {clusters.length === 0 ? (
-                <div className="p-12 text-center text-slate-500">No clusters deployed across any tenant yet.</div>
-            ) : (
-                <div className="overflow-x-auto">
+        <div className="space-y-4">
+            <Heading list={list}>All clusters{list.data ? ` (${clusters.length})` : ''}</Heading>
+            <Wait list={list} what="the clusters" />
+            {list.data && clusters.length === 0 && <div className="glass rounded-2xl border border-white/5 p-12 text-center text-sm text-slate-500">No workspace has a cluster yet.</div>}
+            {clusters.length > 0 && (
+                <div className="glass rounded-2xl border border-white/5 overflow-x-auto">
                     <table className="w-full text-left text-sm text-slate-300">
-                        <thead className="bg-black/20 text-slate-500 border-b border-white/5 text-[10px] font-black uppercase tracking-widest">
-                            <tr>
-                                <th className="px-6 py-4">Cluster</th>
-                                <th className="px-6 py-4">Owner</th>
-                                <th className="px-6 py-4">Plan</th>
-                                <th className="px-6 py-4">Version</th>
-                                <th className="px-6 py-4">Nodes</th>
-                                <th className="px-6 py-4">Status</th>
-                            </tr>
+                        <thead className="bg-black/20 text-slate-400 border-b border-white/5 text-[11px]">
+                            <tr>{['Cluster', 'Workspace', 'Plan', 'Version', 'Nodes', 'Status'].map(h => <th key={h} className="px-4 py-3 font-bold">{h}</th>)}</tr>
                         </thead>
                         <tbody className="divide-y divide-white/5">
-                            {clusters.map(c => (
-                                <tr key={c.id} className="hover:bg-white/[0.02] transition-colors">
-                                    <td className="px-6 py-4 font-bold text-white">{c.clusterName || c.id}</td>
-                                    <td className="px-6 py-4">
-                                        <div className="text-slate-200">{c.ownerName}</div>
-                                        <div className="text-[10px] text-slate-500">{c.ownerEmail}</div>
-                                    </td>
-                                    <td className="px-6 py-4">
-                                        <span className={`text-[10px] font-black ${c.ownerPlan === 'ENTERPRISE' ? 'text-purple-400' : c.ownerPlan === 'PRO' ? 'text-blue-400' : 'text-slate-400'}`}>{c.ownerPlan}</span>
-                                    </td>
-                                    <td className="px-6 py-4 font-mono text-xs text-slate-400">{c.k8sVersion || '—'}</td>
-                                    <td className="px-6 py-4 font-mono">{c.nodeCount}</td>
-                                    <td className="px-6 py-4">
-                                        <span className={`inline-flex items-center px-2.5 py-1 rounded-full text-[10px] font-bold uppercase tracking-wider border ${statusColor(c.status)}`}>{c.status}</span>
-                                    </td>
-                                </tr>
-                            ))}
+                            {clusters.map(c => {
+                                const st = clusterState(c)
+                                return (
+                                    <tr key={c.id}>
+                                        <td className="px-4 py-3 whitespace-nowrap"><span className="font-bold text-white">{c.clusterName || c.id}</span><span className="block text-[11px] text-slate-500">{c.imported ? 'connected' : 'made with KubeEZ'}{day(c.createdAt) && ` · ${day(c.createdAt)}`}</span></td>
+                                        <td className="px-4 py-3">{c.ownerName ? <><span className="text-slate-200">{c.ownerName}</span><span className="block text-[11px] text-slate-500">{c.ownerEmail}</span></> : <span className="text-amber-200" title="The account that owned it was deleted">no account</span>}</td>
+                                        <td className={`px-4 py-3 text-[11px] font-black ${PLAN_INK[c.ownerPlan] || 'text-slate-400'}`}>{c.ownerPlan || '—'}</td>
+                                        <td className="px-4 py-3 font-mono text-xs text-slate-400">{c.k8sVersion || '—'}</td>
+                                        <td className="px-4 py-3 font-mono">{c.nodeCount}</td>
+                                        <td className="px-4 py-3"><span className={`inline-flex px-2 py-0.5 rounded-full text-[11px] font-bold border whitespace-nowrap ${chip(st)}`}>{STATE[st] || c.status}</span></td>
+                                    </tr>
+                                )
+                            })}
                         </tbody>
                     </table>
                 </div>
             )}
+            {clusters.length > 0 && <p className="text-[11px] text-slate-500">The status is that of the last job on the cluster. Problems found since are under Incidents.</p>}
         </div>
     )
 }
 
 /* ─── Incidents ─────────────────────────────────────────────────────────── */
 function IncidentsSection() {
-    const { toast } = useToast()
-    const [incidents, setIncidents] = useState([])
-    const [loading, setLoading] = useState(true)
-
-    const load = async () => {
-        setLoading(true)
-        try {
-            const res = await apiFetch('/api/incidents')
-            const data = await res.json()
-            if (!res.ok) throw new Error(data.error || 'Failed to load incidents')
-            setIncidents(Array.isArray(data) ? data : (data.incidents || []))
-        } catch (err) {
-            toast({ title: 'Error', message: err.message, type: 'error' })
-        } finally {
-            setLoading(false)
-        }
-    }
-    useEffect(() => { load() }, [])
-
-    if (loading) return <Loading label="Loading incidents..." />
-
+    const list = useList('/api/superadmin/incidents')
+    const d = list.data
     return (
-        <div className="glass rounded-3xl border border-white/5 overflow-hidden animate-in fade-in duration-300">
-            <div className="p-6 border-b border-white/5 flex items-center justify-between">
-                <h3 className="text-lg font-black uppercase tracking-wider text-slate-200">Platform Incidents ({incidents.length})</h3>
-                <button onClick={load} className="p-2.5 bg-white/5 hover:bg-white/10 border border-white/5 rounded-xl text-slate-300"><RefreshCw className="w-4 h-4" /></button>
-            </div>
-            {incidents.length === 0 ? (
-                <div className="p-12 text-center text-slate-500 flex flex-col items-center gap-3">
-                    <CheckCircle2 className="w-10 h-10 text-emerald-500" />
-                    No incidents — everything is healthy.
-                </div>
-            ) : (
-                <div className="divide-y divide-white/5">
-                    {incidents.slice(0, 50).map((inc, i) => (
-                        <div key={inc.id || i} className="p-5 flex items-start gap-4 hover:bg-white/[0.02]">
-                            <div className={`mt-0.5 ${inc.resolved ? 'text-emerald-500' : 'text-red-500'}`}>
-                                {inc.resolved ? <CheckCircle2 className="w-5 h-5" /> : <AlertTriangle className="w-5 h-5" />}
-                            </div>
-                            <div className="flex-1 min-w-0">
-                                <div className="flex items-center gap-2 flex-wrap">
-                                    <span className="font-bold text-white text-sm">{inc.title || inc.type || 'Incident'}</span>
-                                    {inc.severity && <span className="text-[10px] font-black uppercase text-amber-400">{inc.severity}</span>}
-                                </div>
-                                <p className="text-xs text-slate-400 mt-0.5">{inc.message || inc.description}</p>
-                                <p className="text-[10px] text-slate-600 mt-1">
-                                    {inc.clusterName && <span className="mr-2">Cluster: {inc.clusterName}</span>}
-                                    {inc.timestamp && new Date(inc.timestamp).toLocaleString()}
-                                </p>
-                            </div>
-                            <span className={`shrink-0 text-[10px] font-bold uppercase px-2 py-1 rounded-full border ${inc.resolved ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/20' : 'bg-red-500/10 text-red-400 border-red-500/20'}`}>
-                                {inc.resolved ? 'Resolved' : 'Open'}
-                            </span>
-                        </div>
-                    ))}
-                </div>
+        <div className="space-y-4">
+            <Heading list={list}>Incidents{d ? ` (${d.open} open)` : ''}</Heading>
+            <Wait list={list} what="the incidents" />
+            {d && d.total === 0 && (
+                <div className="glass rounded-2xl border border-white/5 p-12 text-sm text-slate-400 flex flex-col items-center gap-3"><CheckCircle2 className="w-9 h-9 text-emerald-500" /> No incident on any cluster in the last 7 days.</div>
             )}
+            {d?.total > 0 && (
+                <ul className="glass rounded-2xl border border-white/5 divide-y divide-white/5">
+                    {d.incidents.map(i => (
+                        <li key={i.id} className="p-4 flex items-start gap-3">
+                            {i.open ? <AlertTriangle className={`w-5 h-5 mt-0.5 shrink-0 ${i.severity === 'critical' ? 'text-red-400' : 'text-amber-400'}`} /> : <CheckCircle2 className="w-5 h-5 mt-0.5 shrink-0 text-emerald-500" />}
+                            <div className="flex-1 min-w-0">
+                                <p className="text-sm"><span className="font-bold text-white">{i.title}</span> <span className="text-slate-400 break-all">{i.namespace ? `${i.namespace}/` : ''}{i.target}</span></p>
+                                {i.message && <p className="text-xs text-slate-400 mt-0.5 break-words">{i.message}</p>}
+                                <p className="text-[11px] text-slate-500 mt-1">{[i.clusterName, i.workspace && `workspace of ${i.workspace}`, i.timestamp && new Date(i.timestamp).toLocaleString(), i.count > 1 && `seen ${i.count} times`].filter(Boolean).join(' · ')}</p>
+                            </div>
+                            <span className={`shrink-0 text-[11px] font-bold px-2 py-0.5 rounded-full border ${i.open ? 'bg-red-500/10 text-red-300 border-red-500/20' : 'bg-emerald-500/10 text-emerald-300 border-emerald-500/20'}`}>{i.open ? 'Open' : 'Closed'}</span>
+                        </li>
+                    ))}
+                </ul>
+            )}
+            {d && d.total > d.incidents.length && <p className="text-[11px] text-slate-500">The first {d.incidents.length} of {d.total}, open ones first.</p>}
         </div>
     )
 }
 
 /* ─── System ────────────────────────────────────────────────────────────── */
 function SystemSection() {
-    const { toast } = useToast()
-    const [health, setHealth] = useState(null)
-    const [loading, setLoading] = useState(true)
-
-    const load = async () => {
-        setLoading(true)
-        try {
-            const res = await apiFetch('/api/health/detailed')
-            const data = await res.json()
-            if (!res.ok) throw new Error(data.error || 'Failed to load system health')
-            setHealth(data)
-        } catch (err) {
-            toast({ title: 'Error', message: err.message, type: 'error' })
-        } finally {
-            setLoading(false)
-        }
-    }
-    useEffect(() => { load() }, [])
-
-    if (loading) return <Loading label="Reading server metrics..." />
-    if (!health) return null
-
+    const list = useList('/api/health/detailed')
+    const h = list.data
+    const Card = ({ icon: Icon, title, rows }) => (
+        <div className="glass rounded-2xl p-6 border border-white/5">
+            <h3 className="flex items-center gap-2 mb-4 text-sm font-black text-slate-200"><Icon className="w-4 h-4 text-blue-400" /> {title}</h3>
+            {rows.map(([label, value]) => <Row key={label} label={label} value={value} />)}
+        </div>
+    )
     return (
-        <div className="space-y-6 animate-in fade-in duration-300">
-            <div className="flex items-center justify-between">
-                <h2 className="text-lg font-black uppercase tracking-wider text-slate-200">System Health</h2>
-                <button onClick={load} className="p-2.5 bg-white/5 hover:bg-white/10 border border-white/5 rounded-xl text-slate-300"><RefreshCw className="w-4 h-4" /></button>
-            </div>
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                <div className="glass rounded-3xl p-6 border border-white/5">
-                    <div className="flex items-center gap-2 mb-5"><Cpu className="w-4 h-4 text-blue-400" /><h3 className="text-sm font-black uppercase tracking-wider text-slate-200">Compute</h3></div>
-                    <Row label="CPU Cores" value={health.cpu?.cores} />
-                    <Row label="CPU Model" value={health.cpu?.model} />
-                    <Row label="Load Avg" value={health.cpu?.loadAverage?.map(n => n.toFixed(2)).join(' · ')} />
-                    <Row label="Uptime" value={health.uptime?.formatted} />
+        <div className="space-y-6">
+            <Heading list={list}>Server health</Heading>
+            <Wait list={list} what="the server numbers" />
+            {h && <>
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+                    <Card icon={Cpu} title="Server" rows={[
+                        ['CPU cores', h.cpu?.cores], ['CPU model', h.cpu?.model],
+                        ['Load (1, 5, 15 min)', h.cpu?.loadAverage?.map(n => n.toFixed(2)).join(' · ')],
+                        ['Memory in use', h.memory?.system && `${h.memory.system.used} of ${h.memory.system.total} (${h.memory.system.usedPercentage})`]
+                    ]} />
+                    <Card icon={Database} title="KubeEZ process" rows={[
+                        ['Running for', h.uptime?.formatted], ['Memory (RSS)', h.memory?.process?.rss],
+                        ['Heap', h.memory?.process && `${h.memory.process.heapUsed} of ${h.memory.process.heapTotal}`], ['Node.js', h.process?.version]
+                    ]} />
                 </div>
-                <div className="glass rounded-3xl p-6 border border-white/5">
-                    <div className="flex items-center gap-2 mb-5"><Database className="w-4 h-4 text-purple-400" /><h3 className="text-sm font-black uppercase tracking-wider text-slate-200">Memory</h3></div>
-                    <Row label="Heap Used" value={health.memory?.process?.heapUsed} />
-                    <Row label="Heap Total" value={health.memory?.process?.heapTotal} />
-                    <Row label="Heap %" value={health.memory?.process?.heapUsedPercentage} />
-                    <Row label="RSS" value={health.memory?.process?.rss} />
-                </div>
-            </div>
-            <div className="glass rounded-2xl p-5 border border-white/5 text-xs text-slate-500 flex items-center gap-2">
-                <Zap className="w-4 h-4 text-emerald-400" />
-                For config backups, go to <span className="text-slate-300 font-bold">Settings → Config Backups</span>.
-            </div>
+                <p className="glass rounded-2xl p-4 border border-white/5 text-xs text-slate-400"><Zap className="inline w-4 h-4 mr-1.5 text-emerald-400" />Copies of KubeEZ&apos;s own records are under <Link to="/settings?tab=backups" className="text-blue-300 hover:underline">Settings → Config backups</Link>; which features this server offers under <Link to="/features" className="text-blue-300 hover:underline">Server features</Link>.</p>
+            </>}
         </div>
     )
 }
 
 function Row({ label, value }) {
     return (
-        <div className="flex items-center justify-between py-2.5 border-b border-white/5 last:border-0">
+        <div className="flex items-center justify-between gap-4 py-2.5 border-b border-white/5 last:border-0">
             <span className="text-xs text-slate-400">{label}</span>
-            <span className="text-xs font-bold text-slate-200 text-right max-w-[60%] truncate">{value ?? '—'}</span>
-        </div>
-    )
-}
-
-/* ─── shared ────────────────────────────────────────────────────────────── */
-function Loading({ label }) {
-    return (
-        <div className="flex flex-col items-center justify-center py-20 gap-4">
-            <Loader2 className="w-8 h-8 text-purple-500 animate-spin" />
-            <p className="text-xs tracking-widest text-slate-500 uppercase font-black">{label}</p>
+            <span className="text-xs font-bold text-slate-200 text-right min-w-0 break-words">{value ?? '—'}</span>
         </div>
     )
 }

@@ -1,4 +1,5 @@
 import { explorerApi, basePath } from './explorerProxy.js'
+import { accessOn, nsMatches } from './accessControl.js'
 
 // KubeEZ's own screens built from the KubeEZ Explorer's (Radar's) analysis:
 // the upgrade safety check and the cluster health score.
@@ -61,8 +62,19 @@ export function summarizeAudit(a, clusterId) {
 export async function upgradeReadiness(cluster, user, targetVersion) {
     const minor = minorOf(targetVersion)
     if (!/^\d{1,2}\.\d{1,3}$/.test(minor)) throw Object.assign(new Error('Invalid target version'), { status: 400 })
-    const r = await explorerApi(cluster, user, `/api/upgrade-readiness?target=${minor}`, { timeoutMs: 90000 })
-    return correctVersionPath(summarizeReadiness(r, cluster.id), cluster.k8sVersion, minor)
+    // an upgrade concerns the whole cluster: a member limited to some namespaces
+    // gets the whole verdict (a partial look would miss blockers), not the names
+    const a = accessOn(user, cluster)
+    const r = await explorerApi(cluster, user, `/api/upgrade-readiness?target=${minor}`, { timeoutMs: 90000, whole: a.permissions.has('cluster:view') && a.kube !== 'none' })
+    const s = correctVersionPath(summarizeReadiness(r, cluster.id), cluster.k8sVersion, minor)
+    return a.namespaces?.length ? hideOutside(s, a.namespaces) : s
+}
+
+/** Findings about resources outside these namespaces keep their check, not their names. */
+export function hideOutside(s, namespaces) {
+    const hide = (f) => !f.resource || (f.resource.namespace && nsMatches(namespaces, f.resource.namespace)) ? f
+        : { check: f.check, level: f.level, title: `${f.check} — a resource outside your namespaces`, impact: null, remediation: 'Ask a workspace admin: they can see and fix it.', resource: null }
+    return { ...s, blockers: s.blockers.map(hide), warnings: s.warnings.map(hide), openChecks: s.openChecks.map(({ id, title, status }) => ({ id, title, status })) }
 }
 
 /**
@@ -87,7 +99,8 @@ const lastHealth = new Map()   // clusterId → { at, value } (Today's focus rea
 export async function clusterHealth(cluster, user) {
     const a = await explorerApi(cluster, user, '/api/audit', { timeoutMs: 60000 })
     const value = summarizeAudit(a, cluster.id)
-    lastHealth.set(cluster.id, { at: Date.now(), value })
+    // a member limited to some namespaces scored only those: not the cluster's number
+    if (!accessOn(user, cluster).namespaces?.length) lastHealth.set(cluster.id, { at: Date.now(), value })
     return value
 }
 export const lastClusterHealth = (clusterId) => lastHealth.get(clusterId) || null

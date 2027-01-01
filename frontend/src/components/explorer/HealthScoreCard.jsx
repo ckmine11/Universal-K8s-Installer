@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import { apiFetch } from '../../context/AuthContext'
 import { Activity, Loader2, ExternalLink, Compass, RefreshCw } from 'lucide-react'
 
@@ -9,13 +9,16 @@ export default function HealthScoreCard({ clusterId, installed, onOpenExplorer }
     const [data, setData] = useState(null)
     const [loading, setLoading] = useState(false)
 
+    const turn = useRef(0)
     const load = () => {
+        const t = ++turn.current   // another cluster was opened meanwhile: this answer is not its
         setLoading(true)
         apiFetch(`/api/clusters/${clusterId}/explorer-insights/health`)
-            .then(r => r.json()).then(setData).catch(e => setData({ installed: true, error: e.message }))
-            .finally(() => setLoading(false))
+            .then(async r => { const j = await r.json().catch(() => ({})); return r.ok || j.error ? j : { error: `the server answered ${r.status}` } })
+            .catch(e => ({ error: e.message }))
+            .then(d => { if (t === turn.current) { setData(d); setLoading(false) } })
     }
-    useEffect(() => { if (installed) load() }, [clusterId, installed])
+    useEffect(() => { setData(null); if (installed) load(); return () => { turn.current++ } }, [clusterId, installed])
 
     // the cluster record says installed, but the Explorer does not answer (removed, not running yet)
     if (!installed || data?.installed === false) return (

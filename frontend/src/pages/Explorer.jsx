@@ -1,6 +1,7 @@
-import { useState, useEffect } from 'react'
+import { useEffect } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
-import { apiFetch } from '../context/AuthContext'
+import { useList } from '../utils/useList'
+import LoadError from '../components/ui/LoadError'
 import PageHeader from '../components/ui/PageHeader'
 import { Compass, Loader2, Server, ChevronRight, Rocket } from 'lucide-react'
 
@@ -10,21 +11,13 @@ const explorerLink = (id) => `/cluster/${id}?tab=explorer`
 
 export default function Explorer() {
     const navigate = useNavigate()
-    const [clusters, setClusters] = useState(null)
+    const list = useList('/api/clusters/list')
+    const clusters = Array.isArray(list.data) ? list.data : list.data ? [] : null
+    const only = clusters?.length === 1 && clusters[0].addons?.explorer ? clusters[0].id : null
+    useEffect(() => { if (only) navigate(explorerLink(only), { replace: true }) }, [only, navigate])
 
-    useEffect(() => {
-        apiFetch('/api/clusters/list')
-            .then(r => r.ok ? r.json() : [])
-            .then(data => {
-                const list = Array.isArray(data) ? data : []
-                const withExplorer = list.filter(c => c.addons?.explorer)
-                if (withExplorer.length === 1 && list.length === 1) return navigate(explorerLink(withExplorer[0].id), { replace: true })
-                setClusters(list)
-            })
-            .catch(() => setClusters([]))
-    }, [navigate])
-
-    if (!clusters) return <div className="flex justify-center py-24"><Loader2 className="w-6 h-6 animate-spin text-slate-500" /></div>
+    if (!clusters && list.error) return <div className="max-w-5xl mx-auto py-10"><LoadError what="Could not load your clusters" error={list.error} onRetry={list.reload} busy={list.loading} /></div>
+    if (!clusters || only) return <div role="status" aria-label="Loading" className="flex justify-center py-24"><Loader2 className="w-6 h-6 animate-spin text-slate-500" /></div>
 
     // clusters with the Explorer first
     const sorted = [...clusters].sort((a, b) => (b.addons?.explorer ? 1 : 0) - (a.addons?.explorer ? 1 : 0))

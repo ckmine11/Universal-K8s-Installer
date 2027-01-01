@@ -8,6 +8,7 @@ import { authService } from './authService.js'
 import { canAccessResource } from '../utils/access.js'
 import { canSeeCluster, kubeLevelOn, accessOn } from './accessControl.js'
 import { ensureFresh } from './namespaceAccess.js'
+import { auditLog } from './auditLog.js'
 
 /**
  * KubeEZ Explorer (Radar, Apache-2.0) behind KubeEZ.
@@ -132,12 +133,52 @@ export function cspFor(html) {
 }
 
 // namespace-limited members: make sure their RoleBindings exist before the
-// Explorer acts for them (a failed sync must not open more than allowed)
+// Explorer acts for them. When that cannot be checked nothing is opened: the
+// cluster may still hold bindings from before their access was reduced.
 async function scopeFor(user, cluster) {
     const a = accessOn(user, cluster)
     if (!a.namespaces?.length) return false
-    await ensureFresh(cluster.id).catch(e => console.warn(`[access] ${cluster.clusterName}: ${e.message}`))
+    try { await ensureFresh(cluster.id) } catch (e) {
+        console.warn(`[access] ${cluster.clusterName}: ${e.message}`)
+        throw Object.assign(new Error('Your access is limited to some namespaces, and KubeEZ could not check it on the cluster just now. Try again in a moment.'), { status: 503, code: 'SCOPE_UNCHECKED' })
+    }
     return true
+}
+
+// ── Audit trail ──
+// The Explorer is mounted before KubeEZ's own audit middleware (requests are
+// streamed), so its changes are recorded here: every change, and every shell
+// opened in a pod or node. Never the query or the body (they may hold secrets).
+const NOT_A_CHANGE = /\/version-check(\/|$)|\/preview$/
+const SHELL = /\/(exec|shell|terminal|debug)(\/|$)/i
+const innerPath = (url) => String(url || '').split('?')[0].replace(EXPLORER_PATH, '') || '/'
+function audit(req, user, cluster, { action, ok, status }) {
+    const path = innerPath(req.originalUrl || req.url)
+    auditLog.record({
+        orgId: cluster.orgId || user.orgId || null, actor: user, ip: req.ip || req.socket?.remoteAddress || null, action,
+        target: { clusterId: cluster.id, clusterName: cluster.clusterName }, ok, status, detail: action === 'explorer.shell' ? path : `${req.method} ${path}`
+    })
+}
+
+// Long connections (a pod shell, a log or event stream) end when the member's
+// access does: suspended, signed out, role or namespaces changed.
+export const accessCheck = { ms: 60 * 1000 }
+function whileAllowed(token, cluster, end) {
+    const shape = (u, c) => JSON.stringify([kubeLevelOn(u, c), accessOn(u, c).namespaces])
+    let first = null
+    const timer = setInterval(async () => {
+        try {
+            const user = authService.verifyToken(token)
+            if (!user) return end()
+            const now = shape(user, await findCluster(user, cluster.id))
+            if (first === null) first = now
+            if (now !== first) end()
+        } catch (e) { if (e.status) end() }
+    }, accessCheck.ms)
+    timer.unref?.()
+    const user = authService.verifyToken(token)
+    if (user) first = shape(user, cluster)
+    return () => clearInterval(timer)
 }
 
 async function findCluster(user, clusterId) {
@@ -233,14 +274,21 @@ export async function explorerHttp(req, res) {
         cluster = await findCluster(req.user, id)
     } catch (e) { return sendError(res, e.status || 500, e.message) }
 
-    let stream
+    const change = !['GET', 'HEAD', 'OPTIONS'].includes(req.method)
+    if (change && !NOT_A_CHANGE.test(innerPath(req.originalUrl))) {
+        res.on('close', () => audit(req, req.user, cluster, { action: 'explorer.change', ok: res.writableFinished && res.statusCode < 400, status: res.headersSent ? res.statusCode : null }))
+    }
+
+    let stream, scoped
     try {
+        scoped = await scopeFor(req.user, cluster)
         stream = await openUpstream(cluster)
     } catch (e) {
         return sendError(res, e.status || 503, e.status ? e.message : `Could not reach the KubeEZ Explorer: ${e.message}`, e.code)
     }
+    // the browser left while the tunnel was opening: nobody to answer
+    if (req.socket?.destroyed) { stream.on('error', () => { }); stream.destroy(); return }
 
-    const scoped = await scopeFor(req.user, cluster)
     const headers = upstreamHeaders(req.headers, req.user, { proto: req.protocol, level: kubeLevelOn(req.user, cluster), scoped })
     // Pages come back uncompressed so their inline scripts can be hashed for the CSP
     const wantsPage = String(req.headers.accept || '').includes('text/html')
@@ -248,7 +296,18 @@ export async function explorerHttp(req, res) {
     headers.connection = 'close'
 
     const up = http.request({ method: req.method, path: req.originalUrl, headers, createConnection: () => stream })
+    // a page that never answers is said in words, before Cloudflare gives up (100 s).
+    // Changes are not cut off: a Helm install may wait for its pods.
+    const slow = change ? null : setTimeout(() => up.destroy(new Error('it did not answer within 90 seconds')), 90e3)
+    let stopChecks = () => { }
     up.on('response', (pres) => {
+        clearTimeout(slow)
+        // the tunnel broke in the middle of an answer: end it, never leave the page waiting
+        pres.on('close', () => { if (!pres.complete) sendError(res, 503, 'The KubeEZ Explorer connection broke off — reload the page.') })
+        if (/event-stream/i.test(pres.headers['content-type'] || '')) {
+            const token = req.cookies?.token || String(req.headers.authorization || '').split(' ')[1]
+            stopChecks = whileAllowed(token, cluster, () => res.destroy())
+        }
         // the page's health check: an error from Radar itself, said in words
         if (pres.statusCode >= 500 && /\/explorer\/api\/health(\?|$)/.test(req.originalUrl)) {
             const chunks = []
@@ -286,12 +345,15 @@ export async function explorerHttp(req, res) {
     })
     up.on('error', (e) => sendError(res, 503, `The KubeEZ Explorer connection failed: ${e.message}`))
     // browser gone (closed tab, ended SSE) → close the tunnel stream too
-    res.on('close', () => { try { up.destroy() } catch { } try { stream.destroy() } catch { } })
+    res.on('close', () => { clearTimeout(slow); stopChecks(); try { up.destroy() } catch { } try { stream.destroy() } catch { } })
     req.pipe(up)
 }
 
 function parseCookies(header) {
-    return Object.fromEntries(String(header || '').split(';').map(c => c.trim().split('=')).filter(p => p[0]).map(([k, ...v]) => [k, decodeURIComponent(v.join('='))]))
+    return Object.fromEntries(String(header || '').split(';').map(c => c.trim().split('=')).filter(p => p[0]).map(([k, ...v]) => {
+        const raw = v.join('=')
+        try { return [k, decodeURIComponent(raw)] } catch { return [k, raw] }   // another app's cookie on this host
+    }))
 }
 
 /**
@@ -311,14 +373,16 @@ export async function explorerUpgrade(req, socket, head, allowedOrigins = []) {
     if (!user) return reject(401, 'Unauthorized')
 
     const id = req.url.match(EXPLORER_PATH)?.[1]
-    let cluster, stream
+    let cluster, stream, scoped
     try {
         cluster = await findCluster(user, id)
+        scoped = await scopeFor(user, cluster)
         stream = await openUpstream(cluster)
     } catch (e) {
-        return reject(e.status === 403 ? 403 : e.status === 404 ? 404 : 502, e.status === 403 ? 'Forbidden' : 'Bad Gateway')
+        return reject(e.status === 403 ? 403 : e.status === 404 ? 404 : 502, e.status === 403 ? 'Forbidden' : e.status === 404 ? 'Not Found' : 'Bad Gateway')
     }
-    const scoped = await scopeFor(user, cluster)
+    if (socket.destroyed) { stream.on('error', () => { }); stream.destroy(); return }
+    if (SHELL.test(innerPath(req.url))) audit(req, user, cluster, { action: 'explorer.shell', ok: true, status: 101 })
     const headers = upstreamHeaders(req.headers, user, { keepUpgrade: true, proto: req.headers['x-forwarded-proto'] === 'https' ? 'https' : 'http', level: kubeLevelOn(user, cluster), scoped })
     const lines = [`${req.method} ${req.url} HTTP/1.1`]
     for (const [k, v] of Object.entries(headers)) {
@@ -326,20 +390,27 @@ export async function explorerUpgrade(req, socket, head, allowedOrigins = []) {
     }
     stream.write(lines.join('\r\n') + '\r\n\r\n')
     if (head?.length) stream.write(head)
-    const end = () => { try { socket.destroy() } catch { } try { stream.destroy() } catch { } }
+    let stopChecks = () => { }
+    const end = () => { stopChecks(); try { socket.destroy() } catch { } try { stream.destroy() } catch { } }
     stream.on('error', end); socket.on('error', end)
     stream.on('close', end); socket.on('close', end)
+    stopChecks = whileAllowed(token, cluster, end)
     stream.pipe(socket)
     socket.pipe(stream)
 }
 
 /**
  * Call Radar's HTTP API for KubeEZ's own screens (upgrade readiness, audit),
- * as the signed-in user. Resolves to parsed JSON.
+ * as the signed-in user — their level and namespaces on this cluster, like the
+ * Explorer itself. whole: KubeEZ needs the whole cluster's answer (the gate in
+ * front of an upgrade); the caller must not show a limited member the rest.
  */
-export async function explorerApi(cluster, user, apiPath, { timeoutMs = 60000 } = {}) {
+export async function explorerApi(cluster, user, apiPath, { timeoutMs = 60000, whole = false } = {}) {
+    const level = whole ? 'admin' : kubeLevelOn(user, cluster)
+    if (level === 'none') throw Object.assign(new Error('Your role has no Kubernetes access on this cluster.'), { status: 403 })
+    const scoped = whole ? false : await scopeFor(user, cluster)
     const stream = await openUpstream(cluster)
-    const headers = upstreamHeaders({ host: 'kubeez-internal', accept: 'application/json' }, user)
+    const headers = upstreamHeaders({ host: 'kubeez-internal', accept: 'application/json' }, user, { level, scoped })
     headers.connection = 'close'
     return new Promise((resolve, reject) => {
         // Own timer: tunnel streams (SSH channel, agent relay) have no
@@ -349,6 +420,7 @@ export async function explorerApi(cluster, user, apiPath, { timeoutMs = 60000 } 
         const up = http.request({ method: 'GET', path: `${basePath(cluster.id)}${apiPath}`, headers, createConnection: () => stream }, (pres) => {
             const chunks = []
             pres.on('data', c => chunks.push(c))
+            pres.on('close', () => { if (!pres.complete) done(reject, new Error('The Explorer connection broke off')) })
             pres.on('end', () => {
                 const text = Buffer.concat(chunks).toString('utf8')
                 if (pres.statusCode >= 400) return done(reject, Object.assign(new Error(`Explorer answered ${pres.statusCode}: ${text.slice(0, 200)}`), { status: pres.statusCode }))
