@@ -4,7 +4,7 @@ import { useAuth, apiFetch } from '../context/AuthContext'
 import { Lock, Key, Loader2 } from 'lucide-react'
 import { Navigate } from 'react-router-dom'
 import CopyButton from '../components/ui/CopyButton'
-import { PageTitle } from '../components/ui/PageHeader'
+import PageHeader from '../components/ui/PageHeader'
 
 export default function VendorPortal() {
     const { toast } = useToast()
@@ -51,13 +51,11 @@ export default function VendorPortal() {
 
     return (
         <div className="max-w-7xl mx-auto">
-            <div className="flex flex-wrap items-end justify-between gap-4 mb-8">
-                <PageTitle icon={Lock} eyebrow="Platform" title="Vendor Portal"
-                    description={<>Generate secure cryptographic JWT licenses bound to target System IDs</>} />
+            <PageHeader icon={Lock} eyebrow="Platform" title="Vendor Portal" description="Create signed licenses for self-hosted servers, each bound to one System ID."
+                actions={
                 <span className="px-3 py-1.5 bg-purple-500/10 border border-purple-500/20 rounded-full text-[10px] font-black text-purple-400 uppercase tracking-widest">
-                    Classified Secure Area
-                </span>
-            </div>
+                    Vendor only
+                </span>} />
 
             <div className="glass rounded-2xl border border-white/8 p-8 relative">
                 <h3 className="text-lg font-black text-white tracking-tight mb-6">License Parameters</h3>

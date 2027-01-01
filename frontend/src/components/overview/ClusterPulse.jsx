@@ -85,7 +85,7 @@ export default function ClusterPulse({ clusterId, onOpenTab }) {
             <div className={`pointer-events-none absolute -top-24 -left-24 w-72 h-72 rounded-full bg-gradient-to-br ${w.ring} to-transparent blur-2xl`} />
             <div className="relative space-y-5">
                 {/* weather · counts · heartbeat */}
-                <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-[minmax(0,17rem)_minmax(0,1fr)_minmax(0,1.2fr)] items-center">
+                <div className={`grid gap-4 items-center ${p?.ok ? 'md:grid-cols-2 xl:grid-cols-[minmax(0,17rem)_minmax(0,1fr)_minmax(0,1.2fr)]' : ''}`}>
                     <div>
                         <div className="flex items-center justify-between mb-2">
                             <p className="text-[11px] font-bold uppercase tracking-[0.22em] text-slate-400">Cluster pulse</p>

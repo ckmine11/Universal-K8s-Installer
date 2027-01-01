@@ -77,7 +77,8 @@ describe('Explorer', () => {
 describe('Docs', () => {
     it('every topic has its section, in the same order', () => {
         show(<Docs />, '/docs')
-        const menu = within(screen.getAllByRole('navigation')[0]).getAllByRole('button')
+        const menu = [...document.querySelector('nav').querySelectorAll('button')]   // by role takes seconds on this page
+        expect(menu.length).toBeGreaterThan(20)
         const ids = [...document.querySelectorAll('section[id]')].map(s => s.id)
         expect(menu.map(b => { fireEvent.click(b); return window.location.hash.slice(1) })).toEqual(ids)
     })

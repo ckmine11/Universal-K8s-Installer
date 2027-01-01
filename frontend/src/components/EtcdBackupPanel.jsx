@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef } from 'react'
+import EmptyState from './ui/EmptyState'
 import { apiFetch, useAuth } from '../context/AuthContext'
 import { can } from '../config/permissions'
 import LoadError from './ui/LoadError'
@@ -341,11 +342,7 @@ export default function EtcdBackupPanel({ clusterId, clusterName, masterIp, canM
                     </div>
 
                     {!all.length ? (
-                        <div className="py-8 text-center rounded-xl border border-dashed border-white/10">
-                            <Database className="w-10 h-10 text-slate-700 mx-auto mb-3" />
-                            <p className="text-slate-400 text-sm">No etcd snapshots yet.</p>
-                            <p className="text-slate-600 text-xs mt-1">One is taken automatically before every upgrade — or click "Backup Now" to take one now.</p>
-                        </div>
+                        <EmptyState icon={Database} title="No etcd snapshots yet">One is taken automatically before every upgrade — or click “Backup Now” to take one now.</EmptyState>
                     ) : (
                         <>
                             <div className="rounded-2xl border border-white/8 bg-black/20 p-4">

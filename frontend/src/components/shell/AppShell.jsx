@@ -375,7 +375,7 @@ function SideLink({ item, compact, location }) {
                 className={({ isActive }) => {
                     const active = custom ?? isActive
                     return `group relative flex items-center gap-2.5 rounded-lg px-2.5 py-[7px] text-[13.5px] font-medium transition-colors ${compact ? 'justify-center px-0' : ''} ${active
-                        ? 'text-white bg-white/[0.07]'
+                        ? 'text-white kz-nav-on'
                         : 'text-slate-400 hover:text-slate-100 hover:bg-white/[0.04]'}`
                 }}>
                 {({ isActive }) => {

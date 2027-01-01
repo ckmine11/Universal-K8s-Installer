@@ -71,10 +71,10 @@ function SettingsPage({ user, isAdmin }) {
     useEffect(() => { const t = tabsRef.current, e = t?.querySelector('[aria-selected=true]'); if (e) t.scrollLeft = e.offsetLeft - t.offsetLeft - 24 }, [tab])
 
     return (
-        <div className="max-w-5xl mx-auto">
+        <div className="max-w-7xl mx-auto">
             <PageHeader icon={SlidersHorizontal} eyebrow="Workspace" title={isSuperAdmin ? 'Platform settings' : isAdmin ? 'Workspace settings' : 'Settings'}
                 description={isSuperAdmin ? 'Config backups, the license and your password — workspaces and server health are in the Admin Console.' : isAdmin ? 'Backups of your cluster records, your plan and your password.' : 'Your password. Plan and backups are managed by the workspace admins.'} />
-            <div ref={tabsRef} role="tablist" aria-label="Settings" className="mb-6 flex gap-1 w-fit max-w-full overflow-x-auto rounded-2xl border border-white/10 bg-black/25 p-1">
+            <div ref={tabsRef} role="tablist" aria-label="Settings" className="kz-tabs mb-6 flex gap-1 w-fit max-w-full overflow-x-auto">
                 {tabs.map(([k, label, Icon]) => (
                     <button key={k} type="button" role="tab" aria-selected={tab === k} onClick={() => setSearchParams({ tab: k }, { replace: true })}
                         className={`flex items-center gap-2 whitespace-nowrap rounded-xl px-4 py-2 text-sm font-semibold transition ${tab === k ? 'bg-white/[0.08] text-white shadow-[inset_0_1px_0_rgba(255,255,255,.08)]' : 'text-slate-400 hover:text-white'}`}>

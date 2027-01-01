@@ -4,6 +4,8 @@ import { useToast } from '../components/ToastProvider'
 import { apiFetch, useAuth } from '../context/AuthContext'
 import { can, kubeLevel } from '../config/permissions'
 import { useFeatures } from '../config/features'
+import { BannerArt } from '../components/ui/PageHeader'
+import StatTile, { StatGrid } from '../components/ui/StatTile'
 import ClusterLabels from '../components/ClusterLabels'
 import ElevationBar from '../components/ElevationBar'
 import { useK8sVersions, upgradeOptions } from '../config/versions'
@@ -115,6 +117,9 @@ function ClusterPage({ onScaleCluster }) {
     const tabs = visibleSections(user?.role, id, featureOn)
     const tab = tabs.some(t => t.key === params.get('tab')) ? params.get('tab') : 'overview'
     const section = ADDON_SECTIONS.some(s => s.key === params.get('section')) ? params.get('section') : 'access'
+    // on a phone the tabs scroll sideways: keep the open one in view
+    const tabsRef = useRef(null)
+    useEffect(() => { const t = tabsRef.current, e = t?.querySelector('[aria-selected=true]'); if (e) t.scrollLeft = e.offsetLeft - t.offsetLeft - 24 }, [tab, !!cluster])
     const setTab = (key) => setParams(key === 'overview' ? {} : { tab: key })
     useEffect(() => { const m = MOVED_TO_AI[params.get('tab')]; if (m) navigate(`/ai/${m}?cluster=${id}`, { replace: true }) }, [params, id])   // eslint-disable-line react-hooks/exhaustive-deps
     // the sidebar's cluster section follows the cluster opened last
@@ -273,10 +278,8 @@ function ClusterPage({ onScaleCluster }) {
     }
 
     const tabClass = (active) => `flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-bold whitespace-nowrap transition-all ${active
-        ? 'bg-gradient-to-r from-blue-500/25 to-violet-500/20 text-white shadow-[inset_0_0_0_1px_rgba(128,105,251,.35)]'
+        ? 'text-white'
         : 'text-slate-400 hover:text-white hover:bg-white/5'}`
-    const actionBtn = 'flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-bold transition-all active:scale-95'
-
     return (
         <div className="max-w-7xl mx-auto">
             {/* Resume Modal — rendered at root so it overlays entire page */}
@@ -288,16 +291,17 @@ function ClusterPage({ onScaleCluster }) {
             )}
 
             {/* Header: name + status, and the cluster actions (available on every tab) */}
-            <div className="flex flex-wrap items-center gap-4 mb-6">
+            <div className="kz-banner flex flex-wrap items-center gap-4 mb-6 p-5 sm:p-6">
+                <BannerArt />
                 <button
                     onClick={() => navigate('/')}
-                    className="p-2.5 rounded-xl border border-white/10 bg-white/[0.03] hover:bg-white/10 transition-colors"
+                    className="relative kz-btn-ghost !p-2.5"
                     title="Back to clusters"
                 >
                     <ArrowLeft className="w-5 h-5 text-slate-300" />
                 </button>
-                <div className="flex-1 min-w-0">
-                    <div className="text-[11px] font-bold uppercase tracking-[0.22em] text-blue-300/80">Cluster</div>
+                <div className="relative flex-1 min-w-[15rem]">
+                    <div className="mb-1.5 kz-eyebrow">Cluster · {tabs.find(x => x.key === tab)?.label}</div>
                     <h1 className="font-display text-3xl font-bold text-white tracking-tight">{cluster.clusterName}</h1>
                     <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-slate-400 text-sm mt-1">
                         {(() => {
@@ -330,24 +334,24 @@ function ClusterPage({ onScaleCluster }) {
                     <ClusterLabels cluster={cluster} canEdit={isAdmin} onSaved={(labels) => setCluster(c => ({ ...c, labels }))} />
                     <ElevationBar clusterId={cluster.id} clusterName={cluster.clusterName} />
                 </div>
-                <div className="flex flex-wrap items-center gap-2">
+                <div className="relative flex flex-wrap items-center gap-2">
                     {canKubeconfig && (
-                        <button onClick={downloadKubeconfig} className={`${actionBtn} bg-slate-800 hover:bg-slate-700 text-slate-200 border border-white/5`}>
+                        <button onClick={downloadKubeconfig} className="kz-btn-ghost">
                             <Download className="w-4 h-4" /> Kubeconfig
                         </button>
                     )}
                     {canTerminal && (
-                        <button onClick={() => setIsTerminalOpen(true)} className={`${actionBtn} bg-slate-800 hover:bg-slate-700 text-blue-400 border border-blue-500/30`}>
+                        <button onClick={() => setIsTerminalOpen(true)} className="kz-btn-ghost">
                             <Terminal className="w-4 h-4" /> Terminal
                         </button>
                     )}
                     {canScale && (
-                        <button onClick={() => onScaleCluster(cluster)} className={`${actionBtn} bg-white/5 hover:bg-white/10 text-white border border-white/10`}>
+                        <button onClick={() => onScaleCluster(cluster)} className="kz-btn-ghost">
                             <Plus className="w-4 h-4" /> Scale
                         </button>
                     )}
                     {canUpgrade && availableUpgrades.length > 0 && (
-                        <button onClick={() => setUpgradeModalOpen(true)} className={`${actionBtn} bg-emerald-600 hover:bg-emerald-700 text-white shadow-lg shadow-emerald-600/20`}>
+                        <button onClick={() => setUpgradeModalOpen(true)} className="kz-btn-primary">
                             <ArrowUpCircle className="w-4 h-4" /> Upgrade to v{availableUpgrades[0]}
                         </button>
                     )}
@@ -373,22 +377,22 @@ function ClusterPage({ onScaleCluster }) {
                                 : <>The installation did not finish. Resume it — completed steps are skipped.</>}
                     </span>
                     {failedScale ? canScale && (
-                        <button onClick={() => onScaleCluster(cluster)} className={`${actionBtn} bg-white/5 hover:bg-white/10 text-white border border-white/10`}>
+                        <button onClick={() => onScaleCluster(cluster)} className="kz-btn-ghost">
                             <Plus className="w-4 h-4" /> Add the nodes again
                         </button>
                     ) : failedUpgrade ? (
                         <>
                             {canUpgrade && availableUpgrades.length > 0 && (
-                                <button onClick={() => setUpgradeModalOpen(true)} className={`${actionBtn} bg-emerald-600 hover:bg-emerald-700 text-white`}>
+                                <button onClick={() => setUpgradeModalOpen(true)} className="kz-btn-primary">
                                     <ArrowUpCircle className="w-4 h-4" /> Retry upgrade
                                 </button>
                             )}
-                            <button onClick={() => setTab('backups')} className={`${actionBtn} bg-white/5 hover:bg-white/10 text-white border border-white/10`}>
+                            <button onClick={() => setTab('backups')} className="kz-btn-ghost">
                                 <Database className="w-4 h-4" /> Restore a snapshot
                             </button>
                         </>
                     ) : canResume && (
-                        <button onClick={() => setResumeModalOpen(true)} className={`${actionBtn} bg-gradient-to-r from-blue-600 to-blue-500 hover:from-blue-500 hover:to-blue-400 text-white shadow-lg shadow-blue-500/20`}>
+                        <button onClick={() => setResumeModalOpen(true)} className="kz-btn-primary">
                             <PlayCircle className="w-4 h-4" /> Resume Installation
                         </button>
                     )}
@@ -397,7 +401,7 @@ function ClusterPage({ onScaleCluster }) {
 
             {/* Tabs (the open tab is kept in the URL: ?tab=addons). On wide screens the
                 sidebar's cluster group lists the same sections, so the strip is for phones only. */}
-            <div role="tablist" className="lg:hidden sticky top-16 z-20 mb-6 p-1 rounded-2xl bg-[#0b0b0f]/80 backdrop-blur-xl border border-white/10 flex gap-1 overflow-x-auto">
+            <div ref={tabsRef} role="tablist" aria-label="Cluster sections" className="lg:hidden sticky top-16 z-20 mb-6 kz-tabs flex gap-1 overflow-x-auto">
                 {tabs.map(t => (
                     <button key={t.key} role="tab" aria-selected={tab === t.key} onClick={() => setTab(t.key)} className={tabClass(tab === t.key)}>
                         <t.icon className="w-4 h-4" /> {t.label}
@@ -405,12 +409,6 @@ function ClusterPage({ onScaleCluster }) {
                     </button>
                 ))}
             </div>
-            {(() => { const t = tabs.find(x => x.key === tab); return t && (
-                <h2 className="hidden lg:flex items-center gap-2 mb-6 text-base font-semibold text-white">
-                    <t.icon className="w-4 h-4 text-blue-300" /> {t.label}
-                    <span className="text-xs font-medium text-slate-500">{t.hint}</span>
-                </h2>
-            ) })()}
 
             {/* the open tab: slides in when another one is picked (index.css .kz-tab) */}
             <div key={tab} className="kz-tab">
@@ -425,45 +423,14 @@ function ClusterPage({ onScaleCluster }) {
                     </div>
                     <div className="mb-6"><RiskCard clusterId={id} /></div>
                     {/* Quick Stats */}
-                    <div className="grid grid-cols-1 md:grid-cols-4 gap-6 mb-8">
-                        <div className="glass p-6 rounded-2xl border border-white/5 relative overflow-hidden">
-                            <p className="text-slate-500 text-xs font-bold uppercase tracking-widest mb-2">Kubernetes Version</p>
-                            <p className="text-xl font-bold text-white flex items-center">
-                                <Layers className="w-6 h-6 mr-2 text-blue-400" />
-                                v{String(cluster.k8sVersion || "").replace(/^v/, "")}
-                            </p>
-                            {availableUpgrades.length > 0 && (
-                                <div className="absolute top-4 right-4">
-                                    <span className="flex h-3 w-3 relative">
-                                        <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-blue-400 opacity-75"></span>
-                                        <span className="relative inline-flex rounded-full h-3 w-3 bg-blue-500"></span>
-                                    </span>
-                                </div>
-                            )}
-                        </div>
-                        <div className="glass p-6 rounded-2xl border border-white/5">
-                            <p className="text-slate-500 text-xs font-bold uppercase tracking-widest mb-2">Network Plugin</p>
-                            <p className="text-xl font-bold text-white flex items-center">
-                                <Network className="w-5 h-5 mr-2 text-blue-400" />
-                                {cluster.networkPlugin || '—'}
-                            </p>
-                        </div>
-                        <div className="glass p-6 rounded-2xl border border-white/5">
-                            <p className="text-slate-500 text-xs font-bold uppercase tracking-widest mb-2">Total Nodes</p>
-                            <p className="text-xl font-bold text-white flex items-center">
-                                <Server className="w-5 h-5 mr-2 text-purple-400" />
-                                {allNodes.length} Nodes
-                            </p>
-                        </div>
-                        <div className="glass p-6 rounded-2xl border border-white/5">
-                            <p className="text-slate-500 text-xs font-bold uppercase tracking-widest mb-2">API Endpoint</p>
-                            {imported
-                                ? <p className="text-sm font-mono text-slate-300 truncate" title={cluster.access.server}>{cluster.access.mode === 'agent' ? 'inside the cluster (KubeEZ agent)' : cluster.access.server}</p>
-                                : <p className="text-sm font-mono text-slate-300 truncate" title={`https://${masterNodes[0]?.ip}:6443`}>
-                                    https://{masterNodes[0]?.ip}:6443
-                                </p>}
-                        </div>
-                    </div>
+                    <div className="mb-8"><StatGrid>
+                        <StatTile icon={Layers} label="Kubernetes" value={cluster.k8sVersion ? `v${String(cluster.k8sVersion).replace(/^v/, '')}` : '—'} tone={availableUpgrades.length ? 'warn' : 'accent'}
+                            sub={availableUpgrades.length ? `v${availableUpgrades[0]} is available` : null} />
+                        <StatTile icon={Network} label="Network plugin" value={cluster.networkPlugin || '—'} />
+                        <StatTile icon={Server} label="Nodes" value={allNodes.length} tone="info" />
+                        <StatTile icon={Globe} label="API endpoint" title={imported ? cluster.access.server : `https://${masterNodes[0]?.ip}:6443`}
+                            value={imported ? (cluster.access.mode === 'agent' ? 'Inside the cluster' : cluster.access.server) : `https://${masterNodes[0]?.ip}:6443`} sub={imported && cluster.access.mode === 'agent' ? 'through the KubeEZ agent' : null} />
+                    </StatGrid></div>
                     <ChangeTimeline clusterId={id} />
                     <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
                         <div className="lg:col-span-2 space-y-6">
@@ -649,10 +616,10 @@ function ClusterPage({ onScaleCluster }) {
             {/* ── Add-ons ──────────────────────────────────────────────── */}
             {tab === 'addons' && (
                 <>
-                    <div className="mb-4 inline-flex bg-white/5 p-1 rounded-xl border border-white/5">
+                    <div className="kz-tabs mb-6 inline-flex gap-1" role="tablist" aria-label="Add-ons">
                         {ADDON_SECTIONS.map(s => (
-                            <button key={s.key} onClick={() => setSection(s.key)}
-                                className={`px-4 py-2 rounded-lg text-xs font-bold transition-all ${section === s.key ? 'bg-white/10 text-white' : 'text-slate-400 hover:text-white'}`}>
+                            <button key={s.key} role="tab" aria-selected={section === s.key} onClick={() => setSection(s.key)}
+                                className={`px-4 py-2 text-sm font-semibold ${section === s.key ? 'text-white' : 'text-slate-400 hover:text-white'}`}>
                                 {s.label}
                             </button>
                         ))}

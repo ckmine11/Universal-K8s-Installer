@@ -3,7 +3,7 @@ import { Link, useSearchParams } from 'react-router-dom'
 import { useAuth } from '../context/AuthContext'
 import TenantManager from '../components/TenantManager'
 import LoadError from '../components/ui/LoadError'
-import { PageTitle } from '../components/ui/PageHeader'
+import PageHeader from '../components/ui/PageHeader'
 import { useList } from '../utils/useList'
 import { clusterState } from '../utils/clusterStatus'
 import { money, day } from '../components/admin/format'
@@ -46,10 +46,8 @@ export default function AdminConsole() {
 
     return (
         <div className="max-w-7xl mx-auto animate-in fade-in duration-300">
-            <div className="mb-8">
-                <PageTitle icon={Crown} eyebrow="Platform" title="Admin Console"
-                    description="Every workspace on this server: people, plans, clusters, incidents and the server itself." />
-            </div>
+            <PageHeader icon={Crown} eyebrow="Platform" title="Admin Console"
+                description="Every workspace on this server: people, plans, clusters, incidents and the server itself." />
             <div className="flex flex-col lg:flex-row gap-6">
                 <aside className="lg:w-56 shrink-0 min-w-0">
                     <nav ref={nav} aria-label="Admin Console" className="glass rounded-2xl border border-white/5 p-2 flex lg:flex-col gap-1 overflow-x-auto">

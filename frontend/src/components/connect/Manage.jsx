@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback } from 'react'
+import EmptyState from '../ui/EmptyState'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { Loader2, RefreshCw, Plus, ArrowRight, ShieldCheck, ShieldAlert, KeyRound, PlugZap, Trash2, Radio, AlertTriangle, ChevronLeft, Server, BookOpen } from 'lucide-react'
 import { useAuth } from '../../context/AuthContext'
@@ -23,12 +24,10 @@ export function ClusterList({ providers }) {
     if (error) return <p className="kz-card p-4 text-sm text-red-200">{error}</p>
     if (!list) return <Loader2 className="w-5 h-5 animate-spin text-slate-400" />
     if (!list.length) return (
-        <div className="kz-card p-10 text-center">
-            <PlugZap className="mx-auto w-8 h-8 text-blue-300" />
-            <p className="mt-3 text-base font-semibold text-white">No existing cluster connected yet</p>
-            <p className="mt-1 text-sm text-slate-400">Connect EKS, AKS, GKE, OKE, k3s, OpenShift… — any Kubernetes. KubeEZ watches it, explains problems and advises, without installing it.</p>
-            {can(user?.role, 'cluster:create') && <Link to="/connect/new" className="kz-btn-primary !text-xs mt-4 inline-flex"><Plus className="w-3.5 h-3.5" /> Add existing cluster</Link>}
-        </div>
+        <EmptyState icon={PlugZap} title="No existing cluster connected yet"
+            action={can(user?.role, 'cluster:create') && <Link to="/connect/new" className="kz-btn-primary"><Plus className="w-4 h-4" /> Add existing cluster</Link>}>
+            Connect EKS, AKS, GKE, OKE, k3s, OpenShift… — any Kubernetes. KubeEZ watches it, explains problems and advises, without installing it.
+        </EmptyState>
     )
     return (
         <div className="kz-card overflow-x-auto">

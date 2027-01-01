@@ -35,7 +35,7 @@ function RequestRow({ r, me, canApprove, onAct, busy, alone }) {
     const mine = r.requestedBy?.id === me?.id
     const [label, tone] = STATUS[r.status] || [r.status, 'text-slate-300 bg-white/5 border-white/10']
     return (
-        <div className="rounded-2xl border border-white/[0.07] bg-white/[0.02] p-4">
+        <div className="kz-card p-4">
             <div className="flex flex-wrap items-start gap-3">
                 <div className={`p-2 rounded-xl border ${r.kind === 'action' ? 'border-blue-400/25 bg-blue-500/10' : 'border-sky-400/25 bg-sky-500/10'}`}>
                     {r.kind === 'action' ? <ShieldCheck className="w-4 h-4 text-blue-200" /> : <Timer className="w-4 h-4 text-sky-200" />}
@@ -140,7 +140,7 @@ export default function Approvals() {
                 <p className="text-xs text-slate-400 mb-3">Ask for temporary access on a cluster's page (<b className="text-slate-300">Request temporary access</b>). Protected actions ask by themselves when you run them.</p>
                 <div className="space-y-3">
                     {mine.length ? mine.map(r => <RequestRow key={r.id} r={r} me={user} canApprove={data.canApprove} alone={!data.approvers.some(u => u !== user?.username)} onAct={act} busy={busy === r.id} />)
-                        : <p className="rounded-2xl border border-white/[0.07] p-5 text-sm text-slate-500">You have not asked for anything yet.</p>}
+                        : <p className="kz-card p-5 text-sm text-slate-500">You have not asked for anything yet.</p>}
                 </div>
             </section>
 

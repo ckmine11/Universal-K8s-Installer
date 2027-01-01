@@ -10,6 +10,8 @@ import {
 } from 'lucide-react'
 import { explorerResourceLink, explorerPages } from '../components/explorer/explorerLinks'
 import PageHeader from '../components/ui/PageHeader'
+import StatTile, { StatGrid } from '../components/ui/StatTile'
+import EmptyState from '../components/ui/EmptyState'
 import Popover from '../components/ui/Popover'
 import useBackdropClose from '../components/ui/useBackdropClose'
 import AiExplain from '../components/ai/AiExplain'
@@ -144,13 +146,13 @@ export default function Incidents() {
             )}
 
             {/* Numbers */}
-            <section className="grid gap-3 grid-cols-2 lg:grid-cols-4">
-                <Stat icon={AlertTriangle} label="Open now" value={stats?.open.total ?? '—'} tone={stats?.open.critical ? 'from-red-400/30' : 'from-amber-400/20'}
+            <StatGrid>
+                <StatTile icon={AlertTriangle} label="Open now" value={stats?.open.total ?? '—'} tone={!stats ? 'idle' : stats.open.critical ? 'bad' : stats.open.total ? 'warn' : 'good'}
                     sub={stats ? `${stats.open.critical} critical · ${stats.open.warning} warning` : ''} />
-                <Stat icon={Wrench} label="Fixed automatically" value={stats?.autoFixed ?? '—'} tone="from-emerald-400/25" sub={stats ? `${stats.cleared} went away by themselves` : ''} />
-                <Stat icon={Gauge} label="Auto-fix success" value={stats?.fixRate == null ? '—' : `${stats.fixRate}%`} tone="from-blue-400/25" sub={stats?.failed ? `${stats.failed} needed a person` : 'last 7 days'} />
-                <Stat icon={Clock} label="Mean time to recover" value={dur(stats?.mttrMinutes)} tone="from-violet-400/25" sub="detected → closed" />
-            </section>
+                <StatTile icon={Wrench} label="Fixed automatically" value={stats?.autoFixed ?? '—'} tone="good" sub={stats ? `${stats.cleared} went away by themselves` : ''} />
+                <StatTile icon={Gauge} label="Auto-fix success" value={stats?.fixRate == null ? '—' : `${stats.fixRate}%`} tone={stats?.fixRate == null ? 'idle' : 'accent'} sub={stats?.failed ? `${stats.failed} needed a person` : 'last 7 days'} />
+                <StatTile icon={Clock} label="Mean time to recover" value={dur(stats?.mttrMinutes)} tone="info" sub="detected → closed" />
+            </StatGrid>
 
             <section className="grid gap-4 lg:grid-cols-3">
                 <div className="kz-card p-5 lg:col-span-2">
@@ -233,9 +235,9 @@ export default function Incidents() {
             {/* Incident list */}
             <section>
                 <div className="flex flex-wrap items-center gap-2 mb-3">
-                    <div className="flex p-1 rounded-xl border border-white/10 bg-black/25">
+                    <div role="tablist" aria-label="Which incidents" className="kz-tabs flex">
                         {[['open', `Open (${openCount})`], ['all', `All 7 days (${incidents.length})`]].map(([k, l]) => (
-                            <button key={k} onClick={() => setView(k)} className={`px-3 py-1.5 rounded-lg text-xs font-semibold ${view === k ? 'bg-white/10 text-white' : 'text-slate-400 hover:text-white'}`}>{l}</button>
+                            <button key={k} role="tab" aria-selected={view === k} onClick={() => setView(k)} className={`px-3 py-1.5 rounded-lg text-xs font-semibold ${view === k ? 'bg-white/10 text-white' : 'text-slate-400 hover:text-white'}`}>{l}</button>
                         ))}
                     </div>
                     <div className="flex gap-1">
@@ -264,11 +266,7 @@ export default function Incidents() {
                         <button onClick={() => { setQ(''); setSevFilter(''); setClusterFilter('') }} className="kz-btn-ghost !py-1.5 !text-xs mt-4">Clear filters</button>
                     </div>
                 ) : roots.length === 0 ? (
-                    <div className="kz-card py-16 text-center">
-                        <div className="inline-flex w-14 h-14 rounded-2xl bg-emerald-500/10 border border-emerald-400/20 items-center justify-center"><CheckCircle2 className="w-7 h-7 text-emerald-300" /></div>
-                        <h3 className="mt-4 font-display text-lg font-semibold text-white">{watched.length ? 'All clear' : 'Nothing to watch yet'}</h3>
-                        <p className="mt-1 text-sm text-slate-400">{watched.length ? (view === 'open' ? `No open problems on ${watched.length === 1 ? 'your cluster' : `your ${watched.length} clusters`}.` : 'No incidents in the last 7 days.') : 'Monitoring starts within a minute for every installed, running cluster.'}</p>
-                    </div>
+                    <EmptyState icon={CheckCircle2} tone="good" title={watched.length ? 'All clear' : 'Nothing to watch yet'}>{watched.length ? (view === 'open' ? `No open problems on ${watched.length === 1 ? 'your cluster' : `your ${watched.length} clusters`}.` : 'No incidents in the last 7 days.') : 'Monitoring starts within a minute for every installed, running cluster.'}</EmptyState>
                 ) : (
                     <div className="space-y-2">
                         {roots.map(inc => (
@@ -290,17 +288,6 @@ export default function Incidents() {
             {policyOpen && catalog && createPortal(
                 <PolicyDialog catalog={catalog} onClose={() => setPolicyOpen(false)} onError={(m) => toast({ title: 'Policies not saved', message: m, type: 'error' })} onSaved={(p) => { setCatalog(c => ({ ...c, policies: p })); setPolicyOpen(false); toast({ title: 'Policies saved', type: 'success' }) }} />,
                 document.body)}
-        </div>
-    )
-}
-
-function Stat({ icon: Icon, label, value, sub, tone }) {
-    return (
-        <div className="relative overflow-hidden kz-card !rounded-2xl p-4">
-            <Icon className="relative w-4 h-4 text-slate-400" />
-            <div className="relative mt-3 font-display text-3xl font-bold text-white tabular-nums">{value}</div>
-            <div className="relative text-xs font-semibold text-slate-300">{label}</div>
-            {sub && <div className="relative mt-0.5 text-[11px] text-slate-500 truncate">{sub}</div>}
         </div>
     )
 }

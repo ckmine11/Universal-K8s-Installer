@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef } from 'react'
+import EmptyState from './ui/EmptyState'
 import { Link } from 'react-router-dom'
 import { apiFetch } from '../context/AuthContext'
 import {
@@ -238,11 +239,7 @@ export default function AlertsPanel() {
                 {!data.linksConfigured && selfHosted && <p className="mb-3 text-[11px] text-slate-500">Tip: set KUBEEZ_PUBLIC_URL on the server so alerts link straight to the cluster in KubeEZ.</p>}
 
                 {!data.channels.length ? (
-                    <div className="py-10 text-center rounded-xl border border-dashed border-white/10">
-                        <Bell className="w-9 h-9 text-slate-700 mx-auto mb-2" />
-                        <p className="text-sm text-slate-400">No alert channels yet.</p>
-                        <p className="text-xs text-slate-600 mt-1">Add Telegram, Slack, Teams, WhatsApp, email or a webhook above.</p>
-                    </div>
+                    <EmptyState icon={Bell} title="No alert channels yet">Add Telegram, Slack, Teams, WhatsApp, email or a webhook above.</EmptyState>
                 ) : (
                     <div className="grid md:grid-cols-2 gap-3">
                         {data.channels.map(c => {

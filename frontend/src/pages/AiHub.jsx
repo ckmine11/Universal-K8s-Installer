@@ -3,7 +3,7 @@ import { useParams, useSearchParams, Link, Navigate } from 'react-router-dom'
 import { Sparkles, Send, Loader2, Wand2, Coins, History, Bot, Server, Square, RotateCcw, MessageSquarePlus, HeartPulse, ListTree, GraduationCap, AlertTriangle, ArrowRight, Plug } from 'lucide-react'
 import { apiFetch, useAuth } from '../context/AuthContext'
 import { can, kubeLevel } from '../config/permissions'
-import { PageTitle } from '../components/ui/PageHeader'
+import PageHeader from '../components/ui/PageHeader'
 import CopyButton from '../components/ui/CopyButton'
 import LoadError from '../components/ui/LoadError'
 import YamlStudio from '../components/ai/YamlStudio'
@@ -212,8 +212,8 @@ export default function AiHub() {
     )
     return (
         <div className="max-w-7xl mx-auto space-y-5">
-            {t ? <PageTitle icon={t.icon} eyebrow="AI" title={t.title} description={t.description} />
-                : <PageTitle icon={Sparkles} eyebrow="AI" title="Ask AI" description="Chat about your clusters: what is wrong, why, what changed, what to do — answers from your real cluster data." />}
+            {t ? <PageHeader icon={t.icon} eyebrow="AI" title={t.title} description={t.description} />
+                : <PageHeader icon={Sparkles} eyebrow="AI" title="Ask AI" description="Chat about your clusters: what is wrong, why, what changed, what to do — answers from your real cluster data." />}
             {t ? <ClusterTool tool={tool} /> : <AskAi />}
         </div>
     )

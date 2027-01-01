@@ -7,7 +7,9 @@ import { apiFetch, useAuth } from '../context/AuthContext'
 import { can } from '../config/permissions'
 import { CardSkeleton } from '../components/Skeleton'
 import SpotlightCard from '../components/ui/Spotlight'
-import { CountUp } from '@/components/lightswind/count-up'
+import StatTile, { StatGrid } from '../components/ui/StatTile'
+import ScoreRing from '../components/ui/ScoreRing'
+import { BannerArt } from '../components/ui/PageHeader'
 import { clusterState } from '../utils/clusterStatus'
 import Popover from '../components/ui/Popover'
 import { ADDONS_LIST, WIZARD_ADDONS } from '../config/addons'
@@ -153,7 +155,8 @@ export default function Home({ onStartNew, onScaleExisting }) {
     return (
         <div className="space-y-8">
             {/* Greeting + actions */}
-            <section className="relative overflow-hidden kz-card p-6 sm:p-8">
+            <section className="kz-banner p-6 sm:p-8">
+                <BannerArt />
                 <div className="relative flex flex-col lg:flex-row lg:items-end lg:justify-between gap-6">
                     <div>
                         <p className="kz-eyebrow">{greeting()}, {user?.username}</p>
@@ -183,12 +186,13 @@ export default function Home({ onStartNew, onScaleExisting }) {
                 </div>
 
                 {!empty && (
-                    <div className="relative mt-8 grid grid-cols-2 lg:grid-cols-4 gap-3">
-                        <Stat icon={Layers} label="Clusters" value={stats.clusters} color="128,105,251" />
-                        <Stat icon={Server} label="Nodes" value={stats.nodes} color="79,125,255" />
-                        <Stat icon={HeartPulse} label="Healthy" value={stats.healthy} of={stats.clusters} color="52,211,153" />
-                        <Stat icon={ShieldAlert} label="Open incidents" value={openIncidents.length} color={openIncidents.length ? '248,113,113' : '56,189,248'}
-                            onClick={() => navigate('/incidents')} />
+                    <div className="relative mt-8">
+                        <StatGrid>
+                            <StatTile icon={Layers} label="Clusters" value={stats.clusters} />
+                            <StatTile icon={Server} label="Nodes" value={stats.nodes} tone="info" />
+                            <StatTile icon={HeartPulse} label="Healthy" value={stats.healthy} of={stats.clusters} tone={stats.healthy === stats.clusters ? 'good' : 'warn'} />
+                            <StatTile icon={ShieldAlert} label="Open incidents" value={openIncidents.length} tone={openIncidents.length ? 'bad' : 'good'} onClick={() => navigate('/incidents')} />
+                        </StatGrid>
                     </div>
                 )}
             </section>
@@ -271,18 +275,6 @@ export default function Home({ onStartNew, onScaleExisting }) {
     )
 }
 
-function Stat({ icon: Icon, label, value, of, color, onClick }) {
-    return (
-        <SpotlightCard as={onClick ? 'button' : 'div'} onClick={onClick} color={color} className="!rounded-2xl text-left p-4 w-full">
-            <Icon className="relative w-4 h-4" style={{ color: `rgb(${color})` }} />
-            <div className="relative mt-3 text-[32px] leading-none font-semibold tracking-tight text-white tabular-nums">
-                <CountUp value={value} duration={1.2} colorScheme="custom" />{of != null && <span className="text-lg text-slate-500">/{of}</span>}
-            </div>
-            <div className="relative mt-1.5 text-xs font-medium text-slate-400">{label}</div>
-        </SpotlightCard>
-    )
-}
-
 function ClusterCard({ c, i, status, risk, canScale, canAddons, canDelete, onOpen, onAddons, onScale, onDelete }) {
     // an imported cluster: its nodes as it reports them
     const imported = !!c.access?.mode && !c.masterNodes?.length
@@ -301,7 +293,6 @@ function ClusterCard({ c, i, status, risk, canScale, canAddons, canDelete, onOpe
                     <div className="flex items-center gap-2 flex-wrap">
                         <h4 className="font-display text-lg font-semibold text-white truncate">{c.clusterName}</h4>
                         <span className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[10px] font-bold ${status.tone}`}>{status.label}</span>
-                        {risk && <span title={risk.top ? `Biggest risk: ${risk.top}` : 'No known risk'} className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[10px] font-bold ${RISK_TONE[risk.level]?.chip || ''}`}>{RISK_TONE[risk.level]?.label} · {risk.score}</span>}
                     </div>
                     <div className="mt-1 flex items-center gap-3 text-xs text-slate-400 flex-wrap">
                         <span className="font-mono">v{String(c.k8sVersion || "").replace(/^v/, "")}</span>
@@ -310,6 +301,7 @@ function ClusterCard({ c, i, status, risk, canScale, canAddons, canDelete, onOpe
                         {c.controlPlaneVip && <><span className="w-1 h-1 rounded-full bg-slate-600" /><span className="font-mono">VIP {c.controlPlaneVip}</span></>}
                     </div>
                 </div>
+                {risk && <span className="flex flex-col items-center gap-1"><ScoreRing score={risk.score} level={risk.level} title={risk.top ? `Biggest risk: ${risk.top}` : 'No known risk'} /><span className={`text-[10px] font-semibold ${RISK_TONE[risk.level]?.text || ''}`}>{RISK_TONE[risk.level]?.label}</span></span>}
                 {(canScale || canDelete) && (
                     <div onClick={e => e.stopPropagation()}>
                         <Popover width={176} button={(p) => <button {...p} className="p-2 rounded-lg text-slate-500 hover:text-white hover:bg-white/5" aria-label="Cluster actions"><MoreHorizontal className="w-4 h-4" /></button>}>

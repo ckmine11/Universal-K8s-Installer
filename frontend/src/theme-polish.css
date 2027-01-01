@@ -1,0 +1,105 @@
+/* ═══ Polish ═════════════════════════════════════════════════════════════
+   The shared pieces of every section, loaded after index.css: page banner,
+   number tiles, tabs, sidebar, tables, empty states. Colours come from the
+   accent scale (--c-blue-*), so both themes and every accent colour work.
+   The mark of the app is the KubeEZ hexagon: a honeycomb in the banners, the
+   hexagon behind the icon of an empty state.
+   ════════════════════════════════════════════════════════════════════════ */
+:root {
+  --kz-accent: var(--c-blue-400);
+  --kz-hex: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='56' height='100'%3E%3Cpath d='M28 66L0 50V16L28 0l28 16v34L28 66v34' fill='none' stroke='%23000' stroke-width='1.3'/%3E%3C/svg%3E");
+  --kz-tile-bg: linear-gradient(145deg, rgb(var(--c-blue-500)), rgb(var(--c-blue-700)));
+  --kz-tile-ink: #fff;
+}
+:root[data-skin="zen"] {
+  --kz-accent: var(--c-blue-500);
+  --kz-tile-bg: #111111;
+  --kz-tile-ink: var(--kz-lime);
+  /* the second accent (violet, purple) follows the first: no iris on the lime theme */
+  --c-violet-100: var(--c-blue-100); --c-violet-200: var(--c-blue-200); --c-violet-300: var(--c-blue-300); --c-violet-400: var(--c-blue-400); --c-violet-500: var(--c-blue-500);
+  --c-purple-100: var(--c-blue-100); --c-purple-200: var(--c-blue-200); --c-purple-300: var(--c-blue-300); --c-purple-400: var(--c-blue-400); --c-purple-500: var(--c-blue-500);
+}
+
+/* ── readable small text ── */
+.text-\[9px\] { font-size: 10px; }
+.text-\[10px\] { font-size: 11px; }
+.text-\[11px\] { font-size: 12px; }
+
+/* ── the page behind everything: one soft light from the accent ── */
+.kz-aurora:not(.kz-aurora-vivid) { background: radial-gradient(900px 420px at 78% -140px, rgb(var(--c-blue-500) / .13), transparent 70%), var(--kz-bg); }
+:root[data-theme="light"] .kz-aurora:not(.kz-aurora-vivid) { background: radial-gradient(900px 420px at 78% -140px, rgb(var(--c-blue-500) / .2), transparent 70%), var(--kz-bg); }
+
+/* ── banner ── */
+.kz-banner { position: relative; border-radius: 22px; background: var(--kz-surface); border: 1px solid var(--kz-border); box-shadow: inset 0 1px 0 var(--kz-highlight), 0 24px 48px -36px rgba(0, 0, 0, .9); }
+.kz-banner-art { position: absolute; inset: 0; border-radius: inherit; overflow: hidden; pointer-events: none; background: radial-gradient(520px 260px at 100% 0%, rgb(var(--c-blue-500) / .2), transparent 70%); }
+.kz-banner-art::before {
+  content: ''; position: absolute; inset: 0 0 0 30%; background: rgb(var(--kz-accent) / .55);
+  -webkit-mask: var(--kz-hex) right -8px top -22px, linear-gradient(100deg, transparent 15%, #000 115%); -webkit-mask-composite: source-in;
+  mask: var(--kz-hex) right -8px top -22px, linear-gradient(100deg, transparent 15%, #000 115%); mask-composite: intersect;
+}
+:root[data-theme="light"] .kz-banner { box-shadow: 0 18px 40px -34px rgba(17, 17, 17, .45); }
+:root[data-theme="light"] .kz-banner-art { background: radial-gradient(520px 260px at 100% 0%, rgb(var(--c-blue-500) / .28), transparent 70%); }
+.kz-tile { align-items: center; justify-content: center; flex-shrink: 0; border-radius: 15px; background: var(--kz-tile-bg); color: var(--kz-tile-ink); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .22), 0 12px 24px -12px rgb(var(--c-blue-500) / .7); }
+:root[data-skin="zen"] .kz-tile { box-shadow: 0 12px 24px -14px rgba(17, 17, 17, .6); }
+
+/* buttons on the banner: solid, the honeycomb does not run through them */
+.kz-banner .kz-btn-ghost { background: var(--kz-surface-strong); }
+.kz-banner .kz-btn-ghost:hover { border-color: rgb(var(--kz-accent) / .6); }
+
+/* ── number tiles ── */
+[data-tone] { --tone: var(--c-blue-400); }
+[data-tone="good"] { --tone: var(--c-emerald-400); }
+[data-tone="warn"] { --tone: var(--c-amber-400); }
+[data-tone="bad"] { --tone: var(--c-red-400); }
+[data-tone="info"] { --tone: var(--c-sky-400); }
+[data-tone="idle"] { --tone: var(--c-slate-500); }
+.kz-stat { position: relative; overflow: hidden; width: 100%; border-radius: 18px; border: 1px solid var(--kz-border); background: radial-gradient(220px 110px at 0% 0%, rgb(var(--tone) / .13), transparent 75%), var(--kz-surface); box-shadow: inset 0 1px 0 var(--kz-highlight); transition: border-color .2s, transform .3s var(--kz-out); }
+.kz-stat-icon { display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; width: 30px; height: 30px; border-radius: 10px; color: rgb(var(--tone)); background: rgb(var(--tone) / .14); }
+.kz-stat-value { color: rgb(var(--c-white)); }
+.kz-stat:is([data-tone="warn"], [data-tone="bad"]) { border-color: rgb(var(--tone) / .35); }
+.kz-stat-link:hover { border-color: rgb(var(--tone) / .6); transform: translateY(-2px); }
+
+/* ── tabs: one look everywhere ── */
+.kz-tabs { padding: 4px !important; border-radius: 16px; border: 1px solid var(--kz-border) !important; background: var(--kz-surface) !important; scrollbar-width: none; }
+.kz-tabs::-webkit-scrollbar { display: none; }
+.kz-tabs > :is([role="tab"], a) { border-radius: 12px; transition: background-color .2s, color .2s; }
+.kz-tabs > :is([aria-selected="true"], [aria-current="page"]) { background: rgb(var(--c-blue-500) / .2) !important; color: rgb(var(--c-white)); box-shadow: inset 0 0 0 1px rgb(var(--c-blue-400) / .4) !important; }
+.kz-tabs > :is([aria-selected="true"], [aria-current="page"]) > svg { color: rgb(var(--c-blue-300)); }
+:root[data-skin="zen"] .kz-tabs > :is([aria-selected="true"], [aria-current="page"]) { background: #111 !important; color: #fff; box-shadow: none !important; }
+:root[data-skin="zen"] .kz-tabs > :is([aria-selected="true"], [aria-current="page"]) > svg { color: var(--kz-lime); }
+:root[data-skin="zen"] .kz-tabs > :is([aria-selected="true"], [aria-current="page"]) > [class*="text-slate"] { color: #c9cbc2; }
+
+/* ── sidebar: the open page ── */
+.kz-nav-on { background: rgb(var(--c-blue-500) / .16); box-shadow: inset 0 0 0 1px rgb(var(--c-blue-400) / .22); }
+:root[data-skin="zen"] .kz-nav-on { background: #111; color: #fff; box-shadow: none; }
+:root[data-skin="zen"] .kz-nav-on > svg { color: var(--kz-lime); }
+:root[data-skin="zen"] .kz-nav-on > .kz-nav-bar { display: none; }
+
+/* ── tables ── */
+.kz-table th { padding: 10px 14px 10px 0; font-size: 12px; font-weight: 600; text-align: left; color: rgb(var(--c-slate-500)); white-space: nowrap; }
+.kz-table td { padding: 12px 14px 12px 0; vertical-align: middle; border-top: 1px solid var(--kz-border); }
+.kz-table tbody tr { transition: background-color .15s; }
+.kz-table tbody tr:hover { background: rgb(var(--c-blue-500) / .07); }
+
+/* ── nothing here yet ── */
+.kz-empty { border-radius: 18px; border: 1px dashed var(--kz-border-strong); background: radial-gradient(360px 180px at 50% 0%, rgb(var(--tone) / .1), transparent 75%), var(--kz-surface); }
+.kz-empty-hex { display: flex; align-items: center; justify-content: center; width: 68px; height: 74px; color: rgb(var(--tone)); background: rgb(var(--tone) / .16); clip-path: polygon(50% 0, 100% 25%, 100% 75%, 50% 100%, 0 75%, 0 25%); }
+
+@keyframes kz-ring-in { from { stroke-dasharray: 0 200; } }
+.kz-ring { animation: kz-ring-in 1s var(--kz-out) backwards; }
+
+/* ── Zen: what was still iris in the code ── */
+:root[data-skin="zen"] :is(.bg-aurora-gradient, .bg-iris-gradient):not(.kz-dark *) { background: #111; color: var(--kz-lime); box-shadow: none; }
+:root[data-skin="zen"] :is(.bg-aurora-gradient, .bg-iris-gradient) .text-white:not(.kz-dark *) { color: var(--kz-lime); }
+:root[data-skin="zen"] [class*="rgba(128,105,251"]:not(.kz-dark *) { box-shadow: none; }
+:root[data-skin="zen"] :is([class~="to-indigo-400"], [class~="to-purple-500"]):not(.kz-dark *) { --tw-gradient-to: var(--kz-lime-2, #b8d42a) var(--tw-gradient-to-position); }
+:root[data-skin="zen"] :is([class~="bg-violet-500"], [class~="bg-violet-600"], [class~="bg-purple-500"]):not(.kz-dark *) { background-color: #111; }
+
+/* solid violet and purple gradients in ink; text on them light */
+:root[data-skin="zen"] :is([class~="from-purple-500"], [class~="from-purple-600"], [class~="from-violet-500"]):not(.kz-dark *) { --tw-gradient-from: #111 var(--tw-gradient-from-position); --tw-gradient-to: #33372a var(--tw-gradient-to-position); --tw-gradient-stops: var(--tw-gradient-from), var(--tw-gradient-to); }
+:root[data-skin="zen"] input:is([type="checkbox"], [type="radio"]):not(.kz-dark *) { accent-color: #111; }
+
+@media (prefers-reduced-motion: reduce) {
+  .kz-ring { animation: none; }
+  .kz-stat-link:hover { transform: none; }
+}

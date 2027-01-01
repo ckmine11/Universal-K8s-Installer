@@ -2,7 +2,9 @@ import { useState, useEffect, useCallback, Fragment } from 'react'
 import { Link } from 'react-router-dom'
 import { useAuth, apiFetch } from '../context/AuthContext'
 import { useToast } from '../components/ToastProvider'
-import { PageTitle } from '../components/ui/PageHeader'
+import PageHeader from '../components/ui/PageHeader'
+import StatTile, { StatGrid } from '../components/ui/StatTile'
+import EmptyState from '../components/ui/EmptyState'
 import {
     Users, Shield, User, Trash2, Crown, RefreshCw, Loader2,
     Lock, AlertTriangle, Check, Clock, Eye, Wrench,
@@ -380,22 +382,19 @@ export default function AdminUsers() {
     return (
         <div className="max-w-7xl mx-auto">
             {/* Header */}
-            <div className="flex flex-wrap items-end justify-between gap-4 mb-6">
-                <PageTitle icon={Users} eyebrow="Workspace" title="Team & Roles"
-                    description={<>Who is in the workspace, what each role may do, and where</>} />
-                <div className="flex flex-wrap items-center gap-2">
+            <PageHeader icon={Users} eyebrow="Workspace" title="Team & Roles" description="Who is in the workspace, what each role may do, and where."
+                actions={<>
                     <button onClick={() => setShowMatrix(true)} disabled={!rbac} className="kz-btn-ghost !py-2"><Shield className="w-4 h-4" /> Who can do what?</button>
                     <button onClick={exportReview} className="kz-btn-ghost !py-2" title="CSV: every member, every cluster, what they may do"><Download className="w-4 h-4" /> Access review</button>
                     {seatsFull ? <Link to="/pricing" className="kz-btn-ghost !py-2" title={`Your plan allows ${seats.max} member${seats.max === 1 ? '' : 's'}`}>All {seats.max} seat{seats.max === 1 ? '' : 's'} used — see plans</Link>
                         : <button onClick={() => setShowCreateModal(true)} disabled={!users} className="kz-btn-primary !py-2">+ Add member</button>}
-                    <button onClick={refreshAll} disabled={refreshing} className="p-2.5 bg-white/5 hover:bg-white/10 border border-white/5 rounded-xl transition-all active:scale-95 text-slate-300" aria-label="Refresh">
+                    <button onClick={refreshAll} disabled={refreshing} className="kz-btn-ghost !p-2.5" aria-label="Refresh">
                         <RefreshCw className={`w-4 h-4 ${refreshing ? 'animate-spin' : ''}`} />
                     </button>
-                </div>
-            </div>
+                </>} />
 
             {/* Tabs */}
-            <div className="mb-7 inline-flex rounded-2xl border border-white/10 bg-black/25 p-1" role="tablist">
+            <div className="kz-tabs mb-6 inline-flex" role="tablist">
                 {[['members', 'Members', Users], ['roles', 'Roles', ShieldCheck]].map(([k, label, Icon]) => (
                     <button key={k} role="tab" aria-selected={tab === k} onClick={() => setTab(k)}
                         className={`flex items-center gap-2 rounded-xl px-5 py-2 text-sm font-semibold transition ${tab === k ? 'bg-white/[0.08] text-white shadow-[inset_0_1px_0_rgba(255,255,255,.08)]' : 'text-slate-400 hover:text-white'}`}>
@@ -411,19 +410,12 @@ export default function AdminUsers() {
             {error && <LoadError className="mb-5" what="Could not load the members" error={error} onRetry={() => fetchUsers(true)} busy={refreshing} />}
             {users && (<>
             {/* Stats */}
-            <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-8">
-                {[
-                    { label: 'Seats used', value: <>{seats.used}<span className="text-lg text-slate-600">/{seats.max ?? '∞'}</span></>, color: seatsFull ? 'text-amber-400' : 'text-white' },
-                    { label: 'Admins', value: adminCount, color: 'text-amber-400' },
-                    { label: 'Operators & viewers', value: builtinOthers, color: 'text-blue-300' },
-                    { label: 'Custom roles · cluster rules', value: <>{customCount}<span className="text-lg text-slate-600"> · {withRules}</span></>, color: 'text-sky-300' },
-                ].map(s => (
-                    <div key={s.label} className="glass rounded-2xl border border-white/8 p-6">
-                        <p className="text-[10px] font-black uppercase text-slate-500 tracking-widest mb-1">{s.label}</p>
-                        <p className={`text-3xl font-black ${s.color}`}>{s.value}</p>
-                    </div>
-                ))}
-            </div>
+            <div className="mb-6"><StatGrid>
+                <StatTile icon={Users} label="Seats used" value={seats.used} of={seats.max ?? '∞'} tone={seatsFull ? 'warn' : 'accent'} />
+                <StatTile icon={Crown} label="Admins" value={adminCount} tone="info" />
+                <StatTile icon={User} label="Operators & viewers" value={builtinOthers} tone="info" />
+                <StatTile icon={ShieldCheck} label="With a custom role" value={customCount} sub={`${withRules} with cluster rules`} />
+            </StatGrid></div>
 
             {/* Search & Filter */}
             <div className="flex flex-wrap items-center gap-4 mb-6">
@@ -458,13 +450,7 @@ export default function AdminUsers() {
                     <p className="text-xs text-slate-500">Loading members…</p>
                 </div>
             ) : filtered.length === 0 ? (
-                <div className="glass rounded-3xl border border-white/5 p-16 text-center">
-                    <div className="p-5 bg-white/5 rounded-2xl border border-white/5 inline-flex mb-5">
-                        <UserX className="w-10 h-10 text-slate-600" />
-                    </div>
-                    <p className="text-slate-400 font-bold mb-1">{search ? `No members found for "${search}"` : 'Nobody with this role yet'}</p>
-                    <p className="text-xs text-slate-600">{search ? 'Try a different search term' : 'Invite a member, or give someone this role'}</p>
-                </div>
+                <EmptyState icon={UserX} tone="idle" title={search ? `No members found for "${search}"` : 'Nobody with this role yet'}>{search ? 'Try a different search term.' : 'Invite a member, or give someone this role.'}</EmptyState>
             ) : (
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
                     {filtered.map(u => (

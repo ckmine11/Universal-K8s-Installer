@@ -237,7 +237,7 @@ function InstalledBackups({ clusterId, clusterName, masterIp, canManage, explore
 
             {/* ── Sections ── */}
             <div id="backup-sections" className="scroll-mt-4">
-                <div role="tablist" className="flex gap-1 p-1 rounded-2xl bg-black/30 border border-white/8 mb-4 overflow-x-auto">
+                <div role="tablist" className="kz-tabs flex gap-1 mb-4 overflow-x-auto">
                     {TABS.map(t => {
                         const tones = toneOf(t.key)
                         const dot = tones.includes('bad') ? 'bg-red-400' : tones.includes('warn') ? 'bg-amber-400' : tones.includes('good') ? 'bg-emerald-400' : 'bg-slate-600'

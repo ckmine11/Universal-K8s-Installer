@@ -2,6 +2,7 @@ import { useEffect } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { useList } from '../utils/useList'
 import LoadError from '../components/ui/LoadError'
+import EmptyState from '../components/ui/EmptyState'
 import PageHeader from '../components/ui/PageHeader'
 import { Compass, Loader2, Server, ChevronRight, Rocket } from 'lucide-react'
 
@@ -23,23 +24,18 @@ export default function Explorer() {
     const sorted = [...clusters].sort((a, b) => (b.addons?.explorer ? 1 : 0) - (a.addons?.explorer ? 1 : 0))
 
     return (
-        <div className="max-w-5xl mx-auto">
+        <div className="max-w-7xl mx-auto">
             <PageHeader icon={Compass} eyebrow="Cluster" title="KubeEZ Explorer"
                 description="Resources, logs, topology, timeline, Helm and audit for a cluster — choose the cluster to explore." />
             {sorted.length === 0 ? (
-                <div className="glass rounded-3xl border border-white/5 p-10 text-center">
-                    <p className="text-slate-400 mb-5">No clusters yet. Every new cluster gets the Explorer by default.</p>
-                    <Link to="/install" className="inline-flex items-center gap-2 px-4 py-2.5 bg-blue-600 hover:bg-blue-500 rounded-xl text-xs font-black uppercase tracking-wider text-white">
-                        <Rocket className="w-3.5 h-3.5" /> Deploy a cluster
-                    </Link>
-                </div>
+                <EmptyState icon={Compass} title="No clusters yet" action={<Link to="/install" className="kz-btn-primary"><Rocket className="w-4 h-4" /> Deploy a cluster</Link>}>Every new cluster gets the Explorer by default.</EmptyState>
             ) : (
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                     {sorted.map(c => {
                         const on = !!c.addons?.explorer
                         return (
                             <Link key={c.id} to={explorerLink(c.id)}
-                                className="glass rounded-2xl border border-white/5 hover:border-blue-500/30 p-5 flex items-center gap-4 transition-all group">
+                                className="kz-card kz-card-hover p-5 flex items-center gap-4 group">
                                 <div className={`p-3 rounded-2xl border ${on ? 'bg-blue-500/10 border-blue-500/20 text-blue-300' : 'bg-white/5 border-white/10 text-slate-500'}`}>
                                     <Server className="w-5 h-5" />
                                 </div>
@@ -47,7 +43,7 @@ export default function Explorer() {
                                     <div className="font-black text-white truncate">{c.clusterName || c.id}</div>
                                     <div className="text-[11px] text-slate-500 mt-0.5">
                                         {c.k8sVersion ? `Kubernetes ${c.k8sVersion} · ` : ''}
-                                        {on ? <span className="text-emerald-400">Explorer installed</span> : <span>Explorer not installed — open to install it</span>}
+                                        {on ? <span className="text-emerald-400">Explorer installed</span> : <span>Explorer not installed yet</span>}
                                     </div>
                                 </div>
                                 <span className="text-[10px] font-black uppercase tracking-wider text-slate-400 group-hover:text-white flex items-center gap-1">

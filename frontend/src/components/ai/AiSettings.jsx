@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback, useRef } from 'react'
+import EmptyState from '../ui/EmptyState'
 import { useSearchParams } from 'react-router-dom'
 import { Plug, BellRing, Wallet, FileBadge, Brain, MessageCircle, Coins, BookOpenCheck, GraduationCap, ThumbsUp, ThumbsDown, Bot, Plus, Pencil, Trash2, Loader2, PlugZap, Download, ArrowUp, ArrowDown, X, ShieldCheck, Route, Send, History, Power, CheckCircle2, AlertTriangle, EyeOff, Cloud } from 'lucide-react'
 import { apiFetch } from '../../context/AuthContext'
@@ -275,7 +276,7 @@ export default function AiSettings() {
             {error && <LoadError what="Could not refresh — this may be out of date" error={error} onRetry={load} />}
             <section className="kz-card p-5">
                 <div className="flex flex-wrap items-center gap-4">
-                    <div className="w-11 h-11 rounded-2xl bg-gradient-to-br from-violet-500 to-fuchsia-600 flex items-center justify-center"><Bot className="w-5 h-5 text-white" /></div>
+                    <div className="w-11 h-11 rounded-2xl kz-tile flex"><Bot className="w-5 h-5" /></div>
                     <div className="flex-1 min-w-[220px]">
                         <h2 className="text-base font-semibold text-white">KubeEZ AI is {data.enabled ? 'on' : 'off'} for this workspace</h2>
                         <p className="text-xs text-slate-400">{!data.enabled ? 'Nobody can ask it anything until you turn it on again.' : active.length ? <>Questions go to <b className="text-slate-200">{active.find(e => e.id === data.effectiveRoutes?.chat?.[0])?.name || active[0].name}</b> first{active.length > 1 ? `, then ${active.length - 1} more if it does not answer` : ''}. Secrets are masked before any model sees the data.</> : 'Connect an AI below — KubeEZ has no model of its own. Secrets are masked before any model sees the data.'}</p>
@@ -284,10 +285,10 @@ export default function AiSettings() {
                 </div>
             </section>
 
-            <div ref={tabBar} role="tablist" aria-label="AI settings" onKeyDown={onTabKey} className="flex gap-1 overflow-x-auto rounded-2xl border border-white/[0.07] bg-white/[0.02] p-1">
+            <div ref={tabBar} role="tablist" aria-label="AI settings" onKeyDown={onTabKey} className="kz-tabs flex gap-1 overflow-x-auto">
                 {TABS.map(([k, l, Icon, hint]) => (
                     <button key={k} type="button" role="tab" id={`ai-tab-${k}`} aria-selected={tab === k} aria-controls="ai-tab-panel" tabIndex={tab === k ? 0 : -1} title={hint} onClick={() => openTab(k)}
-                        className={`flex shrink-0 items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-semibold whitespace-nowrap transition ${tab === k ? 'bg-blue-500/20 text-white' : 'text-slate-400 hover:text-white hover:bg-white/5'}`}><Icon className="w-3.5 h-3.5" /> {l}</button>
+                        className={`flex shrink-0 items-center gap-1.5 rounded-xl px-3.5 py-2 text-sm font-semibold whitespace-nowrap transition ${tab === k ? 'bg-blue-500/20 text-white' : 'text-slate-400 hover:text-white hover:bg-white/5'}`}><Icon className="w-3.5 h-3.5" /> {l}</button>
                 ))}
             </div>
 
@@ -295,7 +296,7 @@ export default function AiSettings() {
             {tab === 'engines' && <>
             <Section icon={PlugZap} title="Engines" hint="Any AI you like: a cloud one with your own key, or a model on your own machine (Ollama, LM Studio, vLLM…). With two engines, the second answers when the first is down."
                 right={<button onClick={() => setDialog('new')} className="kz-btn-primary"><Plus className="w-4 h-4" /> Connect AI</button>}>
-                {!data.engines.length && <div className="rounded-2xl border border-dashed border-white/15 p-8 text-center"><PlugZap className="w-7 h-7 mx-auto text-violet-300" /><p className="mt-2 text-sm font-semibold text-white">No AI connected yet</p><p className="mx-auto mt-1 max-w-md text-xs text-slate-400">Ask AI answers through the AI you connect here, with live data from your clusters.</p><button type="button" onClick={() => setDialog('new')} className="kz-btn-primary !text-xs mt-4"><Plus className="w-4 h-4" /> Connect AI</button></div>}
+                {!data.engines.length && <EmptyState icon={PlugZap} title="No AI connected yet" action={<button type="button" onClick={() => setDialog('new')} className="kz-btn-primary"><Plus className="w-4 h-4" /> Connect AI</button>}>Ask AI answers through the AI you connect here, with live data from your clusters.</EmptyState>}
                 <div className="grid md:grid-cols-2 gap-3">
                     {data.engines.map(e => {
                         const Icon = kindIcon(e.kind)

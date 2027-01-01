@@ -121,7 +121,7 @@ export default function Advisor({ clusterId }) {
 
             <section className="kz-card p-5 space-y-4">
                 <div className="flex flex-wrap items-center gap-3">
-                    <div className="flex gap-1 rounded-xl border border-white/[0.07] bg-white/[0.02] p-1" role="tablist" aria-label="Advice">
+                    <div className="kz-tabs flex gap-1" role="tablist" aria-label="Advice">
                         {[['security', 'Security', ShieldAlert, allFindings.length], ['cost', 'Cost', Coins, costs.length]].map(([k, l, Icon, n]) => (
                             <button key={k} type="button" role="tab" aria-selected={tab === k} onClick={() => setTab(k)} className={`flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold ${tab === k ? 'bg-blue-500/20 text-white' : 'text-slate-400 hover:text-white'}`}><Icon className="w-3.5 h-3.5" /> {l} <span className="text-slate-500">{n}</span></button>
                         ))}

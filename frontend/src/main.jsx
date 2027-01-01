@@ -7,6 +7,7 @@ import '@fontsource-variable/geist-mono'
 import '@fontsource/instrument-serif/latin-400.css'
 import '@fontsource/instrument-serif/latin-400-italic.css'
 import './index.css'
+import './theme-polish.css'
 import { applyTheme, applyAccent } from './utils/theme'
 import { rememberCouponFromUrl } from './utils/coupon'
 

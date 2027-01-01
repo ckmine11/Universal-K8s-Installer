@@ -1,9 +1,11 @@
 import { useState, useEffect, useCallback } from 'react'
 import { Link } from 'react-router-dom'
-import { Globe2, Loader2, RefreshCw, Sparkles, Layers, GitCompareArrows, AlertTriangle } from 'lucide-react'
+import { Globe2, Loader2, RefreshCw, Sparkles, Layers, GitCompareArrows, AlertTriangle, Server, ShieldAlert, CalendarX } from 'lucide-react'
 import { apiFetch, useAuth } from '../context/AuthContext'
 import { can } from '../config/permissions'
-import { PageTitle } from '../components/ui/PageHeader'
+import PageHeader from '../components/ui/PageHeader'
+import StatTile, { StatGrid } from '../components/ui/StatTile'
+import ScoreRing from '../components/ui/ScoreRing'
 import { RISK_TONE } from '../components/ai/RiskCard'
 import { aiJob } from '../components/ai/aiJob'
 import Feedback from '../components/ai/Feedback'
@@ -11,16 +13,6 @@ import Markdown from '../components/ai/Markdown'
 
 // Fleet: every cluster on one page — riskiest first, the same problem on
 // several clusters, Kubernetes and add-on version drift.
-function Tile({ label, value, tone = 'text-white', sub }) {
-    return (
-        <div className="kz-card p-4">
-            <p className="text-[11px] uppercase tracking-wider text-slate-500">{label}</p>
-            <p className={`mt-1 font-display text-2xl font-bold ${tone}`}>{value}</p>
-            {sub && <p className="text-[11px] text-slate-500">{sub}</p>}
-        </div>
-    )
-}
-
 export default function Fleet() {
     const { user } = useAuth()
     const [f, setF] = useState(null)
@@ -36,11 +28,11 @@ export default function Fleet() {
 
     return (
         <div className="max-w-7xl mx-auto space-y-6">
-            <div className="flex flex-wrap items-end gap-3">
-                <div className="flex-1"><PageTitle icon={Globe2} eyebrow="Overview" title="Fleet" description="Every cluster on one page — riskiest first, problems shared by several clusters, versions that drifted apart." /></div>
-                <button onClick={load} disabled={loading} className="kz-btn-ghost !py-2"><RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} /> Refresh</button>
-                {can(user?.role, 'ai:use') && f?.clusters.length > 0 && <button onClick={summarize} disabled={summary?.loading} className="kz-btn-primary !py-2">{summary?.loading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Sparkles className="w-4 h-4" />} What needs attention (AI)</button>}
-            </div>
+            <PageHeader icon={Globe2} eyebrow="Overview" title="Fleet" description="Every cluster on one page — riskiest first, problems shared by several clusters, versions that drifted apart."
+                actions={<>
+                    <button onClick={load} disabled={loading} className="kz-btn-ghost !py-2"><RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} /> Refresh</button>
+                    {can(user?.role, 'ai:use') && f?.clusters.length > 0 && <button onClick={summarize} disabled={summary?.loading} className="kz-btn-primary !py-2">{summary?.loading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Sparkles className="w-4 h-4" />} What needs attention (AI)</button>}
+                </>} />
             {error && <p role="alert" className="text-sm text-red-300">The fleet could not be loaded: {error}{f ? ' — showing the last known state.' : ''}</p>}
             {!f && loading && <div className="flex justify-center py-16"><Loader2 className="w-6 h-6 animate-spin text-blue-400" /></div>}
             {summary && !summary.loading && (
@@ -50,13 +42,13 @@ export default function Fleet() {
             )}
             {f && (
                 <>
-                    <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
-                        <Tile label="Clusters" value={f.totals.clusters} />
-                        <Tile label="High risk" value={f.totals.high} tone={f.totals.high ? 'text-red-300' : 'text-emerald-300'} />
-                        <Tile label="Open problems" value={f.totals.open} tone={f.totals.open ? 'text-amber-300' : 'text-emerald-300'} sub={f.totals.critical ? `${f.totals.critical} critical` : null} />
-                        <Tile label="Out of support" value={f.totals.unsupported} tone={f.totals.unsupported ? 'text-red-300' : 'text-emerald-300'} sub="Kubernetes version" />
-                        <Tile label="Version spread" value={`${f.k8s.spread} minor`} tone={f.k8s.spread > 1 ? 'text-amber-300' : 'text-emerald-300'} />
-                    </div>
+                    <StatGrid className="grid-cols-2 md:grid-cols-3 xl:grid-cols-5">
+                        <StatTile icon={Server} label="Clusters" value={f.totals.clusters} />
+                        <StatTile icon={ShieldAlert} label="High risk" value={f.totals.high} tone={f.totals.high ? 'bad' : 'good'} />
+                        <StatTile icon={AlertTriangle} label="Open problems" value={f.totals.open} tone={f.totals.open ? 'warn' : 'good'} sub={f.totals.critical ? `${f.totals.critical} critical` : null} />
+                        <StatTile icon={CalendarX} label="Out of support" value={f.totals.unsupported} tone={f.totals.unsupported ? 'bad' : 'good'} sub="Kubernetes version" />
+                        <StatTile icon={GitCompareArrows} label="Version spread" value={`${f.k8s.spread} minor`} tone={f.k8s.spread > 1 ? 'warn' : 'good'} />
+                    </StatGrid>
 
                     {f.shared.length > 0 && (
                         <section className="kz-card p-5 space-y-3">
@@ -80,13 +72,13 @@ export default function Fleet() {
                         <h3 className="text-base font-semibold text-white mb-3">Clusters — riskiest first</h3>
                         {!f.clusters.length && <p className="text-sm text-slate-400">No clusters yet.</p>}
                         <div className="overflow-x-auto">
-                            <table className="w-full text-sm">
-                                <thead className="text-left text-[11px] uppercase tracking-wider text-slate-500"><tr><th className="py-2 pr-3">Cluster</th><th className="pr-3" title="Health score: 100 is safest; every point off has a reason on the cluster page">Health</th><th className="pr-3">Biggest risk</th><th className="pr-3">Kubernetes</th><th className="pr-3">Nodes</th><th className="pr-3">Open</th><th>Add-ons</th></tr></thead>
+                            <table className="kz-table w-full text-sm">
+                                <thead><tr><th className="py-2 pr-3">Cluster</th><th className="pr-3" title="Health score: 100 is safest; every point off has a reason on the cluster page">Health</th><th className="pr-3">Biggest risk</th><th className="pr-3">Kubernetes</th><th className="pr-3">Nodes</th><th className="pr-3">Open</th><th>Add-ons</th></tr></thead>
                                 <tbody>
                                     {f.clusters.map(c => (
-                                        <tr key={c.id} className="border-t border-white/5 align-top">
+                                        <tr key={c.id}>
                                             <td className="py-2.5 pr-3"><Link to={`/cluster/${c.id}`} className="font-semibold text-white hover:text-blue-300">{c.name}</Link></td>
-                                            <td className="pr-3">{c.risk ? <span className={`inline-flex rounded-full border px-2 py-0.5 text-[11px] font-bold ${RISK_TONE[c.risk.level]?.chip}`} title="Health score — 100 is safest">{c.risk.score}/100 · {c.risk.level} risk</span> : '—'}</td>
+                                            <td className="pr-3">{c.risk ? <span className="inline-flex items-center gap-2 whitespace-nowrap"><ScoreRing size={38} score={c.risk.score} level={c.risk.level} title="Health score — 100 is safest" /><span className={`text-xs font-semibold ${RISK_TONE[c.risk.level]?.text}`}>{RISK_TONE[c.risk.level]?.label}</span></span> : '—'}</td>
                                             <td className="pr-3 text-xs text-slate-400">{c.risk?.top || '—'}</td>
                                             <td className="pr-3 font-mono text-xs text-slate-300">{c.k8sVersion || '—'}</td>
                                             <td className="pr-3 text-xs text-slate-400">{c.nodes}{c.controlPlanes > 1 ? ` (${c.controlPlanes} CP)` : ''}</td>

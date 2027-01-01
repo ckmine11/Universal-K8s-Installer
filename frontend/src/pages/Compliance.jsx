@@ -4,6 +4,7 @@ import { apiFetch, useAuth } from '../context/AuthContext'
 import { can } from '../config/permissions'
 import { useToast } from '../components/ToastProvider'
 import PageHeader from '../components/ui/PageHeader'
+import EmptyState from '../components/ui/EmptyState'
 import {
     ShieldCheck, Play, Loader2, FileDown, FileJson, BadgeCheck, CheckCircle2, XCircle, AlertTriangle, CircleDashed, MinusCircle,
     ChevronDown, Wrench, ScrollText, Siren, CalendarClock, Fingerprint, Server, ListChecks, Lock, RotateCcw, Download, Clock
@@ -227,11 +228,7 @@ export default function Compliance() {
                     <button onClick={() => loadReport(cluster.latest?.id)} className="kz-btn-ghost !py-1.5 !text-xs">Try again</button></div>
             )}
             {cluster && !cluster.latest && !running && (
-                <div className="kz-card p-8 text-center">
-                    <ShieldCheck className="w-10 h-10 mx-auto text-blue-300/70" />
-                    <p className="mt-3 text-slate-300">{cluster.name} has not been scanned yet.</p>
-                    <p className="mt-1 text-sm text-slate-500">A scan reads the control-plane and every node over SSH (nothing is changed) and takes 1–5 minutes.</p>
-                </div>
+                <EmptyState className="mb-6" icon={ShieldCheck} title={`${cluster.name} has not been scanned yet`}>A scan reads the control-plane and every node over SSH (nothing is changed) and takes 1–5 minutes.</EmptyState>
             )}
 
             {report && (<>

@@ -33,9 +33,9 @@ export default function DeliverySettings() {
     useEffect(() => { const t = tabsRef.current, e = t?.querySelector('[aria-selected=true]'); if (e) t.scrollLeft = e.offsetLeft - t.offsetLeft - 24 }, [tab])
 
     return (
-        <div className="max-w-5xl mx-auto">
+        <div className="max-w-7xl mx-auto">
             <PageHeader eyebrow="Workspace" title="Delivery settings" icon={Layers} description="How apps get to your clusters: environments and who must approve, where charts come from, CI tokens and promotions." />
-            <div ref={tabsRef} role="tablist" aria-label="Delivery settings" className="mb-6 flex gap-1 w-fit max-w-full overflow-x-auto rounded-2xl border border-white/10 bg-black/25 p-1">
+            <div ref={tabsRef} role="tablist" aria-label="Delivery settings" className="kz-tabs mb-6 flex gap-1 w-fit max-w-full overflow-x-auto">
                 {TABS.map(([k, label, Icon]) => (
                     <button key={k} type="button" role="tab" aria-selected={tab[0] === k} onClick={() => setParams({ tab: k }, { replace: true })}
                         className={`flex items-center gap-2 whitespace-nowrap rounded-xl px-4 py-2 text-sm font-semibold transition ${tab[0] === k ? 'bg-white/[0.08] text-white shadow-[inset_0_1px_0_rgba(255,255,255,.08)]' : 'text-slate-400 hover:text-white'}`}><Icon className="w-4 h-4" />{label}</button>
