@@ -49,6 +49,15 @@ function workloadOf(pod, rsOwner) {
 
 const SECRETISH = /pass(word)?|secret|token|api[_-]?key|private[_-]?key|credential/i
 
+const MAX_ROWS = 1000
+const W = { high: 10, medium: 4, low: 1 }
+/** The security score (100 = nothing found) and counts, of the workloads people run themselves. */
+export function scoreOf(findings) {
+    const mine = findings.filter(f => f.scope === 'app')
+    const n = (s) => mine.filter(f => f.severity === s).length
+    return { score: Math.max(0, 100 - mine.reduce((a, f) => a + W[f.severity], 0)), counts: { high: n('high'), medium: n('medium'), low: n('low') } }
+}
+
 /**
  * The advisor's facts from ADVISOR_SCRIPT output.
  * rates: { cpu: per core-month, memGb: per GiB-month, currency }
@@ -56,8 +65,8 @@ const SECRETISH = /pass(word)?|secret|token|api[_-]?key|private[_-]?key|credenti
  */
 export function analyze(out, { rates = { cpu: 1100, memGb: 250, currency: '₹' } } = {}) {
     const s = sections(out)
-    let pods = []
-    try { pods = JSON.parse(s.PODS || '{}').items || [] } catch { }
+    let pods = [], readable = false
+    try { const j = JSON.parse(s.PODS || '{}'); readable = Array.isArray(j.items); pods = j.items || [] } catch { }
     const rsOwner = new Map((s.RS || '').split('\n').filter(Boolean).map(l => l.split('\t')))
     const addons = addonNamespaces()
     const nsKind = (ns) => SYSTEM_NS.test(ns) ? 'system' : addons.has(ns) ? 'add-on' : 'app'
@@ -114,9 +123,6 @@ export function analyze(out, { rates = { cpu: 1100, memGb: 250, currency: '₹' 
     }
     const appNs = [...new Set([...wl.values()].filter(a => a.scope === 'app').map(a => a.namespace))]
     for (const ns of appNs) if (!netpolNs.has(ns)) find({ kind: 'Namespace', name: ns, namespace: ns }, 'low', 'netpol', 'No NetworkPolicy — every pod can reach every other pod', 'Add a default-deny policy and allow only the traffic it needs.')
-    const W = { high: 10, medium: 4, low: 1 }
-    const appFindings = findings.filter(f => f.scope === 'app')
-    const secScore = Math.max(0, 100 - appFindings.reduce((a, f) => a + W[f.severity], 0))
     findings.sort((a, b) => W[b.severity] - W[a.severity] || (a.scope === 'app' ? -1 : 1))
 
     // cost: requests vs real use, per workload
@@ -148,10 +154,11 @@ export function analyze(out, { rates = { cpu: 1100, memGb: 250, currency: '₹' 
     const monthly = Math.round(saveCpu * rates.cpu + (saveMem / GB) * rates.memGb)
 
     return {
+        readable,   // false: Kubernetes did not answer — no findings then means nothing
         checkedAt: new Date().toISOString(),
-        security: { score: secScore, findings: findings.slice(0, 150), counts: { high: appFindings.filter(f => f.severity === 'high').length, medium: appFindings.filter(f => f.severity === 'medium').length, low: appFindings.filter(f => f.severity === 'low').length } },
+        security: { ...scoreOf(findings), findings: findings.slice(0, MAX_ROWS) },
         cost: {
-            workloads: costWl.slice(0, 100), rates,
+            workloads: costWl.slice(0, MAX_ROWS), rates,
             nodes: { count: nodes.length, total, requested, used },
             savings: { cpu: saveCpu, mem: saveMem, monthly, text: monthly > 0 ? `About ${rates.currency}${monthly.toLocaleString('en-IN')} a month (${cores(saveCpu)} and ${mem(saveMem)} asked for but not used)` : 'Nothing much to save right now' }
         }

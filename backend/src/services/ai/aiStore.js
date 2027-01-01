@@ -15,7 +15,9 @@ export const AUTONOMY = ['suggest', 'approve', 'auto']
 const DEFAULTS = { enabled: true, providers: [], routes: {}, autonomy: 'approve', actionsEnabled: true, maskEmails: false, maskIps: false, chatops: {}, costRates: { cpu: 1100, memGb: 250, currency: '₹' } }
 
 let cache = null
-const load = () => { if (!cache) { try { cache = JSON.parse(fs.readFileSync(FILE, 'utf8')) } catch { cache = {} } cache.orgs ||= {}; cache.usage ||= {} } return cache }
+// a damaged file is set aside, not overwritten by the next save (it holds every engine and key)
+const keepUnreadable = (e) => { if (e.code === 'ENOENT') return; const copy = `${FILE}.unreadable-${Date.now()}`; try { fs.copyFileSync(FILE, copy) } catch { } console.error(`[AI] ai.json could not be read (${e.message}) — kept as ${copy}`) }
+const load = () => { if (!cache) { try { cache = JSON.parse(fs.readFileSync(FILE, 'utf8')) } catch (e) { keepUnreadable(e); cache = {} } cache.orgs ||= {}; cache.usage ||= {} } return cache }
 const save = () => { fs.mkdirSync(DATA_DIR, { recursive: true }); writeFileAtomicSync(FILE, JSON.stringify(load(), null, 2)) }
 
 let traces = null

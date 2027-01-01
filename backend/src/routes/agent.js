@@ -34,7 +34,7 @@ function installCommands(req, record) {
 // Generate a new agent registration token + install command
 router.post('/agent/token', requireAuth, requirePermission('agent:manage'), async (req, res) => {
     try {
-        const { label } = req.body
+        const label = typeof req.body?.label === 'string' ? req.body.label.replace(/\s+/g, ' ').trim().slice(0, 60) : ''
         const { id: ownerId, username: ownerUsername, orgId } = req.user
 
         const record = await agentService.generateToken(ownerId, ownerUsername, orgId, label)
@@ -71,6 +71,8 @@ router.get('/agent/list', requireAuth, async (req, res) => {
             ownerUsername: a.ownerUsername,
             registeredNodeIps: a.registeredNodeIps,
             status: agentService.isAgentOnline(a.agentId) ? 'online' : (a.status === 'pending' ? 'pending' : 'offline'),
+            // an older build works for SSH, but not for everything: the page offers the reinstall command
+            outdated: agentService.isAgentOnline(a.agentId) && !!agentService.agentCaps.get(a.agentId) && !['tcp', 'tcp-direct', 'hostkey', 'stdin'].every(c => agentService.agentSupports(a.agentId, c)),
             lastSeen: a.lastSeen,
             createdAt: a.createdAt
         }))
@@ -96,7 +98,7 @@ router.get('/agent/has-online', requireAuth, async (req, res) => {
 // Check IP-to-agent mapping (wizard uses this to show agent status per node)
 router.post('/agent/check-ips', requireAuth, async (req, res) => {
     try {
-        const { ips } = req.body
+        const ips = req.body?.ips
         if (!Array.isArray(ips)) return res.status(400).json({ error: 'ips must be an array' })
         const result = await agentService.getStatusForIps(ips, req.user.id, req.user.role, req.user.orgId)
         res.json(result)
@@ -112,6 +114,7 @@ router.get('/agent/:agentId/install-command', requireAuth, requirePermission('ag
         const agent = await agentService.getAgentById(req.params.agentId)
         const mine = agent && ((agent.orgId && agent.orgId === req.user.orgId) || (!agent.orgId && agent.ownerId === req.user.id))
         if (!mine) return res.status(404).json({ error: 'Agent not found' })
+        if (!agent.token) return res.status(409).json({ error: 'The token of this agent cannot be read any more (the server key changed). Add a new agent and remove this one.' })
         res.json({ agentId: agent.agentId, label: agent.label, ...installCommands(req, agent) })
     } catch (error) {
         res.status(500).json({ error: error.message })

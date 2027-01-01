@@ -311,9 +311,10 @@ function connect() {
             const result = stdin != null
                 ? await ssh.execCommand(command, { stdin: String(stdin), execOptions: { pty: !!pty } })
                 : await ssh.execCommand(command, { options: { pty: true } });
-            // code is null when the process was killed by a signal — that's a failure, not success
-            const exitCode = typeof result.code === 'number' ? result.code : (result.signal ? 1 : 0);
-            send({ type: 'command-result', commandId, stdout: result.stdout, stderr: result.stderr, exitCode, ...(ssh.kubeezHostKey ? { hostKey: ssh.kubeezHostKey } : {}) });
+            // no exit code: the process was killed, or the SSH connection dropped while it ran — a failure, never success
+            const exitCode = typeof result.code === 'number' ? result.code : 1;
+            const stderr = typeof result.code === 'number' || result.signal ? result.stderr : `${result.stderr || ''}\nThe SSH connection to ${ip} closed before the command finished.`.trim();
+            send({ type: 'command-result', commandId, stdout: result.stdout, stderr, exitCode, ...(ssh.kubeezHostKey ? { hostKey: ssh.kubeezHostKey } : {}) });
         } catch (error) {
             log(`SSH error on ${ip}:`, error.message);
             send({ type: 'command-result', commandId, stdout: '', stderr: error.message, exitCode: 1, ...(error.hostKey ? { hostKey: error.hostKey, hostKeyChanged: true } : {}) });

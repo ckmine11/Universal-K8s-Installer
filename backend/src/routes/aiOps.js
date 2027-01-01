@@ -1,4 +1,4 @@
-import { randomBytes } from 'crypto'
+import { randomBytes, createHash } from 'crypto'
 import express from 'express'
 import { requirePermission } from '../middleware/authMiddleware.js'
 import { canSeeCluster, canOn, accessOn, nsMatches, kubeLevelOn } from '../services/accessControl.js'
@@ -70,6 +70,8 @@ async function runJob(req, res, key, work, { fresh = false, decorate = (v) => v,
     sweep()
     let id = byKey.get(key), j = id && jobs.get(id)
     if (j && fresh && j.status !== 'running') { jobs.delete(id); j = null }
+    // a failed answer is not kept: asking again really asks again (the engine may be back)
+    if (j?.status === 'failed') j = null
     if (!j) {
         id = randomBytes(8).toString('hex')
         j = { id, key, owner: req.user.orgId, status: 'running', started: new Date().toISOString(), at: Date.now() }
@@ -170,7 +172,7 @@ router.post('/generate-yaml', requirePermission('ai:use'), async (req, res) => {
     const namespace = String(req.body?.namespace || 'default')
     const description = String(req.body?.description || '').slice(0, 2000)
     const context = `Kubernetes ${cluster.k8sVersion}; installed add-ons: ${Object.entries(cluster.addons || {}).filter(([, v]) => v).map(([k]) => k).join(', ') || 'none'}`
-    await runJob(req, res, `yaml:${req.user.id}:${cluster.id}:${namespace}:${Buffer.from(description).toString('base64').slice(0, 200)}`,
+    await runJob(req, res, `yaml:${req.user.id}:${cluster.id}:${namespace}:${createHash('sha256').update(description).digest('hex')}`,
         () => generateManifests(req.user, { description, namespace, context, addons: Object.entries(cluster.addons || {}).filter(([, v]) => v).map(([k]) => k), lookup: (kind, name) => selectorOf(cluster, namespace, kind, name), storage: storageOf(cluster) }), { fresh: true })
 })
 // what an existing workload's pods are labelled and listen on — for "expose deployment web"
@@ -201,7 +203,7 @@ router.post('/advisor/:clusterId/summary', requirePermission('ai:use'), async (r
             system: 'You are a Kubernetes security and cost advisor. From the findings, give the 5 most important things to do first, most valuable first: one line each, what and why, naming the workload. High security risks before cost. Only use the findings given.',
             data: [{ label: 'findings', text: advisorText(a) }], question: 'What should we fix first?' })
         return { summary: r.text, engine: { provider: r.provider, model: r.model, ms: r.ms, traceId: r.traceId } }
-    })
+    }, { fresh: !!req.body?.fresh })
 })
 
 // ── Fleet: the AI summary ──
@@ -248,7 +250,7 @@ router.post('/changes/:clusterId/summary', requirePermission('ai:use'), async (r
         const r = await withTimeout(collectChanges(cluster, { hours }), 60000, 'The cluster did not answer in time')
         const items = nss ? r.items.filter(i => !i.ns || nsMatches(nss, i.ns)) : r.items
         return summarizeChanges(req.user, cluster, { ...r, items })
-    })
+    }, { fresh: !!req.body?.fresh })
 })
 
 // ── Risk score (facts, no AI) ──

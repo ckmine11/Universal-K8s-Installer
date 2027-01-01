@@ -1,4 +1,5 @@
 import { Fragment } from 'react'
+import CopyButton from '../ui/CopyButton'
 
 // The AI's answer as formatted text: code blocks, headings, tables, lists, bold,
 // inline code and links. Built from React elements only — never raw HTML — so
@@ -37,7 +38,11 @@ export default function Markdown({ text }) {
             const body = []; i++
             while (i < lines.length && !/^\s*```/.test(lines[i])) body.push(lines[i++])
             i++
-            blocks.push(<pre key={i} className="my-2 overflow-x-auto rounded-xl border border-white/[0.07] bg-black/40 p-3 font-mono text-[12px] leading-relaxed text-slate-200 whitespace-pre">{body.join('\n')}</pre>)
+            blocks.push(
+                <div key={i} className="my-2 relative group/code">
+                    <pre className="overflow-x-auto rounded-xl border border-white/[0.07] bg-black/40 p-3 pr-20 font-mono text-[12px] leading-relaxed text-slate-200 whitespace-pre">{body.join('\n')}</pre>
+                    <CopyButton text={body.join('\n')} ariaLabel="Copy this code" className="absolute top-2 right-2 inline-flex items-center gap-1 rounded-lg border border-white/10 bg-[#141518] px-2 py-1 text-[11px] text-slate-300 hover:text-white" />
+                </div>)
             continue
         }
         // | a | b | + |---|---|

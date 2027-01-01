@@ -12,7 +12,7 @@ import { canAccessResource } from '../../utils/access.js'
 import { neverInstalled } from '../../utils/clusterState.js'
 import { riskScore, newestSnapshot, cachedSnapshot } from './risk.js'
 import { fleetView } from './fleet.js'
-import { ADVISOR_SCRIPT, analyze as analyzeAdvisor } from './advisor.js'
+import { ADVISOR_SCRIPT, analyze as analyzeAdvisor, scoreOf } from './advisor.js'
 import { aiStore } from './aiStore.js'
 import { onCluster } from './incidentExplain.js'
 
@@ -68,16 +68,21 @@ export async function fleetFor(user) {
 const advCache = new Map()
 export async function advisorFor(user, cluster, refresh = false) {
     const hit = advCache.get(cluster.id)
-    let a = !refresh && hit && Date.now() - hit.at < 5 * 60e3 ? hit.value : null
+    const rates = aiStore.get(cluster.orgId).costRates
+    // new prices (AI settings) count at once, not after the cache
+    let a = !refresh && hit && JSON.stringify(hit.value.cost.rates) === JSON.stringify(rates) && Date.now() - hit.at < 5 * 60e3 ? hit.value : null
     if (!a) {
         const out = await withTimeout(onCluster(cluster, async (ssh) => (await ssh.execCommand(ADVISOR_SCRIPT)).stdout || ''), 90000, 'The cluster did not answer in time')
         if (!/==END==/.test(out)) throw Object.assign(new Error('Could not read the cluster'), { status: 502 })
-        a = analyzeAdvisor(out, { rates: aiStore.get(cluster.orgId).costRates })
+        a = analyzeAdvisor(out, { rates })
+        // no list of pods is not "nothing found": never a 100/100 because Kubernetes did not answer
+        if (!a.readable) throw Object.assign(new Error('Kubernetes on this cluster did not answer — check that its control plane is up, then try again'), { status: 502 })
         advCache.set(cluster.id, { at: Date.now(), value: a })
     }
     // members limited to some namespaces see only those
     const nss = accessOn(user, cluster).namespaces
     if (!nss) return a
     const mine = (ns) => nsMatches(nss, ns)
-    return { ...a, security: { ...a.security, findings: a.security.findings.filter(f => mine(f.namespace)) }, cost: { ...a.cost, workloads: a.cost.workloads.filter(w => mine(w.namespace)), nodes: null, savings: null }, limited: true }
+    const findings = a.security.findings.filter(f => mine(f.namespace))
+    return { ...a, security: { ...scoreOf(findings), findings }, cost: { ...a.cost, workloads: a.cost.workloads.filter(w => mine(w.namespace)), nodes: null, savings: null }, limited: true }
 }

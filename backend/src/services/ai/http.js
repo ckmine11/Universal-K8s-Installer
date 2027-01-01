@@ -36,6 +36,18 @@ export function checkProviderUrl(url) {
     return u
 }
 
+// The connection broke while the answer was coming in: Node then tells only the response,
+// not the request. Without this nothing ever settled — and the engine's place in the
+// queue stayed taken, so a model on one's own machine (one question at a time) was stuck.
+function dropped(res, timer, reject) {
+    const fail = (e) => {
+        clearTimeout(typeof timer === 'function' ? timer() : timer)
+        reject(e instanceof AiHttpError ? e : new AiHttpError('The connection to the AI engine was lost while it was answering', { code: 'NETWORK', retryable: true }))
+    }
+    res.on('error', fail)
+    res.on('close', () => { if (!res.complete) fail() })
+}
+
 /**
  * JSON request with a hard timeout. Retryable: timeouts, connection errors, 408/409/429/5xx/529.
  * opts.createConnection — send through a given stream (cluster tunnel); opts.trusted — skip the address check.
@@ -52,6 +64,7 @@ export function requestJson(method, url, body, { headers = {}, timeoutMs = 60000
             headers: { ...(data ? { 'content-type': 'application/json', 'content-length': Buffer.byteLength(data) } : {}), accept: 'application/json', 'user-agent': 'KubeEZ-AI/1', ...headers }
         }, (res) => {
             let size = 0; const chunks = []
+            dropped(res, timer, reject)
             res.on('data', c => { size += c.length; if (size <= maxBytes) chunks.push(c) })
             res.on('end', () => {
                 clearTimeout(timer)
@@ -94,6 +107,7 @@ export function requestStream(url, body, { headers = {}, timeoutMs = 60000, crea
             // an error comes back as plain JSON, not as a stream
             if (res.statusCode < 200 || res.statusCode >= 300) {
                 const chunks = []
+                dropped(res, timer, reject)
                 res.on('data', c => chunks.push(c))
                 res.on('end', () => {
                     clearTimeout(timer)
@@ -129,7 +143,7 @@ export function requestStream(url, body, { headers = {}, timeoutMs = 60000, crea
                 if (failed && !text) return reject(failed)
                 resolve({ text, model, usage })
             })
-            res.on('error', (e) => { clearTimeout(timer); reject(new AiHttpError(e.message, { code: 'NETWORK', retryable: true })) })
+            dropped(res, () => timer, reject)
         })
         arm()
         req.on('error', (e) => { clearTimeout(timer); reject(e instanceof AiHttpError ? e : new AiHttpError(e.message, { code: 'NETWORK', retryable: true })) })

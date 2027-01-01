@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react'
 import { Loader2, ShieldCheck, Eye, Play, Undo2, CheckCircle2, XCircle, AlertTriangle, Boxes, FileCode2 } from 'lucide-react'
 import { apiFetch, useAuth } from '../../context/AuthContext'
 import { kubeLevel, can } from '../../config/permissions'
+import { clusterState } from '../../utils/clusterStatus'
 import { useToast } from '../ToastProvider'
 
 // YAML in an AI answer → applied from the chat, safely: Check & fix (KubeEZ's
@@ -29,7 +30,7 @@ export default function ChatYaml({ yaml: initial, question }) {
     const [done, setDone] = useState(null)
     const [busy, setBusy] = useState(null)
     const [error, setError] = useState(null)
-    useEffect(() => { apiFetch('/api/clusters/list').then(r => r.ok ? r.json() : []).then(l => { const ok = (Array.isArray(l) ? l : []).filter(c => c.status !== 'failed'); setClusters(ok); if (ok.length === 1) setClusterId(ok[0].id) }).catch(() => setClusters([])) }, [])
+    useEffect(() => { apiFetch('/api/clusters/list').then(r => r.ok ? r.json() : []).then(l => { const ok = (Array.isArray(l) ? l : []).filter(c => !['failed', 'cancelled', 'installing'].includes(clusterState(c))); setClusters(ok); if (ok.length === 1) setClusterId(ok[0].id) }).catch(() => setClusters([])) }, [])
     const mayApply = can(user?.role, 'ai:apply')
     const canEdit = clusterId && mayApply && ['edit', 'admin'].includes(kubeLevel(user?.role, clusterId))
 
@@ -47,12 +48,12 @@ export default function ChatYaml({ yaml: initial, question }) {
             {clusters && !done && (
                 <div className="flex flex-wrap items-end gap-2">
                     {clusters.length > 1 && (
-                        <select className="kz-input !w-auto !py-1 !text-xs" value={clusterId} onChange={e => { setClusterId(e.target.value); setPreview(null) }} aria-label="Cluster">
+                        <select className="kz-input !w-auto !py-1 !text-xs" value={clusterId} disabled={!!busy} onChange={e => { setClusterId(e.target.value); setPreview(null) }} aria-label="Cluster">
                             <option value="">Cluster…</option>
                             {clusters.map(c => <option key={c.id} value={c.id}>{c.clusterName}</option>)}
                         </select>
                     )}
-                    {clusters.length > 0 && <input className="kz-input !w-36 !py-1 !text-xs font-mono" value={ns} onChange={e => { setNs(e.target.value.trim()); setPreview(null) }} aria-label="Namespace" title="Namespace" />}
+                    {clusters.length > 0 && <input className="kz-input !w-36 !py-1 !text-xs font-mono" value={ns} disabled={!!busy} onChange={e => { setNs(e.target.value.trim()); setPreview(null); setChecked(null) }} aria-label="Namespace" title="Namespace" />}
                     <button onClick={check} disabled={!!busy} className="kz-btn-ghost !py-1 !text-xs">{busy === 'check' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <ShieldCheck className="w-3.5 h-3.5" />} Check & fix</button>
                     {clusters.length > 0 && <button onClick={dryRun} disabled={!!busy || !clusterId || !canEdit || !checked || checked.blocked} className="kz-btn-ghost !py-1 !text-xs" title={!checked ? 'Check it first' : !canEdit && clusterId ? (mayApply ? 'Needs Kubernetes edit access on this cluster' : 'Needs "Ask & apply" KubeEZ AI access') : ''}>{busy === 'dry' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Eye className="w-3.5 h-3.5" />} Dry-run</button>}
                     {preview?.ok && <button onClick={apply} disabled={!!busy} className="kz-btn-primary !py-1 !text-xs">{busy === 'apply' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Play className="w-3.5 h-3.5" />} Apply</button>}

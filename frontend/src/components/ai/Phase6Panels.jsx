@@ -1,10 +1,12 @@
 import { useState, useEffect, useCallback } from 'react'
-import { Loader2, Trash2, Copy, Download, KeyRound, Plus, Check } from 'lucide-react'
+import { Loader2, Trash2, Download, KeyRound, Plus, Check } from 'lucide-react'
 import { apiFetch } from '../../context/AuthContext'
 import { useToast } from '../ToastProvider'
+import LoadError from '../ui/LoadError'
+import CopyButton from '../ui/CopyButton'
 
 // AI settings: MCP tokens, the AI-BOM, and learning from 👍 answers.
-const copy = (text, toast) => { navigator.clipboard?.writeText(text); toast({ title: 'Copied', type: 'success' }) }
+const send = async (url, opts) => { const r = await apiFetch(url, opts); const d = await r.json().catch(() => ({})); if (!r.ok) throw new Error(d.error || `HTTP ${r.status}`); return d }
 const origin = () => window.location.origin
 
 async function download(url, name) {
@@ -21,15 +23,16 @@ export function McpPanel() {
     const [name, setName] = useState('')
     const [days, setDays] = useState(90)
     const [fresh, setFresh] = useState(null)
-    const load = useCallback(() => apiFetch('/api/ai/mcp/tokens').then(r => r.json()).then(d => setTokens(d.tokens || [])).catch(() => setTokens([])), [])
+    const [error, setError] = useState(null)
+    const [busy, setBusy] = useState(false)
+    const load = useCallback(() => send('/api/ai/mcp/tokens').then(d => { setTokens(d.tokens || []); setError(null) }).catch(e => setError(e.message)), [])
     useEffect(() => { load() }, [load])
     const create = async () => {
-        const r = await apiFetch('/api/ai/mcp/tokens', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name, days }) })
-        const d = await r.json().catch(() => ({}))
-        if (!r.ok) return toast({ title: 'Not created', message: d.error, type: 'error' })
-        setFresh(d); setName(''); load()
+        setBusy(true)
+        try { setFresh(await send('/api/ai/mcp/tokens', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name, days }) })); setName(''); load() }
+        catch (e) { toast({ title: 'Not created', message: e.message, type: 'error' }) } finally { setBusy(false) }
     }
-    const revoke = async (t) => { if (!window.confirm(`Revoke "${t.name}"? Clients using it stop working.`)) return; await apiFetch(`/api/ai/mcp/tokens/${t.id}`, { method: 'DELETE' }); load() }
+    const revoke = async (t) => { if (!window.confirm(`Revoke "${t.name}"? Clients using it stop working.`)) return; try { await send(`/api/ai/mcp/tokens/${t.id}`, { method: 'DELETE' }); if (fresh?.token?.startsWith(t.prefix)) setFresh(null) } catch (e) { toast({ title: 'Not revoked', message: e.message, type: 'error' }) } load() }
     const url = `${origin()}/api/mcp`
     const cmd = fresh ? `claude mcp add --transport http kubeez ${url} --header "Authorization: Bearer ${fresh.token}"` : ''
     const json = fresh ? JSON.stringify({ mcpServers: { kubeez: { type: 'http', url, headers: { Authorization: `Bearer ${fresh.token}` } } } }, null, 2) : ''
@@ -40,19 +43,20 @@ export function McpPanel() {
             <div className="flex flex-wrap items-end gap-2">
                 <div><label className="kz-label" htmlFor="mcp-name">Token name</label><input id="mcp-name" className="kz-input !w-64" value={name} onChange={e => setName(e.target.value)} maxLength={60} placeholder="Claude Code on my laptop" /></div>
                 <div><label className="kz-label" htmlFor="mcp-days">Valid for</label><select id="mcp-days" className="kz-input !w-32" value={days} onChange={e => setDays(Number(e.target.value))}><option value={30}>30 days</option><option value={90}>90 days</option><option value={365}>1 year</option></select></div>
-                <button onClick={create} disabled={name.trim().length < 2} className="kz-btn-primary !py-2"><Plus className="w-4 h-4" /> Create token</button>
+                <button onClick={create} disabled={busy || name.trim().length < 2} className="kz-btn-primary !py-2"><Plus className="w-4 h-4" /> Create token</button>
             </div>
             {fresh && (
                 <div className="rounded-2xl border border-emerald-400/25 bg-emerald-500/[0.05] p-4 space-y-2 text-xs">
                     <p className="flex items-center gap-1.5 font-semibold text-emerald-200"><Check className="w-4 h-4" /> Copy it now — it is not shown again.</p>
-                    <div className="flex items-center gap-2"><code className="flex-1 truncate rounded bg-black/40 px-2 py-1.5 text-blue-200">{fresh.token}</code><button onClick={() => copy(fresh.token, toast)} className="kz-btn-ghost !py-1 !text-xs"><Copy className="w-3 h-3" /></button></div>
+                    <div className="flex items-center gap-2"><code className="flex-1 truncate rounded bg-black/40 px-2 py-1.5 text-blue-200">{fresh.token}</code><CopyButton text={fresh.token} className="kz-btn-ghost !py-1 !text-xs shrink-0" /></div>
                     <p className="text-slate-400">Claude Code:</p>
-                    <div className="flex items-start gap-2"><code className="flex-1 break-all rounded bg-black/40 px-2 py-1.5 text-slate-200">{cmd}</code><button onClick={() => copy(cmd, toast)} className="kz-btn-ghost !py-1 !text-xs"><Copy className="w-3 h-3" /></button></div>
+                    <div className="flex items-start gap-2"><code className="flex-1 break-all rounded bg-black/40 px-2 py-1.5 text-slate-200">{cmd}</code><CopyButton text={cmd} className="kz-btn-ghost !py-1 !text-xs shrink-0" /></div>
                     <p className="text-slate-400">Other clients (JSON config):</p>
-                    <div className="flex items-start gap-2"><pre className="flex-1 overflow-auto rounded bg-black/40 px-2 py-1.5 text-slate-200">{json}</pre><button onClick={() => copy(json, toast)} className="kz-btn-ghost !py-1 !text-xs"><Copy className="w-3 h-3" /></button></div>
+                    <div className="flex items-start gap-2"><pre className="flex-1 overflow-auto rounded bg-black/40 px-2 py-1.5 text-slate-200">{json}</pre><CopyButton text={json} className="kz-btn-ghost !py-1 !text-xs shrink-0" /></div>
                     <p className="text-slate-500">Then ask it, e.g. “Which of my clusters is most at risk, and why?” or “Explain the open problems on prod”.</p>
                 </div>
             )}
+            {error && <LoadError what="Could not load your tokens" error={error} onRetry={load} />}
             {tokens?.length > 0 && (
                 <ul className="space-y-1.5">
                     {tokens.map(t => (
@@ -73,7 +77,10 @@ export function McpPanel() {
 export function AiBomPanel() {
     const { toast } = useToast()
     const [b, setB] = useState(null)
-    useEffect(() => { apiFetch('/api/ai/bom').then(r => r.ok ? r.json() : null).then(setB).catch(() => setB(null)) }, [])
+    const [error, setError] = useState(null)
+    const load = useCallback(() => { setError(null); return send('/api/ai/bom').then(setB).catch(e => setError(e.message)) }, [])
+    useEffect(() => { load() }, [load])
+    if (error) return <LoadError what="Could not load the AI-BOM" error={error} onRetry={load} />
     if (!b) return <Loader2 className="w-5 h-5 animate-spin text-slate-500" />
     return (
         <div className="space-y-4 text-xs">
@@ -117,9 +124,11 @@ export function AiBomPanel() {
 export function LearningPanel() {
     const { toast } = useToast()
     const [ex, setEx] = useState(null)
-    const load = useCallback(() => apiFetch('/api/ai/learning').then(r => r.json()).then(d => setEx(d.examples || [])).catch(() => setEx([])), [])
+    const [error, setError] = useState(null)
+    const load = useCallback(() => send('/api/ai/learning').then(d => { setEx(d.examples || []); setError(null) }).catch(e => setError(e.message)), [])
     useEffect(() => { load() }, [load])
-    const remove = async (x) => { await apiFetch(`/api/ai/learning/${x.id}`, { method: 'DELETE' }); load() }
+    const remove = async (x) => { try { await send(`/api/ai/learning/${x.id}`, { method: 'DELETE' }) } catch (e) { toast({ title: 'Not removed', message: e.message, type: 'error' }) } load() }
+    if (error && !ex) return <LoadError what="Could not load the examples" error={error} onRetry={load} />
     if (!ex) return <Loader2 className="w-5 h-5 animate-spin text-slate-500" />
     return (
         <div className="space-y-3 text-xs">

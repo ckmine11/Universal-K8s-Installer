@@ -150,12 +150,15 @@ export async function collectChanges(cluster, { hours = 24, from, to = Date.now(
         try {
             const ssh = await (connect || defaultConnect)(cluster)
             try { out = (await ssh.execCommand(CHANGES_SCRIPT)).stdout || '' } finally { ssh.dispose?.() }
-            cache.set(cluster.id, { at: Date.now(), out })
+            // every cluster has namespaces: none means kubectl did not answer — not "nothing changed"
+            if (sections(out).NS) cache.set(cluster.id, { at: Date.now(), out })
+            else { out = ''; clusterError = 'Could not read the cluster: Kubernetes did not answer' }
         } catch (e) { clusterError = `Could not read the cluster: ${e.message}` }
     }
-    const items = [...kubeezChanges(cluster.orgId, cluster.id, { from, to }), ...(out ? parseClusterChanges(out, { from, to }) : [])]
-        .sort((a, b) => b.at.localeCompare(a.at)).slice(0, MAX_ITEMS)
-    return { from: new Date(from).toISOString(), to: new Date(to).toISOString(), items, clusterError }
+    const all = [...kubeezChanges(cluster.orgId, cluster.id, { from, to }), ...(out ? parseClusterChanges(out, { from, to }) : [])]
+        .sort((a, b) => b.at.localeCompare(a.at))
+    const items = all.slice(0, MAX_ITEMS)
+    return { from: new Date(from).toISOString(), to: new Date(to).toISOString(), items, clusterError, ...(all.length > items.length ? { older: all.length - items.length } : {}) }
 }
 
 async function defaultConnect(cluster) {

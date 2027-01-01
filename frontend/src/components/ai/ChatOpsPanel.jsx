@@ -1,8 +1,9 @@
 import { useState } from 'react'
-import { MessageCircle, Copy, Loader2 } from 'lucide-react'
+import { MessageCircle, Loader2 } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import { apiFetch } from '../../context/AuthContext'
 import { useToast } from '../ToastProvider'
+import CopyButton from '../ui/CopyButton'
 
 // AI settings → ChatOps: ask KubeEZ from the Telegram / Slack alert channels.
 function Toggle({ on, onChange, label, disabled }) {
@@ -32,7 +33,7 @@ function SlackSetup({ ch, onSaved }) {
             {ch.slashUrl ? (
                 <>
                     <p>In your Slack app: <b>Slash Commands</b> → create <code className="text-blue-200">/kubeez</code> with this Request URL, then copy <b>Basic Information → Signing Secret</b> here.</p>
-                    <div className="flex items-center gap-2"><code className="flex-1 truncate rounded bg-black/40 px-2 py-1 text-blue-200">{ch.slashUrl}</code><button onClick={() => navigator.clipboard?.writeText(ch.slashUrl)} className="kz-btn-ghost !py-1 !text-[11px]"><Copy className="w-3 h-3" /> Copy</button></div>
+                    <div className="flex items-center gap-2"><code className="flex-1 truncate rounded bg-black/40 px-2 py-1 text-blue-200">{ch.slashUrl}</code><CopyButton text={ch.slashUrl} className="kz-btn-ghost !py-1 !text-[11px]" /></div>
                     <div className="flex items-center gap-2">
                         <input type="password" className="kz-input !py-1.5 !text-xs font-mono" value={secret} onChange={e => setSecret(e.target.value.trim())} placeholder={ch.hasSecret ? 'Saved — paste to replace' : 'Signing secret (32 characters)'} autoComplete="new-password" aria-label="Slack signing secret" />
                         <button onClick={save} disabled={busy || secret.length !== 32} className="kz-btn-primary !py-1.5 !text-xs">{busy && <Loader2 className="w-3 h-3 animate-spin" />}Save</button>
@@ -46,9 +47,10 @@ function SlackSetup({ ch, onSaved }) {
 export default function ChatOpsPanel({ channels, onChanged }) {
     const { toast } = useToast()
     const set = async (ch, enabled) => {
-        const res = await apiFetch(`/api/ai/chatops/${ch.id}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ enabled }) })
-        const d = await res.json().catch(() => ({}))
-        if (!res.ok) return toast({ title: 'Not changed', message: d.error, type: 'error' })
+        try {
+            const res = await apiFetch(`/api/ai/chatops/${ch.id}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ enabled }) })
+            if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error)
+        } catch (e) { return toast({ title: 'Not changed', message: e.message, type: 'error' }) }
         toast({ title: enabled ? `People can ask KubeEZ in ${ch.name}` : `ChatOps off for ${ch.name}`, type: 'success' }); onChanged()
     }
     if (!channels.length) return <p className="text-sm text-slate-400">Add a Telegram or Slack channel under <Link to="/alerts" className="text-blue-400 hover:underline">Alerts</Link> first — ChatOps answers in that same chat.</p>

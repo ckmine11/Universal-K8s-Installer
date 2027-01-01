@@ -49,17 +49,27 @@ class AgentService {
     async _readAgents() {
         try {
             const raw = await fs.promises.readFile(AGENTS_FILE, 'utf8')
-            return JSON.parse(raw).map(({ tokenEnc, tokenHash, ...a }) => {
-                if (tokenEnc) { try { a.token = decrypt(tokenEnc) } catch { a.token = null } }
+            if (!raw.trim()) return []
+            return JSON.parse(raw).map(({ tokenEnc, tokenHash: hash, ...a }) => {
+                if (tokenEnc) {
+                    a.token = decrypt(tokenEnc)
+                    // not readable with this server key (decrypt then hands back what is stored): it stays
+                    // as it is and the hash still knows the agent — starting once with a wrong APP_SECRET
+                    // does not cost every agent its token
+                    if (hash && tokenHash(a.token) !== hash) { a.token = null; a.storedToken = { tokenEnc, tokenHash: hash } }
+                }
                 return a
             })
-        } catch {
-            return []
+        } catch (e) {
+            if (e.code === 'ENOENT') return []
+            // never "no agents": the next write would remove them all, and every agent
+            // that connects would be told its token is invalid and stop for good
+            throw new Error(`The list of Gateway Agents cannot be read right now (${e.message})`)
         }
     }
 
     async _writeAgents(agents) {
-        const stored = agents.map(({ token, ...a }) => token ? { ...a, tokenHash: tokenHash(token), tokenEnc: encrypt(token) } : a)
+        const stored = agents.map(({ token, storedToken, ...a }) => token ? { ...a, tokenHash: tokenHash(token), tokenEnc: encrypt(token) } : { ...a, ...(storedToken || {}) })
         await writeFileAtomic(AGENTS_FILE, JSON.stringify(stored, null, 2), { mode: 0o600 })
     }
 
@@ -105,7 +115,10 @@ class AgentService {
         const agents = await this._readAgents()
         if (typeof token !== 'string' || !token) return null
         const want = Buffer.from(tokenHash(token), 'hex')
-        return agents.find(a => a.token && crypto.timingSafeEqual(Buffer.from(tokenHash(a.token), 'hex'), want)) || null
+        return agents.find(a => {
+            const hash = a.token ? tokenHash(a.token) : a.storedToken?.tokenHash
+            return /^[0-9a-f]{64}$/.test(hash || '') && crypto.timingSafeEqual(Buffer.from(hash, 'hex'), want)
+        }) || null
     }
 
     async getAgentById(agentId) {
@@ -134,11 +147,16 @@ class AgentService {
             agents.splice(idx, 1)
         })
 
-        // Disconnect active socket if online
-        if (this.agentSockets.has(agentId)) {
-            try { this.agentSockets.get(agentId).close(1000, 'Agent removed') } catch { }
-            this.agentSockets.delete(agentId)
-        }
+        // Disconnect active socket if online — what still waits for an answer from it fails now, not after its timeout
+        const ws = this.agentSockets.get(agentId)
+        this.agentSockets.delete(agentId)
+        this.agentCaps.delete(agentId)
+        clearTimeout(this.offlineAlerts.get(agentId)?.timer)
+        this.offlineAlerts.delete(agentId)
+        const gone = new Error('The Gateway Agent was removed')
+        this._rejectPendingForAgent(agentId, gone)
+        this._closeTcpForAgent(agentId, gone)
+        if (ws) { try { ws.close(1000, 'Agent removed') } catch { } }
         return true
     }
 
@@ -149,7 +167,33 @@ class AgentService {
         const early = []
         const keep = (m) => early.push(m)
         ws.on('message', keep)
-        const agent = await this.getAgentByToken(token)
+        ws.on('error', (err) => console.error(`[AgentService] Agent ${agentId} error:`, err.message))
+        // from the first moment: a link that drops while the agent is still being looked up
+        // must not stay "online" for ever
+        let closed = false, watchdog = null
+        ws.on('close', async () => {
+            closed = true
+            clearInterval(watchdog)
+            // whatever was sent over THIS connection gets no answer any more
+            this._rejectPendingForAgent(agentId, new Error(`Agent ${agentId} disconnected`), ws)
+            this._closeTcpForAgent(agentId, new Error('The Gateway Agent disconnected'), ws)
+            // Only tear down if THIS socket is still the active one — the close of
+            // a replaced socket must not unregister its newer reconnection.
+            if (this.agentSockets.get(agentId) !== ws) return
+            this.agentSockets.delete(agentId)
+            this.agentCaps.delete(agentId)
+            this._agentOffline(agentId)
+            await this._updateAgentStatus(agentId, 'offline')
+            console.log(`[AgentService] Agent ${agentId} disconnected`)
+        })
+        let agent
+        try { agent = await this.getAgentByToken(token) } catch (e) {
+            // not the agent's fault: it tries again by itself (4001 would stop it for good)
+            console.error('[AgentService]', e.message)
+            try { ws.close(1013, 'Try again later') } catch { }
+            return false
+        }
+        if (closed || ws.readyState > 1) return false
         if (!agent || agent.agentId !== agentId) {
             ws.off('message', keep)
             ws.close(4001, 'Invalid agent token')
@@ -174,13 +218,14 @@ class AgentService {
             await this._updateAgentIps(agentId, [...(agent.registeredNodeIps || []), 'gateway'])
         }
 
+        if (closed) return false
         console.log(`[AgentService] Agent ${agentId} (${agent.label}) connected as gateway`)
 
         // The agent pings every 20 s. A link that died silently (NAT / proxy /
         // power loss) never fires 'close' — drop it after 60 s of silence so the
         // agent shows offline at once and jobs fail fast instead of hanging.
         let lastHeard = Date.now()
-        const watchdog = setInterval(() => {
+        watchdog = setInterval(() => {
             if (Date.now() - lastHeard > AGENT_DEAD_AFTER_MS) {
                 console.log(`[AgentService] Agent ${agentId} silent for ${AGENT_DEAD_AFTER_MS / 1000}s — dropping the connection`)
                 try { ws.terminate() } catch { }
@@ -217,24 +262,6 @@ class AgentService {
         ws.off('message', keep)
         for (const m of early) ws.emit('message', m)
 
-        ws.on('close', async () => {
-            clearInterval(watchdog)
-            // Only tear down if THIS socket is still the active one — the close of
-            // a replaced socket must not unregister its newer reconnection.
-            if (this.agentSockets.get(agentId) !== ws) return
-            this.agentSockets.delete(agentId)
-            this.agentCaps.delete(agentId)
-            this._rejectPendingForAgent(agentId, new Error(`Agent ${agentId} disconnected`))
-            this._closeTcpForAgent(agentId, new Error('The Gateway Agent disconnected'))
-            this._agentOffline(agentId)
-            await this._updateAgentStatus(agentId, 'offline')
-            console.log(`[AgentService] Agent ${agentId} disconnected`)
-        })
-
-        ws.on('error', (err) => {
-            console.error(`[AgentService] Agent ${agentId} error:`, err.message)
-        })
-
         return true
     }
 
@@ -265,7 +292,12 @@ class AgentService {
 
     // ─── Command Relay ────────────────────────────────────────────
     isAgentOnline(agentId) {
-        return this.agentSockets.has(agentId)
+        return !!this._liveSocket(agentId)
+    }
+    // the agent's connection while it is open (a closing one swallows what is sent to it)
+    _liveSocket(agentId) {
+        const ws = this.agentSockets.get(agentId)
+        return ws && (ws.readyState === undefined || ws.readyState === 1) ? ws : null
     }
 
     // Find the online agent that has a given IP registered
@@ -273,7 +305,7 @@ class AgentService {
         // an agent inside an imported cluster never relays SSH
         const agents = (await this.getAgentsByOwner(ownerId, role, orgId)).filter(a => a.kind !== 'cluster')
         const onlineAgents = agents.filter(a => this.isAgentOnline(a.agentId))
-        return onlineAgents.find(a => a.registeredNodeIps.includes(ip)) || null
+        return onlineAgents.find(a => a.registeredNodeIps?.includes(ip)) || null
     }
 
     // Get the first available Gateway agent for the user
@@ -289,7 +321,7 @@ class AgentService {
 
     // Send a command through the agent and wait for result (promise-based relay)
     async relayCommand(agentId, command, timeoutMs = 60000) {
-        const ws = this.agentSockets.get(agentId)
+        const ws = this._liveSocket(agentId)
         if (!ws) throw new Error(`Agent ${agentId} is not online`)
 
         const commandId = uuidv4()
@@ -301,7 +333,7 @@ class AgentService {
                 reject(new Error(`Command relay timeout after ${timeoutMs}ms`))
             }, timeoutMs)
 
-            this.pendingCommands.set(commandId, { agentId, resolve, reject, timeout })
+            this.pendingCommands.set(commandId, { agentId, ws, resolve, reject, timeout })
             ws.send(JSON.stringify(payload))
         })
     }
@@ -309,7 +341,7 @@ class AgentService {
     // Proxy an SSH command through a Gateway Agent
     // opts.stdin: data for the command's stdin (a secret: never put in the command line), opts.pty
     async relaySSH(agentId, nodeConfig, command, timeoutMs = 600000, opts = {}) {
-        const ws = this.agentSockets.get(agentId)
+        const ws = this._liveSocket(agentId)
         if (!ws) throw new Error(`Agent ${agentId} is not online`)
 
         const commandId = uuidv4()
@@ -334,7 +366,7 @@ class AgentService {
                 reject(new Error(`SSH relay timeout after ${timeoutMs}ms`))
             }, timeoutMs)
 
-            this.pendingCommands.set(commandId, { agentId, resolve, reject, timeout })
+            this.pendingCommands.set(commandId, { agentId, ws, resolve, reject, timeout })
             ws.send(JSON.stringify(payload))
         }).then(
             (r) => { this._agentSawHostKey(nodeConfig, r, expected); return r },
@@ -432,7 +464,7 @@ class AgentService {
      * the agent's SSH session to it. Resolves to a Duplex once it is open.
      */
     openTcp(agentId, nodeConfig, host, port, timeoutMs = 30000) {
-        const ws = this.agentSockets.get(agentId)
+        const ws = this._liveSocket(agentId)
         if (!ws) return Promise.reject(new Error(`Agent ${agentId} is not online`))
         // without a node: the agent connects to host:port itself (an imported cluster's API server, or a Service from inside the cluster)
         if (!nodeConfig && !this.agentSupports(agentId, 'tcp-direct')) {
@@ -459,7 +491,7 @@ class AgentService {
         // unhandled 'error' event (it would take the whole server down)
         duplex.on('error', () => { })
         const expected = nodeConfig ? this._expectedHostKey(agentId, nodeConfig) : null
-        const entry = { agentId, duplex, opened: false, nodeConfig, expected }
+        const entry = { agentId, ws, duplex, opened: false, nodeConfig, expected }
         streams.set(streamId, entry)
         return new Promise((resolve, reject) => {
             entry.timer = setTimeout(() => {
@@ -495,9 +527,10 @@ class AgentService {
         }
     }
 
-    _closeTcpForAgent(agentId, error) {
+    // ws: only what went over that connection (without it: everything of the agent)
+    _closeTcpForAgent(agentId, error, ws = null) {
         for (const [id, entry] of this.tcpStreams) {
-            if (entry.agentId !== agentId) continue
+            if (entry.agentId !== agentId || (ws && entry.ws !== ws)) continue
             this.tcpStreams.delete(id)
             clearTimeout(entry.timer)
             if (!entry.opened) entry.reject(error)
@@ -505,9 +538,9 @@ class AgentService {
         }
     }
 
-    _rejectPendingForAgent(agentId, error) {
+    _rejectPendingForAgent(agentId, error, ws = null) {
         for (const [commandId, pending] of this.pendingCommands) {
-            if (pending.agentId !== agentId) continue
+            if (pending.agentId !== agentId || (ws && pending.ws !== ws)) continue
             clearTimeout(pending.timeout)
             this.pendingCommands.delete(commandId)
             pending.reject(error)
@@ -535,9 +568,12 @@ class AgentService {
 
     // Get agent status summary for a list of IPs
     async getStatusForIps(ips, ownerId, role, orgId) {
-        const agents = await this.getAgentsByOwner(ownerId, role, orgId)
+        // a Gateway Agent reaches every server of its network: one that is online answers for
+        // all of them. The agent inside an imported cluster only reaches that cluster.
+        const agents = (await this.getAgentsByOwner(ownerId, role, orgId)).filter(a => a.kind !== 'cluster' && a.status !== 'pending')
+            .sort((a, b) => this.isAgentOnline(b.agentId) - this.isAgentOnline(a.agentId))
         return ips.map(ip => {
-            const agent = agents.find(a => a.registeredNodeIps.includes(ip))
+            const agent = agents.find(a => a.registeredNodeIps?.includes(ip)) || agents.find(a => a.registeredNodeIps?.includes('gateway'))
             if (!agent) return { ip, status: 'no-agent', agentLabel: null }
             const online = this.isAgentOnline(agent.agentId)
             return {

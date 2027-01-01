@@ -31,6 +31,7 @@ import { planAction } from './actions.js'
 import { riskScore, cachedSnapshot } from './risk.js'
 import { visibleClusters } from './insights.js'
 import { canOn, accessOn, nsMatches, kubeLevelOn } from '../accessControl.js'
+import { neverInstalled } from '../../utils/clusterState.js'
 import { snapshotOf, peekSnapshot, limitSnapshot, queryOf, answerQuery, snapshotText } from './clusterQuery.js'
 import { DIAG, targetOf, podIncident, podEvidence, quickDiagnosis, logTail, describeCmd } from './podDoctor.js'
 import { explainIncident } from './doctor.js'
@@ -104,7 +105,7 @@ const openIncidents = (sc) => incidentDetector.getIncidents()
 const sev = (i) => i.severity === 'critical' ? '🔴' : i.severity === 'info' ? '🔵' : '🟠'
 const RISK = { low: '🟢', medium: '🟡', high: '🔴' }
 
-async function clustersOf(sc) { return (sc.visible || (await clusterStore.getClusters().catch(() => [])).filter(c => c.orgId === sc.orgId)).filter(c => c.status !== 'failed') }
+async function clustersOf(sc) { return (sc.visible || (await clusterStore.getClusters().catch(() => [])).filter(c => c.orgId === sc.orgId)).filter(c => !neverInstalled(c)) }   // a failed upgrade still leaves a running cluster
 const findCluster = (clusters, text) => clusters.find(c => new RegExp(`\\b${String(c.clusterName).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i').test(text)) || (clusters.length === 1 ? clusters[0] : null)
 
 function listText(sc, state) {

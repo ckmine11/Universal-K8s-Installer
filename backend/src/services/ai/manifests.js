@@ -9,6 +9,7 @@ import { randomBytes } from 'crypto'
 import { parseAllDocuments, stringify } from 'yaml'
 import { DATA_DIR } from '../../utils/paths.js'
 import { writeFileAtomicSync } from '../../utils/atomicWrite.js'
+import { encrypt, decrypt } from '../../utils/cryptoUtils.js'
 import { ask, routeFor } from './engine.js'
 import { parseIntent, cleanIntent, buildFromIntent, describeIntent, autoFix, INTENT_SYSTEM, describeExtra } from './yamlBuilder.js'
 import { APPS } from '../../config/appCatalog.js'
@@ -146,7 +147,16 @@ export function fillSecrets(docs) {
     const filled = []
     for (const o of docs) {
         if (o.kind !== 'Secret') continue
-        if (o.data && !o.stringData) { o.stringData = Object.fromEntries(Object.entries(o.data).map(([k, v]) => { try { return [k, Buffer.from(String(v), 'base64').toString('utf8')] } catch { return [k, String(v)] } })); delete o.data }
+        // text values as text; a binary one (a keystore, a DER key) stays base64 — as text it would be damaged
+        if (o.data && !o.stringData) {
+            o.stringData = {}
+            for (const [k, v] of Object.entries(o.data)) {
+                const raw = Buffer.from(String(v ?? ''), 'base64')
+                if (!Buffer.from(raw.toString('utf8'), 'utf8').equals(raw)) continue
+                o.stringData[k] = raw.toString('utf8'); delete o.data[k]
+            }
+            if (!Object.keys(o.data).length) delete o.data
+        }
         for (const [k, v] of Object.entries(o.stringData || {})) if (typeof v !== 'string' || PLACEHOLDER.test(v.trim())) { o.stringData[k] = randomBytes(18).toString('base64url'); filled.push(`${o.metadata?.name}/${k}`) }
     }
     return filled
@@ -235,7 +245,7 @@ export async function previewManifests(ssh, yaml, objects) {
 const FILE = path.join(DATA_DIR, 'ai-manifests.json')
 let cache = null
 const load = () => { if (!cache) { try { cache = JSON.parse(fs.readFileSync(FILE, 'utf8')) } catch { cache = [] } } return cache }
-const persist = () => { fs.mkdirSync(DATA_DIR, { recursive: true }); writeFileAtomicSync(FILE, JSON.stringify(load().slice(0, 200))) }
+const persist = () => { fs.mkdirSync(DATA_DIR, { recursive: true }); writeFileAtomicSync(FILE, JSON.stringify(load().slice(0, 200)), { mode: 0o600 }) }
 export const manifestLog = { list: (orgId, clusterId) => load().filter(m => m.orgId === orgId && (!clusterId || m.clusterId === clusterId)), get: (id) => load().find(m => m.id === id), _reset() { cache = null } }
 export const manifestView = ({ before, ...m }) => ({ ...m, canUndo: m.status === 'applied' && Date.now() - Date.parse(m.at) < 24 * 3600e3 })
 
@@ -248,21 +258,33 @@ function restorable(obj) {
     return o
 }
 
+// what was there before, kept for undo: a Secret's values only encrypted
+const keep = (kind, object) => kind === 'Secret' ? { object: null, sealed: encrypt(JSON.stringify(object)) } : { object }
+const kept = (b) => b.sealed ? JSON.parse(decrypt(b.sealed)) : b.object
+// the objects kubectl says it wrote, e.g. "deployment.apps/web created"
+const wroteAny = (text) => /^\S+\/\S+ (created|configured)\b/m.test(text)
+
 /** Apply for real — after taking a copy of what is there, so it can be undone. */
 export async function applyManifests(ssh, { yaml, objects }, { orgId, cluster, user, description }) {
     const before = []
     for (const o of objects) {
-        const r = await ssh.execCommand(`${KUBECTL} -n ${o.namespace} get ${PLURAL[o.kind]} ${o.name} -o json 2>/dev/null`)
-        before.push({ ...o, existed: r.code === 0, object: r.code === 0 ? restorable(JSON.parse(r.stdout)) : null })
+        const r = await ssh.execCommand(`${KUBECTL} -n ${o.namespace} get ${PLURAL[o.kind]} ${o.name} -o json`)
+        // "not there" only when Kubernetes says so: after a timeout or a lost connection undo
+        // would otherwise delete an object that was there all along
+        if (r.code !== 0 && !(r.code === 1 && (!out(r) || /not ?found/i.test(out(r))))) throw bad(`Could not read ${o.kind}/${o.name} before changing it — nothing was changed: ${out(r).slice(0, 300) || 'no answer'}`, 502)
+        before.push({ ...o, existed: r.code === 0, ...(r.code === 0 ? keep(o.kind, restorable(JSON.parse(r.stdout))) : { object: null }) })
     }
     const r = await ssh.execCommand(`${pipe(yaml)} | ${KUBECTL} apply -f - 2>&1`)
-    if (r.code !== 0) throw bad(`Kubernetes refused it: ${out(r).slice(0, 400)}`, 502)
+    const partial = r.code !== 0
+    if (partial && !wroteAny(out(r))) throw bad(`Kubernetes refused it: ${out(r).slice(0, 400)}`, 502)
     const rec = {
         id: randomBytes(6).toString('hex'), orgId, clusterId: cluster.id, clusterName: cluster.clusterName, by: user.username, at: new Date().toISOString(),
         description: String(description || '').slice(0, 300), objects, created: before.filter(b => !b.existed).map(b => `${b.kind}/${b.name}`), changed: before.filter(b => b.existed).map(b => `${b.kind}/${b.name}`),
-        output: out(r).slice(0, 2000), status: 'applied', before
+        output: out(r).slice(0, 2000), status: 'applied', ...(partial ? { partial: true } : {}), before
     }
     load().unshift(rec); persist()
+    // some objects are in the cluster, others were refused: recorded, so it can still be undone
+    if (partial) throw Object.assign(bad(`Only a part was applied: ${out(r).slice(0, 400)}. Undo it in Create YAML → "Applied from here", or fix the YAML and apply again.`, 502), { partial: true })
     return rec
 }
 
@@ -275,7 +297,7 @@ export async function undoManifests(ssh, rec, user) {
     for (const b of rec.before) {
         if (!NAME.test(b.name) || !NAME.test(b.namespace) || !PLURAL[b.kind]) continue
         const r = b.existed
-            ? await ssh.execCommand(`${pipe(JSON.stringify(b.object))} | ${KUBECTL} replace -f - 2>&1`)
+            ? await ssh.execCommand(`${pipe(JSON.stringify(kept(b)))} | ${KUBECTL} replace -f - 2>&1`)
             : await ssh.execCommand(`${KUBECTL} -n ${b.namespace} delete ${PLURAL[b.kind]} ${b.name} --ignore-not-found 2>&1`)
         lines.push(`${b.existed ? 'restored' : 'deleted'} ${b.kind}/${b.name}: ${r.code === 0 ? 'ok' : out(r).slice(0, 200)}`)
     }

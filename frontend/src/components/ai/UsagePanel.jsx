@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback } from 'react'
 import { Loader2, RefreshCw, Pencil, Check, X, AlertTriangle, Send } from 'lucide-react'
 import { apiFetch } from '../../context/AuthContext'
 import { useToast } from '../ToastProvider'
+import LoadError from '../ui/LoadError'
 
 async function call(url, opts) {
     const res = await apiFetch(url, opts)
@@ -91,11 +92,11 @@ function PriceEditor({ p, onSaved }) {
 export default function UsagePanel({ data, save }) {
     const [u, setU] = useState(null)
     const [error, setError] = useState(null)
-    const load = useCallback(() => call('/api/ai/usage').then(setU).catch(e => setError(e.message)), [])
+    const load = useCallback(() => call('/api/ai/usage').then(d => { setU(d); setError(null) }).catch(e => setError(e.message)), [])
     useEffect(() => { load() }, [load, data.engines.length])
     const cost = data.aiCost || { budget: 0, currency: '$', perUsd: 1 }
     const setCost = (patch) => save({ aiCost: { ...cost, ...patch } }, 'Saved').then(load)
-    if (error) return <p className="text-xs text-red-300">{error}</p>
+    if (error && !u) return <LoadError what="Could not load the usage" error={error} onRetry={load} />
     if (!u) return <Loader2 className="w-4 h-4 animate-spin text-slate-400" />
     const max = Math.max(...u.days.map(d => d.cost), 0)
     const maxCalls = Math.max(...u.days.map(d => d.calls), 1)
@@ -150,7 +151,7 @@ export default function UsagePanel({ data, save }) {
                 <div><label className="kz-label" htmlFor="ai-cur">Currency</label>
                     <select id="ai-cur" className="kz-input !w-24" value={cost.currency} onChange={e => setCost({ currency: e.target.value, perUsd: e.target.value === '$' ? 1 : (cost.currency === '$' ? (e.target.value === '₹' ? 88 : 1) : cost.perUsd) })}>{['$', '₹', '€', '£'].map(c => <option key={c}>{c}</option>)}</select></div>
                 {cost.currency !== '$' && <div><label className="kz-label" htmlFor="ai-rate">1 US$ =</label>
-                    <input id="ai-rate" type="number" min={0} step="0.01" className="kz-input !w-28" defaultValue={cost.perUsd} key={`r${cost.perUsd}`} onBlur={e => Number(e.target.value) !== cost.perUsd && setCost({ perUsd: Number(e.target.value) })} /></div>}
+                    <input id="ai-rate" type="number" min={0} step="0.01" className="kz-input !w-28" defaultValue={cost.perUsd} key={`r${cost.perUsd}`} onBlur={e => { const v = Number(e.target.value); if (!(v > 0)) e.target.value = cost.perUsd; else if (v !== cost.perUsd) setCost({ perUsd: v }) }} /></div>}
                 <div><label className="kz-label" htmlFor="ai-budget">Monthly budget ({cost.currency}, 0 = none)</label>
                     <input id="ai-budget" type="number" min={0} className="kz-input !w-40" defaultValue={cost.budget} key={`b${cost.budget}`} onBlur={e => Number(e.target.value) !== cost.budget && setCost({ budget: Number(e.target.value) })} /></div>
             </div>

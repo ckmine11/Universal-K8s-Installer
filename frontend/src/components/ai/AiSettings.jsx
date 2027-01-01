@@ -1,8 +1,8 @@
-import { useState, useEffect, useCallback } from 'react'
+import { useState, useEffect, useCallback, useRef } from 'react'
+import { useSearchParams } from 'react-router-dom'
 import { Plug, BellRing, Wallet, FileBadge, Brain, MessageCircle, Coins, BookOpenCheck, GraduationCap, ThumbsUp, ThumbsDown, Bot, Plus, Pencil, Trash2, Loader2, PlugZap, Download, ArrowUp, ArrowDown, X, ShieldCheck, Route, Send, History, Power, CheckCircle2, AlertTriangle, EyeOff, Cloud } from 'lucide-react'
 import { apiFetch } from '../../context/AuthContext'
 import { useToast } from '../ToastProvider'
-import useBackdropClose from '../ui/useBackdropClose'
 import QualityPanel from './QualityPanel'
 import RunbooksPanel from './RunbooksPanel'
 import ChatOpsPanel from './ChatOpsPanel'
@@ -11,6 +11,7 @@ import Feedback from './Feedback'
 import ConnectAi from './ConnectAi'
 import Markdown from './Markdown'
 import UsagePanel, { AlertsAiPanel } from './UsagePanel'
+import LoadError from '../ui/LoadError'
 
 // AI settings: the engines (models) KubeEZ AI may use, which engine does
 // which job (with fallbacks), the safety switches, a test box and the log.
@@ -132,7 +133,10 @@ function TryIt() {
 
 function Activity() {
     const [list, setList] = useState(null)
-    useEffect(() => { call('/api/ai/activity?limit=50').then(d => setList(d.traces)).catch(() => setList([])) }, [])
+    const [error, setError] = useState(null)
+    const load = useCallback(() => { setError(null); return call('/api/ai/activity?limit=50').then(d => setList(d.traces || [])).catch(e => setError(e.message)) }, [])
+    useEffect(() => { load() }, [load])
+    if (error) return <LoadError what="Could not load the activity" error={error} onRetry={load} />
     if (!list) return <Loader2 className="w-5 h-5 animate-spin text-slate-500" />
     if (!list.length) return <p className="text-sm text-slate-500">Nothing yet — questions to KubeEZ AI show up here (with secrets masked).</p>
     return (
@@ -161,6 +165,28 @@ function Activity() {
     )
 }
 
+// the page in parts: what to set up first comes first
+const TABS = [
+    ['engines', 'Engines', PlugZap, 'The AI models this workspace uses'],
+    ['safety', 'Safety', ShieldCheck, 'What AI may do, and what it may see'],
+    ['quality', 'Quality & activity', GraduationCap, 'How good the answers are, and who asked what'],
+    ['alerts', 'Alerts & chat', BellRing, 'AI in your alert channels, Telegram and Slack'],
+    ['cost', 'Usage & cost', Wallet, 'What AI costs, and the prices the Advisor uses'],
+    ['learning', 'Learning', Brain, 'What KubeEZ learned from your fixes and 👍'],
+    ['connect', 'MCP & AI-BOM', Plug, 'Use KubeEZ from your AI assistant; the audit list']
+]
+
+// a price: saved when it changed; empty or refused goes back to what it was
+function PriceInput({ id, label, value, onSave }) {
+    const [v, setV] = useState(String(value ?? ''))
+    useEffect(() => setV(String(value ?? '')), [value])
+    const done = async () => {
+        if (!v.trim() || !Number.isFinite(Number(v)) || Number(v) < 0) return setV(String(value ?? ''))
+        if (Number(v) !== value && !await onSave(Number(v))) setV(String(value ?? ''))
+    }
+    return <div><label className="kz-label" htmlFor={id}>{label}</label><input id={id} type="number" min={0} className="kz-input !w-40" value={v} onChange={e => setV(e.target.value)} onBlur={done} onKeyDown={e => e.key === 'Enter' && e.currentTarget.blur()} /></div>
+}
+
 const Section = ({ icon: Icon, title, hint, children, right }) => (
     <section className="kz-card p-6 space-y-4">
         <div className="flex flex-wrap items-start justify-between gap-3">
@@ -181,6 +207,16 @@ export default function AiSettings() {
     const [dialog, setDialog] = useState(null)    // null | 'new' | engine
     const [busy, setBusy] = useState(null)        // engine id being tested / pulled
     const [tests, setTests] = useState({})
+    const [params, setParams] = useSearchParams()
+    const tab = TABS.some(t => t[0] === params.get('tab')) ? params.get('tab') : 'engines'
+    const openTab = (t) => setParams(t === 'engines' ? {} : { tab: t }, { replace: true })
+    const tabBar = useRef(null)
+    const onTabKey = (e) => {
+        const d = { ArrowRight: 1, ArrowLeft: -1 }[e.key]; if (!d) return
+        e.preventDefault()
+        const i = (TABS.findIndex(t => t[0] === tab) + d + TABS.length) % TABS.length
+        openTab(TABS[i][0]); tabBar.current?.children[i]?.focus()
+    }
 
     const load = useCallback(() => call('/api/ai').then(d => { setData(d); setError(null); return d }).catch(e => setError(e.message)), [])
     const [signIn, setSignIn] = useState(null)   // null | 'finishing' — back from "Sign in with OpenRouter"
@@ -230,45 +266,42 @@ export default function AiSettings() {
     }
 
     if (signIn === 'finishing') return <div className="kz-card p-10 flex flex-col items-center gap-3 text-sm text-slate-300"><Loader2 className="w-6 h-6 animate-spin text-violet-300" />Connecting your OpenRouter account…</div>
-    if (error) return <div className="kz-card p-6 text-sm text-red-200">{error}</div>
+    if (error && !data) return <LoadError what="Could not load the AI settings" error={error} onRetry={load} />
     if (!data) return <div className="flex justify-center py-16"><Loader2 className="w-6 h-6 animate-spin text-blue-400" /></div>
 
+    const active = data.engines.filter(e => e.enabled !== false)
     return (
-        <div className="space-y-6">
-            {/* on/off + how it works */}
-            <section className="kz-card p-6">
+        <div className="space-y-5">
+            {error && <LoadError what="Could not refresh — this may be out of date" error={error} onRetry={load} />}
+            <section className="kz-card p-5">
                 <div className="flex flex-wrap items-center gap-4">
                     <div className="w-11 h-11 rounded-2xl bg-gradient-to-br from-violet-500 to-fuchsia-600 flex items-center justify-center"><Bot className="w-5 h-5 text-white" /></div>
                     <div className="flex-1 min-w-[220px]">
-                        <h2 className="text-lg font-semibold text-white">KubeEZ AI</h2>
-                        <p className="text-xs text-slate-400">Bring your own AI: any model on your own machine or server, or a cloud API with your key. Secrets are masked before any model sees the data.</p>
+                        <h2 className="text-base font-semibold text-white">KubeEZ AI is {data.enabled ? 'on' : 'off'} for this workspace</h2>
+                        <p className="text-xs text-slate-400">{!data.enabled ? 'Nobody can ask it anything until you turn it on again.' : active.length ? <>Questions go to <b className="text-slate-200">{active.find(e => e.id === data.effectiveRoutes?.chat?.[0])?.name || active[0].name}</b> first{active.length > 1 ? `, then ${active.length - 1} more if it does not answer` : ''}. Secrets are masked before any model sees the data.</> : 'Connect an AI below — KubeEZ has no model of its own. Secrets are masked before any model sees the data.'}</p>
                     </div>
-                    <span className="text-xs text-slate-400">{data.enabled ? 'On' : 'Off'} for this workspace</span>
                     <Toggle on={data.enabled} label="KubeEZ AI on" onChange={v => saveSettings({ enabled: v }, v ? 'KubeEZ AI is on' : 'KubeEZ AI is off')} />
-                </div>
-                <div className="grid md:grid-cols-3 gap-3 mt-5">
-                    {[
-                        ['1 · Engines', 'Connect any AI: a model on your own machine or server (any runtime), or a cloud API with your key.'],
-                        ['2 · Routing', 'Pick which engines do each job and in what order. If one is slow or down, the next one answers — automatically.'],
-                        ['3 · Safety', 'AI never runs anything alone unless you allow it. One switch stops all AI actions at once. Every call is logged.']
-                    ].map(([t, d]) => (
-                        <div key={t} className="rounded-2xl border border-white/[0.07] bg-white/[0.02] p-4">
-                            <div className="text-sm font-semibold text-white">{t}</div>
-                            <p className="mt-1.5 text-xs text-slate-400 leading-relaxed">{d}</p>
-                        </div>
-                    ))}
                 </div>
             </section>
 
-            <Section icon={PlugZap} title="Engines" hint="Connect any AI you like. Offline: a model on your own machine or server — Ollama, LM Studio, vLLM, llama.cpp, LocalAI, TGI, Jan or any OpenAI-compatible server. Cloud: Claude, Gemini, OpenAI, OpenRouter, Groq, Mistral, DeepSeek… with your own key. Model lists are read live, so new models show up by themselves."
+            <div ref={tabBar} role="tablist" aria-label="AI settings" onKeyDown={onTabKey} className="flex gap-1 overflow-x-auto rounded-2xl border border-white/[0.07] bg-white/[0.02] p-1">
+                {TABS.map(([k, l, Icon, hint]) => (
+                    <button key={k} type="button" role="tab" id={`ai-tab-${k}`} aria-selected={tab === k} aria-controls="ai-tab-panel" tabIndex={tab === k ? 0 : -1} title={hint} onClick={() => openTab(k)}
+                        className={`flex shrink-0 items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-semibold whitespace-nowrap transition ${tab === k ? 'bg-blue-500/20 text-white' : 'text-slate-400 hover:text-white hover:bg-white/5'}`}><Icon className="w-3.5 h-3.5" /> {l}</button>
+                ))}
+            </div>
+
+            <div id="ai-tab-panel" role="tabpanel" aria-labelledby={`ai-tab-${tab}`} className="space-y-5">
+            {tab === 'engines' && <>
+            <Section icon={PlugZap} title="Engines" hint="Any AI you like: a cloud one with your own key, or a model on your own machine (Ollama, LM Studio, vLLM…). With two engines, the second answers when the first is down."
                 right={<button onClick={() => setDialog('new')} className="kz-btn-primary"><Plus className="w-4 h-4" /> Connect AI</button>}>
-                {!data.engines.length && <p className="text-sm text-slate-400">No AI connected yet. Ask AI answers through the AI you connect here, with live data from your clusters — <button type="button" onClick={() => setDialog('new')} className="text-blue-300 hover:underline">Connect AI</button>.</p>}
+                {!data.engines.length && <div className="rounded-2xl border border-dashed border-white/15 p-8 text-center"><PlugZap className="w-7 h-7 mx-auto text-violet-300" /><p className="mt-2 text-sm font-semibold text-white">No AI connected yet</p><p className="mx-auto mt-1 max-w-md text-xs text-slate-400">Ask AI answers through the AI you connect here, with live data from your clusters.</p><button type="button" onClick={() => setDialog('new')} className="kz-btn-primary !text-xs mt-4"><Plus className="w-4 h-4" /> Connect AI</button></div>}
                 <div className="grid md:grid-cols-2 gap-3">
                     {data.engines.map(e => {
                         const Icon = kindIcon(e.kind)
                         const t = tests[e.id]
                         return (
-                            <div key={e.id} className="rounded-2xl border border-white/[0.07] bg-white/[0.02] p-4 space-y-3">
+                            <div key={e.id} className="min-w-0 rounded-2xl border border-white/[0.07] bg-white/[0.02] p-4 space-y-3">
                                 <div className="flex items-start gap-3">
                                     <Icon className="w-5 h-5 text-blue-300 mt-0.5" />
                                     <div className="flex-1 min-w-0">
@@ -280,7 +313,7 @@ export default function AiSettings() {
                                 </div>
                                 {e.breaker?.open && e.breaker.account && <p className="rounded-lg border border-red-400/25 bg-red-500/[0.06] px-2.5 py-1.5 text-[11px] text-red-200 leading-relaxed"><AlertTriangle className="inline w-3.5 h-3.5 mr-1" />The provider refused: {e.breaker.reason} KubeEZ skips this engine for 30 minutes and uses the next one. Fix it at the provider (add credits, a new key or plan), then click <b>Test</b>.</p>}
                                 <div className="flex flex-wrap gap-1.5 text-[11px]">
-                                    {e.qualityError && (!e.quality || e.qualityError.at > e.quality.at) ? <span className="kz-chip !text-red-300" title={e.qualityError.error}><GraduationCap className="w-3 h-3" />could not test — the provider refused</span> : e.quality ? <span className={`kz-chip ${e.quality.score >= 80 ? '!text-emerald-300' : e.quality.score >= 60 ? '!text-amber-300' : '!text-red-300'}`} title="Last quality test (Quality below)"><GraduationCap className="w-3 h-3" />{e.quality.score}/100</span> : e.qualityRunning ? <span className="kz-chip !text-blue-300"><Loader2 className="w-3 h-3 animate-spin" />quality test running</span> : <span className="kz-chip !text-slate-500">not tested yet</span>}
+                                    {e.qualityError && (!e.quality || e.qualityError.at > e.quality.at) ? <span className="kz-chip !text-red-300" title={e.qualityError.error}><GraduationCap className="w-3 h-3" />could not test — the provider refused</span> : e.quality ? <span className={`kz-chip ${e.quality.score >= 80 ? '!text-emerald-300' : e.quality.score >= 60 ? '!text-amber-300' : '!text-red-300'}`} title="The last quality test (Quality & activity)"><GraduationCap className="w-3 h-3" />{e.quality.score}/100</span> : e.qualityRunning ? <span className="kz-chip !text-blue-300"><Loader2 className="w-3 h-3 animate-spin" />quality test running</span> : <span className="kz-chip !text-slate-500">not tested yet</span>}
                                     {e.quality && e.quality.score < 60 && !e.quality.stale && <span className="kz-chip !text-red-300" title="It failed many of the 16 test cases"><AlertTriangle className="w-3 h-3" />answers may be wrong — try a bigger model</span>}
                                     {e.newModels > 0 && <button type="button" onClick={() => setDialog(e)} className="kz-chip !text-fuchsia-200 hover:!border-fuchsia-300/50" title="Models the provider added in the last 14 days">{e.newModels} new model{e.newModels > 1 ? 's' : ''}</button>}
                                     {e.quality?.stale && <span className="kz-chip !text-amber-300">model changed — test again</span>}
@@ -300,13 +333,20 @@ export default function AiSettings() {
                 </div>
             </Section>
 
-            {data.engines.length > 0 && (
+            {data.engines.length > 1 && (
                 <Section icon={Route} title="Routing" hint="For each job, the engines to try in order. Each engine gets a time limit and one retry; one that keeps failing is paused for 2 minutes and the next engine answers.">
                     <RouteEditor key={JSON.stringify(data.routes) + data.engines.length} data={data} onSave={(p) => saveSettings(p, 'Routing saved')} />
                 </Section>
             )}
 
-            <Section icon={ShieldCheck} title="Safety">
+            {data.engines.length > 0 && (
+                <Section icon={Send} title="Try it" hint="Ask anything — it goes through the same routing, masking and fallbacks as the real features.">
+                <TryIt />
+            </Section>
+            )}
+            </>}
+
+            {tab === 'safety' && <Section icon={ShieldCheck} title="Safety">
                 <div className="flex flex-wrap items-center gap-4 rounded-2xl border border-white/[0.07] bg-white/[0.02] p-4">
                     <Power className={`w-5 h-5 ${data.actionsEnabled ? 'text-emerald-300' : 'text-red-300'}`} />
                     <div className="flex-1 min-w-[220px]">
@@ -337,22 +377,31 @@ export default function AiSettings() {
                         <Toggle on={data.maskIps} label="Mask IP addresses" onChange={v => saveSettings({ maskIps: v })} />
                     </div>
                 </div>
-            </Section>
+            </Section>}
 
-            {data.engines.length > 0 && (
+            {tab === 'quality' && <>
+            {data.engines.length > 0 ? (
                 <Section icon={GraduationCap} title="Quality" hint="Test your engines on real-looking Kubernetes failures and compare them — so a weak model or a worse new version never goes unnoticed.">
                     <QualityPanel settings={data} onRoutesSaved={load} />
                 </Section>
-            )}
+            ) : <Section icon={GraduationCap} title="Quality"><p className="text-sm text-slate-400">Connect an AI first — then its answers can be tested here. <button type="button" onClick={() => openTab('engines')} className="text-blue-300 hover:underline">Engines</button></p></Section>}
 
-            <Section icon={MessageCircle} title="ChatOps" hint="Ask KubeEZ from your Telegram or Slack alert channel — ask in English, हिन्दी or Hinglish — answers are always in English.">
-                <ChatOpsPanel channels={data.chatops || []} onChanged={load} />
+            <Section icon={History} title="Activity" hint="The last questions and which engine answered. Prompts are stored masked; API keys are never stored here.">
+                <Activity />
             </Section>
+            </>}
 
+            {tab === 'alerts' && <>
             <Section icon={BellRing} title="AI in alerts" hint="The connected AI in your alert channels: the likely cause and fix under each new alert, and a daily or weekly digest.">
                 <AlertsAiPanel data={data} save={saveSettings} />
             </Section>
 
+            <Section icon={MessageCircle} title="ChatOps" hint="Ask KubeEZ from your Telegram or Slack alert channel — ask in English, हिन्दी or Hinglish — answers are always in English.">
+                <ChatOpsPanel channels={data.chatops || []} onChanged={load} />
+            </Section>
+            </>}
+
+            {tab === 'cost' && <>
             <Section icon={Wallet} title="Usage & cost" hint="Tokens and cost per AI engine, and a monthly budget for this workspace.">
                 <UsagePanel data={data} save={saveSettings} />
             </Section>
@@ -360,11 +409,13 @@ export default function AiSettings() {
             <Section icon={Coins} title="Cost prices" hint="What a CPU core and a GiB of memory cost you a month — the Advisor uses them to estimate savings.">
                 <div className="flex flex-wrap items-end gap-3">
                     <div><label className="kz-label" htmlFor="rate-cur">Currency</label><select id="rate-cur" className="kz-input !w-24" value={data.costRates?.currency || '₹'} onChange={e => saveSettings({ costRates: { ...data.costRates, currency: e.target.value } }, 'Saved')}>{['₹', '$', '€', '£'].map(c => <option key={c}>{c}</option>)}</select></div>
-                    <div><label className="kz-label" htmlFor="rate-cpu">Per CPU core / month</label><input id="rate-cpu" type="number" min={0} className="kz-input !w-40" defaultValue={data.costRates?.cpu} onBlur={e => Number(e.target.value) !== data.costRates?.cpu && saveSettings({ costRates: { ...data.costRates, cpu: Number(e.target.value) } }, 'Saved')} /></div>
-                    <div><label className="kz-label" htmlFor="rate-mem">Per GiB memory / month</label><input id="rate-mem" type="number" min={0} className="kz-input !w-40" defaultValue={data.costRates?.memGb} onBlur={e => Number(e.target.value) !== data.costRates?.memGb && saveSettings({ costRates: { ...data.costRates, memGb: Number(e.target.value) } }, 'Saved')} /></div>
+                    <PriceInput id="rate-cpu" label="Per CPU core / month" value={data.costRates?.cpu} onSave={v => saveSettings({ costRates: { ...data.costRates, cpu: v } }, 'Saved')} />
+                    <PriceInput id="rate-mem" label="Per GiB memory / month" value={data.costRates?.memGb} onSave={v => saveSettings({ costRates: { ...data.costRates, memGb: v } }, 'Saved')} />
                 </div>
             </Section>
+            </>}
 
+            {tab === 'learning' && <>
             <Section icon={BookOpenCheck} title="Runbooks" hint="Fixes KubeEZ learned: what really made a problem go away on a workload. They are offered first next time; proven restarts can run by themselves.">
                 <RunbooksPanel autonomy={data.autonomy} />
             </Section>
@@ -372,7 +423,9 @@ export default function AiSettings() {
             <Section icon={Brain} title="Learning" hint="KubeEZ AI gets better from your 👍 — without training a model.">
                 <LearningPanel />
             </Section>
+            </>}
 
+            {tab === 'connect' && <>
             <Section icon={Plug} title="MCP — use KubeEZ from your AI assistant" hint="Personal tokens for Claude Code, Claude Desktop, Cursor and other MCP clients.">
                 <McpPanel />
             </Section>
@@ -380,14 +433,8 @@ export default function AiSettings() {
             <Section icon={FileBadge} title="AI-BOM" hint="The bill of materials of KubeEZ AI: models with digests, prompts, where data goes, safety controls.">
                 <AiBomPanel />
             </Section>
-
-            <Section icon={Send} title="Try it" hint="Ask anything — it goes through the same routing, masking and fallbacks as the real features.">
-                <TryIt />
-            </Section>
-
-            <Section icon={History} title="Activity" hint="The last questions and which engine answered. Prompts are stored masked; API keys are never stored here.">
-                <Activity />
-            </Section>
+            </>}
+            </div>
 
             {dialog && <ConnectAi data={data} initial={dialog === 'new' ? null : dialog} onClose={() => setDialog(null)} onSaved={() => { setDialog(null); load() }} />}
         </div>

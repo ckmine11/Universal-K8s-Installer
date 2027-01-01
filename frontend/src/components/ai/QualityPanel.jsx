@@ -2,6 +2,9 @@ import { useState, useEffect, useCallback } from 'react'
 import { GraduationCap, Loader2, Play, Square, Trophy, CheckCircle2, XCircle, AlertTriangle, ChevronDown, ChevronRight, ThumbsUp } from 'lucide-react'
 import { apiFetch } from '../../context/AuthContext'
 import { useToast } from '../ToastProvider'
+import LoadError from '../ui/LoadError'
+
+const get = async (url) => { const r = await apiFetch(url); const d = await r.json().catch(() => ({})); if (!r.ok) throw new Error(d.error || `HTTP ${r.status}`); return d }
 
 // AI settings → Quality: the KubeEZ AI exam on any engine, the engines side
 // by side, the one to use first for "Explain", and what members said (👍/👎).
@@ -10,8 +13,9 @@ const secs = (ms) => ms == null ? '—' : ms < 1000 ? `${ms} ms` : `${(ms / 1000
 
 function RunDetails({ id }) {
     const [d, setD] = useState(null)
-    useEffect(() => { apiFetch(`/api/ai/quality/runs/${id}`).then(r => r.json()).then(setD).catch(() => setD({ results: [] })) }, [id])
+    useEffect(() => { get(`/api/ai/quality/runs/${id}`).then(setD).catch(e => setD({ error: e.message })) }, [id])
     if (!d) return <Loader2 className="w-4 h-4 animate-spin text-slate-500 m-3" />
+    if (!d.results) return <p className="py-2 text-xs text-red-300">Could not load this test{d.error ? `: ${d.error}` : ''}</p>
     return (
         <ul className="divide-y divide-white/5">
             {d.results.map(r => (
@@ -36,11 +40,13 @@ export default function QualityPanel({ settings, onRoutesSaved }) {
     const [pick, setPick] = useState(null)
     const [open, setOpen] = useState(null)
     const [busy, setBusy] = useState(false)
+    const [error, setError] = useState(null)
 
-    const load = useCallback(() => apiFetch('/api/ai/quality').then(r => r.json()).then(d => { setQ(d); setPick(p => p ?? new Set(d.engines.map(e => e.id))) }).catch(() => { }), [])
+    const load = useCallback(() => get('/api/ai/quality').then(d => { setQ(d); setError(null); setPick(p => p ?? new Set(d.engines.map(e => e.id))) }).catch(e => setError(e.message)), [])
     useEffect(() => { load() }, [load])
     useEffect(() => { if (!q?.running) return; const t = setInterval(load, 3000); return () => clearInterval(t) }, [q?.running, load])
 
+    if (!q && error) return <LoadError what="Could not load the quality tests" error={error} onRetry={load} />
     if (!q) return <Loader2 className="w-5 h-5 animate-spin text-slate-500" />
     const run = async () => {
         setBusy(true)
@@ -51,10 +57,12 @@ export default function QualityPanel({ settings, onRoutesSaved }) {
             toast({ title: 'Quality test started', message: `${q.cases.length} cases per engine — it runs in the background.`, type: 'success' }); load()
         } catch (e) { toast({ title: 'Not started', message: e.message, type: 'error' }) } finally { setBusy(false) }
     }
-    const cancel = async () => { await apiFetch('/api/ai/quality/cancel', { method: 'POST' }); load() }
+    const cancel = async () => { try { await apiFetch('/api/ai/quality/cancel', { method: 'POST' }) } catch { toast({ title: 'Not stopped', message: 'KubeEZ could not be reached', type: 'error' }) } load() }
     const putFirst = async (id) => {
         const rest = (settings.effectiveRoutes.explain || []).filter(x => x !== id)
-        const res = await apiFetch('/api/ai/settings', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ routes: { ...settings.routes, explain: [id, ...rest] } }) })
+        let res
+        try { res = await apiFetch('/api/ai/settings', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ routes: { ...settings.routes, explain: [id, ...rest] } }) }) }
+        catch { return toast({ title: 'Not saved', message: 'KubeEZ could not be reached', type: 'error' }) }
         if (res.ok) { toast({ title: 'Saved', message: 'Explanations now ask this engine first; the others stay as fallbacks.', type: 'success' }); onRoutesSaved() }
         else toast({ title: 'Not saved', message: (await res.json().catch(() => ({}))).error, type: 'error' })
     }
