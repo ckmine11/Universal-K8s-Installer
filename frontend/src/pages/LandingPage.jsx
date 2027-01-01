@@ -3,8 +3,8 @@ import { Link } from 'react-router-dom'
 import { motion, AnimatePresence, useReducedMotion, useScroll, useSpring } from 'framer-motion'
 import {
     ArrowRight, ArrowUpCircle, Compass, DatabaseBackup, HeartPulse, ShieldCheck, Wifi, Terminal,
-    Server, CheckCircle2, Sparkles, Lock, Zap, Activity, GitBranch, Cloud, PlugZap, Bot, XCircle,
-    Gauge, Boxes, LayoutDashboard, Bell, Radio, Camera, RotateCcw
+    Server, CheckCircle2, Lock, Zap, Activity, GitBranch, PlugZap, Bot, XCircle,
+    Boxes, Cpu, LayoutDashboard, Bell, Radio, Camera, RotateCcw
 } from 'lucide-react'
 import { LogoMark, LogoWord } from '../components/shell/Logo'
 import SpotlightCard from '../components/ui/Spotlight'
@@ -84,7 +84,7 @@ function DeployPanel() {
             <div className="md:col-span-2 p-5 sm:p-6 space-y-5">
                 <div>
                     <div className="flex justify-between text-[11px] uppercase tracking-[0.18em] text-slate-500"><span>Progress</span><span className="text-slate-300 tabular-nums">{Math.round((n / DEPLOY_LOG.length) * 100)}%</span></div>
-                    <div className="mt-2 h-1.5 rounded-full bg-white/[0.06] overflow-hidden"><div className="h-full rounded-full bg-gradient-to-r from-[#8069fb] via-[#4f7dff] to-[#38bdf8] transition-all duration-700" style={{ width: `${(n / DEPLOY_LOG.length) * 100}%` }} /></div>
+                    <div className="mt-2 h-1.5 rounded-full bg-white/[0.06] overflow-hidden"><div className="h-full rounded-full kz-grad transition-all duration-700" style={{ width: `${(n / DEPLOY_LOG.length) * 100}%` }} /></div>
                 </div>
                 <div>
                     <div className="text-[11px] uppercase tracking-[0.18em] text-slate-500">Nodes</div>
@@ -215,7 +215,8 @@ function ProductWindow() {
     const [tab, setTab] = useState(0)
     const [paused, setPaused] = useState(false)
     useEffect(() => {
-        if (reduce || paused) return
+        // on a phone the panels differ in height: the page would jump under the reader
+        if (reduce || paused || window.matchMedia('(max-width: 767px)').matches) return
         const t = setTimeout(() => setTab(v => (v + 1) % TABS.length), 7500)
         return () => clearTimeout(t)
     }, [tab, paused, reduce])
@@ -223,7 +224,7 @@ function ProductWindow() {
     return (
         <div onMouseEnter={() => setPaused(true)} onMouseLeave={() => setPaused(false)}
             className="relative rounded-[28px] border border-white/10 bg-[#0c0c11]/90 backdrop-blur-xl shadow-[0_60px_160px_-40px_rgba(128,105,251,.5),inset_0_1px_0_rgba(255,255,255,.08)] overflow-hidden">
-            <BorderBeam size={300} duration={9} colorFrom="#b6a8ff" colorTo="#38bdf8" borderThickness={1} />
+            <BorderBeam size={300} duration={9} colorFrom="rgb(var(--c-blue-300))" colorTo="var(--kz-grad-2)" borderThickness={1} />
             <div className="flex items-center gap-2 px-5 py-3.5 border-b border-white/[0.06]">
                 <span className="w-3 h-3 rounded-full bg-[#ff5f57]/80" /><span className="w-3 h-3 rounded-full bg-[#febc2e]/80" /><span className="w-3 h-3 rounded-full bg-[#28c840]/80" />
                 <span className="ml-3 text-xs text-slate-500 font-mono truncate">console.kubeez · {title}</span>
@@ -240,8 +241,8 @@ function ProductWindow() {
                             <button key={t.id} role="tab" aria-selected={i === tab} onClick={() => { setTab(i); setPaused(true) }}
                                 className={`relative flex items-center gap-2 whitespace-nowrap rounded-t-xl px-3.5 py-2.5 text-[13px] font-medium transition-colors ${i === tab ? 'text-white' : 'text-slate-500 hover:text-slate-300'}`}>
                                 <t.Icon className="w-3.5 h-3.5" />{t.label}
-                                {i === tab && <motion.span layoutId="tab-line" className="absolute inset-x-2 -bottom-px h-[2px] rounded-full bg-gradient-to-r from-[#8069fb] to-[#38bdf8]" />}
-                                {i === tab && !paused && !reduce && <span className="absolute inset-x-2 -bottom-px h-[2px] origin-left bg-white/40 kz-tab-timer" />}
+                                {i === tab && <motion.span layoutId="tab-line" className="absolute inset-x-2 -bottom-px h-[2px] rounded-full kz-grad" />}
+                                {i === tab && !paused && !reduce && <span className="max-md:hidden absolute inset-x-2 -bottom-px h-[2px] origin-left bg-white/40 kz-tab-timer" />}
                             </button>
                         ))}
                     </div>
@@ -260,11 +261,17 @@ function ProductWindow() {
 
 // ══ bento tiles: each shows the feature moving ═══════════════════════════════
 function NodesViz() {
-    const n = useTicker(12, 260)
+    const n = useTicker(26, 140)
     return (
-        <div className="mt-6 grid grid-cols-6 gap-2" aria-hidden="true">
-            {Array.from({ length: 12 }, (_, i) => (
-                <div key={i} className={`h-9 rounded-lg border transition-all duration-500 ${i < n ? (i < 3 ? 'border-[#8069fb]/50 bg-[#8069fb]/15' : 'border-sky-400/30 bg-sky-400/10') : 'border-white/[0.06] bg-white/[0.02]'}`} />
+        <div className="kz-comb mt-7" aria-hidden="true">
+            {[0, 1].map(row => (
+                <div key={row} className="kz-comb-row">
+                    {Array.from({ length: 13 }, (_, c) => {
+                        const i = row * 13 + c, on = i < n
+                        const I = i < 3 ? Server : Cpu
+                        return <span key={c} className="kz-hexcell" data-on={on ? (i < 3 ? 'set' : 'ready') : undefined}><I className="w-4 h-4" /></span>
+                    })}
+                </div>
             ))}
         </div>
     )
@@ -301,7 +308,7 @@ function ChatViz() {
     return (
         <div className="mt-6 space-y-2 text-[12.5px]" aria-hidden="true">
             <div className="ml-auto w-fit max-w-[85%] rounded-2xl rounded-br-md bg-white/[0.07] px-3.5 py-2 text-slate-200">Why is checkout crashing?</div>
-            <div className={`w-fit max-w-[92%] rounded-2xl rounded-bl-md border border-[#8069fb]/30 bg-[#8069fb]/10 px-3.5 py-2 text-slate-200 transition-all duration-500 ${n >= 1 ? 'opacity-100' : 'opacity-0 translate-y-1'}`}>
+            <div className={`w-fit max-w-[92%] rounded-2xl rounded-bl-md border border-blue-400/30 bg-blue-500/10 px-3.5 py-2 text-slate-200 transition-all duration-500 ${n >= 1 ? 'opacity-100' : 'opacity-0 translate-y-1'}`}>
                 OOMKilled — the limit is 256Mi, it peaks at 410Mi. <span className="text-blue-200">Raise to 512Mi?</span>
             </div>
         </div>
@@ -313,10 +320,9 @@ function RingsViz() {
             {[['CERT-In', 92], ['DPDP', 95], ['ISO 27001', 90], ['CIS', 88]].map(([k, v]) => (
                 <div key={k} className="text-center">
                     <svg viewBox="0 0 36 36" className="mx-auto w-14 h-14 -rotate-90">
-                        <circle cx="18" cy="18" r="15.5" fill="none" stroke="rgba(255,255,255,.08)" strokeWidth="3" />
-                        <motion.circle cx="18" cy="18" r="15.5" fill="none" stroke="url(#ring)" strokeWidth="3" strokeLinecap="round"
+                        <circle cx="18" cy="18" r="15.5" fill="none" style={{ stroke: 'rgb(var(--c-white) / .09)' }} strokeWidth="3" />
+                        <motion.circle cx="18" cy="18" r="15.5" fill="none" style={{ stroke: 'rgb(var(--kz-accent))' }} strokeWidth="3" strokeLinecap="round"
                             initial={{ strokeDasharray: '0 97.4' }} whileInView={{ strokeDasharray: `${v / 100 * 97.4} 97.4` }} viewport={{ once: true }} transition={{ duration: 1.4, ease: EASE }} />
-                        <defs><linearGradient id="ring"><stop offset="0" stopColor="#8069fb" /><stop offset="1" stopColor="#38bdf8" /></linearGradient></defs>
                     </svg>
                     <div className="mt-1 text-sm font-semibold text-white tabular-nums">{v}</div>
                     <div className="text-[10.5px] text-slate-500">{k}</div>
@@ -330,19 +336,19 @@ function OutboundViz() {
         <div className="mt-6 flex items-center gap-3 text-[11px] text-slate-400" aria-hidden="true">
             <span className="rounded-lg border border-white/[0.08] bg-white/[0.03] px-2.5 py-1.5">your network</span>
             <span className="relative flex-1 h-px bg-white/10 overflow-hidden"><span className="absolute inset-y-0 w-1/3 bg-gradient-to-r from-transparent via-sky-300 to-transparent kz-flow" /></span>
-            <span className="rounded-lg border border-[#8069fb]/40 bg-[#8069fb]/10 px-2.5 py-1.5 text-white">KubeEZ</span>
+            <span className="rounded-lg border border-blue-400/40 bg-blue-500/10 px-2.5 py-1.5 text-white">KubeEZ</span>
         </div>
     )
 }
 
 const BENTO = [
-    { Icon: Server, title: 'Deploy in one flow', text: 'IPs and an SSH login — KubeEZ checks every server, installs Kubernetes 1.27 – 1.37, joins workers and sets up a highly available API with a virtual IP.', span: 'md:col-span-2', color: '128,105,251', Viz: NodesViz },
-    { Icon: ArrowUpCircle, title: 'Upgrades without fear', text: 'A safety check finds what breaks first, a snapshot is taken, then one version at a time.', color: '79,125,255', Viz: VersionViz },
-    { Icon: DatabaseBackup, title: 'Backups you can trust', text: 'Verified snapshots, a preview of every restore, one-click undo and encrypted offsite copies.', color: '56,189,248', Viz: SnapViz },
-    { Icon: HeartPulse, title: 'It heals itself', text: 'Nodes down, disks full, crash loops — fixed automatically, explained when they cannot be.', color: '52,211,153', Viz: PulseViz },
-    { Icon: Bot, title: 'KubeEZ AI on call', text: 'Ask why something broke, get the cause from your cluster and a safe fix with dry-run and undo. Bring your own AI.', color: '182,168,255', Viz: ChatViz },
-    { Icon: ShieldCheck, title: 'Audit-ready, always', text: 'CERT-In, DPDP, ISO 27001 and CIS checks with a sealed PDF report, a tamper-evident audit trail and recorded terminal sessions.', span: 'md:col-span-2', color: '182,168,255', Viz: RingsViz },
-    { Icon: Wifi, title: 'No inbound ports', text: 'The Gateway Agent connects out from your network. Private data centres, no VPN.', color: '125,211,252', Viz: OutboundViz },
+    { Icon: Server, title: 'Deploy in one flow', text: 'IPs and an SSH login — KubeEZ checks every server, installs Kubernetes 1.27 – 1.37, joins workers and sets up a highly available API with a virtual IP.', span: 'md:col-span-2', Viz: NodesViz },
+    { Icon: ArrowUpCircle, title: 'Upgrades without fear', text: 'A safety check finds what breaks first, a snapshot is taken, then one version at a time.', Viz: VersionViz },
+    { Icon: DatabaseBackup, title: 'Backups you can trust', text: 'Verified snapshots, a preview of every restore, one-click undo and encrypted offsite copies.', Viz: SnapViz },
+    { Icon: HeartPulse, title: 'It heals itself', text: 'Nodes down, disks full, crash loops — fixed automatically, explained when they cannot be.', Viz: PulseViz },
+    { Icon: Bot, title: 'KubeEZ AI on call', text: 'Ask why something broke, get the cause from your cluster and a safe fix with dry-run and undo. Bring your own AI.', Viz: ChatViz },
+    { Icon: ShieldCheck, title: 'Audit-ready, always', text: 'CERT-In, DPDP, ISO 27001 and CIS checks with a sealed PDF report, a tamper-evident audit trail and recorded terminal sessions.', span: 'md:col-span-2', Viz: RingsViz },
+    { Icon: Wifi, title: 'No inbound ports', text: 'The Gateway Agent connects out from your network. Private data centres, no VPN.', Viz: OutboundViz },
 ]
 
 // the globe is decoration: start it once the page has loaded and the browser is
@@ -386,9 +392,9 @@ export default function LandingPage() {
     const page = useScroll().scrollYProgress
 
     return (
-        <div className="relative min-h-screen bg-[#060608] text-white overflow-x-clip">
+        <div className="kz-landing relative min-h-screen bg-[#060608] text-white overflow-x-clip">
             {/* reading progress */}
-            <motion.div aria-hidden="true" style={{ scaleX: page }} className="fixed inset-x-0 top-0 z-[60] h-[2px] origin-left bg-gradient-to-r from-[#8069fb] via-[#4f7dff] to-[#38bdf8]" />
+            <motion.div aria-hidden="true" style={{ scaleX: page }} className="fixed inset-x-0 top-0 z-[60] h-[2px] origin-left kz-grad" />
 
             {/* ── light ── */}
             <div aria-hidden="true" className="kz-deco pointer-events-none absolute inset-x-0 top-0 h-[1200px] overflow-hidden">
@@ -402,7 +408,7 @@ export default function LandingPage() {
             {/* ── nav ── */}
             <header className="fixed top-4 inset-x-0 z-50 px-4">
                 <nav className={`mx-auto max-w-5xl flex items-center gap-2 rounded-full border px-3 py-2 transition-all duration-500 ${scrolled ? 'border-white/10 bg-[#0c0c11]/75 backdrop-blur-2xl shadow-[0_20px_60px_-20px_rgba(0,0,0,.8)]' : 'border-transparent bg-transparent'}`}>
-                    <Link to="/" className="flex items-center gap-2 pl-2 pr-3" aria-label="KubeEZ home">
+                    <Link to="/" className="flex shrink-0 items-center gap-2 pl-1 pr-1 sm:pl-2 sm:pr-3" aria-label="KubeEZ home">
                         <LogoMark className="w-8 h-8 drop-shadow-[0_0_16px_rgba(128,105,251,.6)]" />
                         <LogoWord className="text-[17px]" />
                     </Link>
@@ -412,26 +418,27 @@ export default function LandingPage() {
                         ))}
                     </div>
                     <div className="ml-auto flex items-center gap-1.5">
-                        <Link to="/login" className="px-4 py-2 rounded-full text-sm text-slate-300 hover:text-white transition">Sign in</Link>
-                        <Link to="/login?mode=register" className="kz-btn-light !rounded-full !px-4 !py-2">Get started</Link>
+                        <Link to="/login" className="whitespace-nowrap px-2.5 sm:px-4 py-2 rounded-full text-sm text-slate-300 hover:text-white transition">Sign in</Link>
+                        <Link to="/login?mode=register" className="kz-btn-light whitespace-nowrap !rounded-full !px-4 !py-2">Get started</Link>
                     </div>
                 </nav>
             </header>
 
             {/* ── hero ── */}
-            <section ref={hero} onMouseMove={onMove} className="kz-hero relative pt-40 sm:pt-48 px-4 text-center">
+            <section ref={hero} onMouseMove={onMove} className="kz-hero relative pt-32 sm:pt-44 px-4 text-center">
+                <div aria-hidden="true" className="pointer-events-none absolute inset-x-0 top-0 h-[900px] kz-hero-hex" />
                 <div aria-hidden="true" className="pointer-events-none absolute inset-0 kz-hero-glow" />
                 <Reveal>
                     <a href="#connect" className="inline-flex items-center gap-2 rounded-full border border-white/10 bg-white/[0.04] backdrop-blur px-1.5 py-1.5 pr-4 text-xs text-slate-300 hover:border-white/20 transition">
                         <span className="rounded-full bg-blue-500/20 border border-blue-400/30 px-2 py-0.5 text-[11px] font-semibold text-blue-200">New</span>
-                        <ShinyText size="xs" baseColor="var(--kz-shiny-base, #b9b6cc)" shineColor="var(--kz-shiny, #ffffff)" speed={3}>Connect EKS, AKS, GKE, k3s, OpenShift — any cluster</ShinyText>
+                        <ShinyText size="xs" baseColor="var(--kz-shiny-base, #b9b6cc)" shineColor="var(--kz-shiny, #ffffff)" speed={3}><span className="sm:hidden">Connect any cluster you run</span><span className="hidden sm:inline">Connect EKS, AKS, GKE, k3s, OpenShift — any cluster</span></ShinyText>
                         <ArrowRight className="w-3.5 h-3.5 text-slate-500" />
                     </a>
                 </Reveal>
                 <h1 className="relative mx-auto mt-8 max-w-6xl text-[42px] leading-[1.02] sm:text-7xl lg:text-[88px] font-semibold tracking-[-0.045em]">
                     <Words text="Kubernetes on your servers," className="gradient-text" delay={.1} /><br />
                     <motion.span initial={reduce ? false : { opacity: 0, filter: 'blur(12px)' }} animate={{ opacity: 1, filter: 'blur(0px)' }} transition={{ duration: 1.1, delay: .55, ease: EASE }}
-                        className="kz-serif aurora-text inline-block pr-2 text-[52px] sm:text-[88px] lg:text-[110px] leading-none">calm as a cloud.</motion.span>
+                        className="kz-hero-line kz-serif aurora-text inline-block pr-2 text-[52px] sm:text-[88px] lg:text-[110px] leading-none">calm as a cloud.</motion.span>
                 </h1>
                 <Reveal delay={.15}>
                     <p className="mx-auto mt-7 max-w-2xl text-base sm:text-lg text-slate-400 leading-relaxed">
@@ -460,8 +467,8 @@ export default function LandingPage() {
                         </Suspense>}
                     </div>
                     <motion.div initial={reduce ? false : { opacity: 0, y: 60, rotateX: 18 }} animate={{ opacity: 1, y: 0, rotateX: 0 }} transition={{ duration: 1.3, delay: .7, ease: EASE }}
-                        style={{ transformPerspective: 1400 }} className="kz-globe-space relative pt-[200px] sm:pt-[340px] text-left">
-                        <div className="kz-dark rounded-[28px]"><ProductWindow /></div>
+                        style={{ transformPerspective: 1400 }} className="kz-globe-space relative pt-4 md:pt-[210px] text-left">
+                        <div className="kz-dark kz-window rounded-[28px]"><ProductWindow /></div>
                     </motion.div>
                 </div>
             </section>
@@ -488,12 +495,10 @@ export default function LandingPage() {
                     <p className="mx-auto mt-5 max-w-xl text-slate-400">The work your platform team does every night — done by KubeEZ, shown to you live.</p>
                 </Reveal>
                 <div className="mt-14 grid grid-cols-1 md:grid-cols-3 gap-4">
-                    {BENTO.map(({ Icon, title, text, span = '', color, Viz }, i) => (
+                    {BENTO.map(({ Icon, title, text, span = '', Viz }, i) => (
                         <Reveal key={title} delay={(i % 3) * .06} className={span}>
-                            <SpotlightCard color={color} className="h-full p-7 transition-transform duration-300 hover:-translate-y-1">
-                                <div className="w-11 h-11 rounded-2xl flex items-center justify-center border border-white/10 bg-white/[0.04]" style={{ boxShadow: `0 10px 30px -12px rgba(${color},.7), inset 0 1px 0 rgba(255,255,255,.08)` }}>
-                                    <Icon className="w-5 h-5" style={{ color: `rgb(${color})` }} />
-                                </div>
+                            <SpotlightCard color="accent" className="h-full p-7 transition-transform duration-300 hover:-translate-y-1">
+                                <span className="kz-tile flex w-11 h-11"><Icon className="w-5 h-5" /></span>
                                 <h3 className="mt-6 text-lg font-semibold tracking-tight text-white">{title}</h3>
                                 <p className="mt-2 text-sm leading-relaxed text-slate-400">{text}</p>
                                 <Viz />
@@ -507,7 +512,7 @@ export default function LandingPage() {
             <section className="relative mx-auto max-w-6xl px-4 mt-28">
                 <div className="grid grid-cols-2 md:grid-cols-4 gap-px overflow-hidden rounded-3xl border border-white/[0.07] bg-white/[0.06]">
                     {[[25, '+', 'managed add-ons'], [11, '', 'Kubernetes versions, 1.27 – 1.37'], [30, '', 'compliance controls'], [0, '', 'inbound ports needed']].map(([v, s, l]) => (
-                        <div key={l} className="bg-[#0b0b0f] px-6 py-10 text-center">
+                        <div key={l} className="kz-number bg-[#0b0b0f] px-4 sm:px-6 py-10 text-center">
                             <div className="text-4xl sm:text-6xl font-semibold tracking-tight text-white">
                                 <CountUp value={v} suffix={s} duration={2} triggerOnView colorScheme="custom" />
                             </div>
@@ -539,12 +544,12 @@ export default function LandingPage() {
                             <div className="flex flex-wrap gap-2">
                                 {PLATFORMS.map((p, i) => (
                                     <motion.span key={p} initial={reduce ? false : { opacity: 0, scale: .9 }} whileInView={{ opacity: 1, scale: 1 }} viewport={{ once: true }} transition={{ delay: i * .025, duration: .4 }}
-                                        className={`rounded-full border px-3.5 py-1.5 text-[13px] ${i < 10 ? 'border-sky-400/20 bg-sky-400/[0.06] text-sky-100' : 'border-[#8069fb]/25 bg-[#8069fb]/[0.07] text-violet-100'}`}>{p}</motion.span>
+                                        className={`rounded-full border px-3.5 py-1.5 text-[13px] ${i < 10 ? 'border-sky-400/25 bg-sky-400/[0.07] text-slate-200' : 'border-blue-400/30 bg-blue-500/[0.09] text-slate-200'}`}>{p}</motion.span>
                                 ))}
                             </div>
                             <div className="mt-6 flex items-center gap-4 text-[11px] text-slate-500">
                                 <span className="inline-flex items-center gap-1.5"><span className="w-2 h-2 rounded-full bg-sky-400" />Cloud</span>
-                                <span className="inline-flex items-center gap-1.5"><span className="w-2 h-2 rounded-full bg-[#8069fb]" />On-prem</span>
+                                <span className="inline-flex items-center gap-1.5"><span className="w-2 h-2 rounded-full bg-blue-400" />On-prem</span>
                                 <span className="ml-auto inline-flex items-center gap-1.5"><Boxes className="w-3.5 h-3.5" />and any other Kubernetes</span>
                             </div>
                         </div>
@@ -573,7 +578,7 @@ export default function LandingPage() {
                         <SpotlightCard color="52,211,153" className="h-full p-7">
                             <div className="text-sm font-semibold text-emerald-300">With KubeEZ</div>
                             <ul className="mt-5 space-y-3.5">
-                                {['Detected in seconds, fixed in 41', 'The node, the cause and the fix — on one screen', 'Telegram: “worker-4 healed, nothing to do”', 'Verified snapshot from 02:00, offsite copy too', 'Timeline and audit trail written for you'].map(t => (
+                                {['Detected in seconds, fixed in 41 s', 'The node, the cause and the fix — on one screen', 'Telegram: “worker-4 healed, nothing to do”', 'Verified snapshot from 02:00, offsite copy too', 'Timeline and audit trail written for you'].map(t => (
                                     <li key={t} className="flex items-start gap-3 text-[15px] text-slate-200"><CheckCircle2 className="w-5 h-5 mt-0.5 shrink-0 text-emerald-400" />{t}</li>
                                 ))}
                             </ul>
@@ -589,8 +594,8 @@ export default function LandingPage() {
                     <h2 className="mt-4 text-4xl sm:text-5xl font-semibold tracking-[-0.04em] gradient-text">Three steps. <span className="kz-serif aurora-text">Then it runs itself.</span></h2>
                 </Reveal>
                 <div className="relative mt-14">
-                    <div aria-hidden="true" className="hidden md:block absolute left-[16.6%] right-[16.6%] top-[42px] h-px bg-white/[0.08]">
-                        <motion.div style={{ scaleX: line }} className="h-full origin-left bg-gradient-to-r from-[#8069fb] via-[#4f7dff] to-[#38bdf8]" />
+                    <div aria-hidden="true" className="hidden md:block absolute left-[16.6%] right-[16.6%] top-[56px] h-0.5 bg-white/[0.08]">
+                        <motion.div style={{ scaleX: line }} className="h-full origin-left kz-grad" />
                     </div>
                     <div className="grid md:grid-cols-3 gap-4">
                         {[
@@ -599,11 +604,11 @@ export default function LandingPage() {
                             [Activity, '03', 'Relax', 'Auto-healing, alerts on Telegram, Slack, Teams, WhatsApp or email, nightly backups and monthly compliance reports.']
                         ].map(([Icon, num, title, text], i) => (
                             <Reveal key={num} delay={i * .1}>
-                                <div className="relative h-full rounded-3xl border border-white/[0.07] bg-gradient-to-b from-white/[0.04] to-transparent p-7 text-center md:text-left">
-                                    <span className="relative z-10 mx-auto md:mx-0 grid place-items-center w-14 h-14 rounded-2xl border border-white/10 bg-[#0c0c11] shadow-[0_0_40px_-8px_rgba(128,105,251,.7)]">
-                                        <Icon className="w-6 h-6 text-blue-200" />
+                                <div className="relative h-full rounded-3xl border border-white/[0.07] bg-gradient-to-b from-white/[0.04] to-transparent p-7 text-center">
+                                    <span className="kz-tile relative z-10 mx-auto flex w-14 h-14">
+                                        <Icon className="w-6 h-6" />
                                     </span>
-                                    <div className="mt-6 flex items-baseline gap-3 justify-center md:justify-start">
+                                    <div className="mt-6 flex items-baseline gap-3 justify-center">
                                         <span className="kz-serif text-3xl text-white/25">{num}</span>
                                         <h3 className="text-xl font-semibold text-white">{title}</h3>
                                     </div>
@@ -617,7 +622,7 @@ export default function LandingPage() {
 
             {/* ── security ── */}
             <section id="security" className="relative mx-auto max-w-6xl px-4 mt-32 scroll-mt-28">
-                <SpotlightCard className="p-8 sm:p-12" color="182,168,255">
+                <SpotlightCard className="p-6 sm:p-12" color="accent">
                     <div className="grid lg:grid-cols-2 gap-10 items-center">
                         <div>
                             <div className="kz-eyebrow">Security & compliance</div>
@@ -649,10 +654,10 @@ export default function LandingPage() {
             <section className="relative mx-auto max-w-5xl px-4 mt-36">
                 <div className="kz-conic relative rounded-[36px] p-px">
                     <div className="relative overflow-hidden rounded-[35px] bg-[#09090d] px-6 py-16 sm:py-20 text-center">
-                        <div aria-hidden="true" className="absolute inset-x-0 -top-24 h-80 bg-[radial-gradient(closest-side,rgba(128,105,251,.35),transparent)] blur-2xl" />
-                        <div aria-hidden="true" className="absolute inset-0 bg-[radial-gradient(rgba(255,255,255,.06)_1px,transparent_1px)] [background-size:22px_22px] [mask-image:radial-gradient(ellipse_60%_60%_at_50%_40%,#000,transparent)]" />
+                        <div aria-hidden="true" className="absolute inset-0 bg-[radial-gradient(60%_70%_at_50%_0%,rgb(var(--c-blue-500)/.28),transparent)]" />
+                        <div aria-hidden="true" className="kz-cta-hex absolute inset-0" />
                         <Reveal className="relative">
-                            <Sparkles className="mx-auto w-6 h-6 text-blue-300" />
+                            <LogoMark className="mx-auto w-14 h-14" />
                             <h2 className="mt-6 text-5xl sm:text-7xl font-semibold tracking-[-0.05em] gradient-text">Your servers.<br /><span className="kz-serif aurora-text">Our calm.</span></h2>
                             <p className="mt-5 text-slate-400">Start free with one cluster. No card needed.</p>
                             <div className="mt-9 flex flex-col sm:flex-row gap-3 justify-center">
@@ -669,7 +674,7 @@ export default function LandingPage() {
                     <div className="lg:col-span-2">
                         <div className="flex items-center gap-2"><LogoMark className="w-7 h-7" /><LogoWord className="text-base" /></div>
                         <p className="mt-3 max-w-sm text-slate-500 leading-relaxed">Production Kubernetes on servers you own — installed, upgraded, backed up, healed and audited.</p>
-                        <div className="mt-4 inline-flex items-center gap-2 rounded-full border border-white/[0.07] px-3 py-1.5 text-xs text-slate-400"><Gauge className="w-3.5 h-3.5 text-emerald-400" />All systems normal</div>
+                        <div className="mt-4 inline-flex items-center gap-2 rounded-full border border-white/[0.07] px-3 py-1.5 text-xs text-slate-400"><CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />Kubernetes 1.27 – 1.37</div>
                     </div>
                     <div>
                         <div className="text-xs font-semibold uppercase tracking-[0.18em] text-slate-500">Product</div>

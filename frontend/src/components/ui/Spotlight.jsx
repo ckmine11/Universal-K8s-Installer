@@ -5,6 +5,8 @@ import { useRef } from 'react'
 // to use for every card in the console.
 export default function SpotlightCard({ as: Tag = 'div', className = '', color = '128,105,251', children, ...rest }) {
     const ref = useRef(null)
+    // 'accent' follows the theme and the chosen accent colour
+    const light = (a) => (color === 'accent' ? `rgb(var(--kz-accent) / ${a})` : `rgba(${color},${a})`)
     const move = (e) => {
         const el = ref.current
         if (!el) return
@@ -18,12 +20,12 @@ export default function SpotlightCard({ as: Tag = 'div', className = '', color =
             {...rest}>
             {/* light inside the card */}
             <span aria-hidden="true" className="pointer-events-none absolute inset-0 opacity-0 transition-opacity duration-500 group-hover/spot:opacity-100"
-                style={{ background: `radial-gradient(420px circle at var(--sx, 50%) var(--sy, 0%), rgba(${color},.08), transparent 60%)` }} />
+                style={{ background: `radial-gradient(420px circle at var(--sx, 50%) var(--sy, 0%), ${light(.08)}, transparent 60%)` }} />
             {/* light on the border */}
             <span aria-hidden="true" className="pointer-events-none absolute inset-0 rounded-[inherit] opacity-0 transition-opacity duration-500 group-hover/spot:opacity-100"
                 style={{
                     padding: 1,
-                    background: `radial-gradient(260px circle at var(--sx, 50%) var(--sy, 0%), rgba(${color},.5), transparent 60%)`,
+                    background: `radial-gradient(260px circle at var(--sx, 50%) var(--sy, 0%), ${light(.5)}, transparent 60%)`,
                     WebkitMask: 'linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0)',
                     WebkitMaskComposite: 'xor', maskComposite: 'exclude'
                 }} />

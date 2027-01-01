@@ -114,7 +114,7 @@ export default function SshKeyInput({ value, onChange, className = '' }) {
             <textarea
                 aria-label="SSH private key"
                 placeholder="Paste the private key (starts with -----BEGIN … PRIVATE KEY-----) — or import the key file"
-                className={`w-full min-h-[92px] px-5 py-3 rounded-xl bg-black/40 border border-white/10 outline-none placeholder:text-slate-600 font-mono text-xs ${className}`}
+                className={`kz-input min-h-[92px] font-mono !text-xs ${className}`}
                 value={value || ''}
                 spellCheck={false}
                 autoComplete="off"

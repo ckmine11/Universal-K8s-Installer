@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import { useToast } from '../components/ToastProvider'
 import { apiFetch, useAuth } from '../context/AuthContext'
 import { can } from '../config/permissions'
@@ -6,41 +6,15 @@ import { useNavigate } from 'react-router-dom'
 import { ADDONS_LIST, WIZARD_ADDONS } from '../config/addons'
 import { addonIcon } from '../config/addonIcons'
 import { K8S_VERSIONS, useK8sVersions, versionLabel } from '../config/versions'
-import {
-    ChevronRight,
-    Server,
-    Settings,
-    Package,
-    Rocket,
-    Plus,
-    Trash2,
-    Eye,
-    EyeOff,
-    Terminal,
-    Shield,
-    Cpu,
-    Globe,
-    ChevronLeft,
-    CheckCircle2,
-    Info,
-    Lock,
-    AlertTriangle,
-    FileCode,
-    Network,
-    Zap,
-    Activity,
-    BarChart3,
-    LayoutDashboard,
-    Database,
-    GitBranch,
-    Sparkles
-, Compass, Wifi, ArrowRight } from 'lucide-react'
-import NodeVerificationCard from '../components/NodeVerificationCard'
+import { ArrowRight, Check, ChevronLeft, ChevronRight, Cpu, Globe, Lock, Package, Pencil, Plus, Rocket, Server, Settings, Shield, Wifi } from 'lucide-react'
 import SudoNotice from '../components/SudoNotice'
 import { nodesForInstall } from '../utils/nodes'
-import SshKeyInput from '../components/SshKeyInput'
 import AddonSettingsDialog from '../components/AddonSettingsDialog'
 import DeploymentPlan from '../components/DeploymentPlan'
+import PageHeader, { BannerArt } from '../components/ui/PageHeader'
+import EmptyState from '../components/ui/EmptyState'
+import NodeForm, { nodeReady } from '../components/wizard/NodeForm'
+import { Stepper, StepHead, NodeGroup, HexMap, ClusterSummary, networkName } from '../components/wizard/WizardParts'
 
 export default function WizardFlow({ onStartInstallation, onCancel, mode = 'install', initialData = null }) {
     const { toast } = useToast()
@@ -108,7 +82,6 @@ export default function WizardFlow({ onStartInstallation, onCancel, mode = 'inst
             })
         }
     }, [initialData])
-    const [showPasswords, setShowPasswords] = useState({})
     const [showDeploymentPlan, setShowDeploymentPlan] = useState(false)
     const [isInstalling, setIsInstalling] = useState(false)
 
@@ -148,6 +121,15 @@ export default function WizardFlow({ onStartInstallation, onCancel, mode = 'inst
         checkSaasAndAgents()
     }, [])
 
+    // a new step starts at its top
+    const top = useRef(null)
+    const shownStep = useRef(currentStep)
+    useEffect(() => {
+        if (shownStep.current === currentStep) return
+        shownStep.current = currentStep
+        top.current?.scrollIntoView?.({ block: 'start' })
+    }, [currentStep])
+
     // Compute derived state for all nodes and their verification results
     const allNodes = formData.masterNodes.map(n => ({ ...n, role: 'master' }))
         .concat(formData.workerNodes.map(n => ({ ...n, role: 'worker' })))
@@ -160,10 +142,10 @@ export default function WizardFlow({ onStartInstallation, onCancel, mode = 'inst
     }, {})
 
     const steps = [
-        ...(mode === 'install' ? [{ id: 1, title: 'Cluster Basics', icon: Globe }] : []),
-        { id: 2, title: 'Configure Nodes', icon: Server },
-        ...(mode === 'install' ? [{ id: 3, title: 'Select Add-ons', icon: Package }] : []),
-        { id: 4, title: 'Review & Launch', icon: Rocket }
+        ...(mode === 'install' ? [{ id: 1, title: 'Name & version', icon: Globe }] : []),
+        { id: 2, title: 'Servers', icon: Server },
+        ...(mode === 'install' ? [{ id: 3, title: 'Add-ons', icon: Package }] : []),
+        { id: 4, title: 'Review', icon: Rocket }
     ]
 
     const addNode = (type) => {
@@ -205,10 +187,6 @@ export default function WizardFlow({ onStartInstallation, onCancel, mode = 'inst
         newNodes[index].verified = true
         newNodes[index].verificationResult = result
         setFormData({ ...formData, [nodesKey]: newNodes })
-    }
-
-    const togglePasswordVisibility = (key) => {
-        setShowPasswords(prev => ({ ...prev, [key]: !prev[key] }))
     }
 
     // The control-plane virtual IP (kube-vip), asked for 2+ control-planes
@@ -263,10 +241,6 @@ export default function WizardFlow({ onStartInstallation, onCancel, mode = 'inst
         } else {
             setCurrentStep(prev => Math.max(1, prev - 1))
         }
-    }
-
-    const handleInstallClick = () => {
-        setShowDeploymentPlan(true)
     }
 
     // Helper to remove circular references from node data
@@ -342,40 +316,37 @@ export default function WizardFlow({ onStartInstallation, onCancel, mode = 'inst
     // SaaS Agent Gate: block wizard if no agent online
     if (isSaasMode && agentCheckDone && !hasOnlineAgent) {
         return (
-            <div className="max-w-2xl mx-auto py-16 px-4">
-                <div className="kz-card relative overflow-hidden rounded-[32px] p-10 text-center">
-                    <div className="relative inline-flex p-4 rounded-2xl border border-white/10 bg-[#15151c] shadow-[inset_0_1px_0_rgba(255,255,255,.08),0_12px_30px_-12px_rgba(128,105,251,.7)] mb-6">
-                        <Wifi className="w-9 h-9 text-blue-300" />
-                    </div>
-                    <h2 className="relative text-[28px] font-semibold tracking-[-0.03em] gradient-text mb-3">Connect your network first</h2>
-                    <p className="relative text-slate-300 leading-relaxed mb-2">
-                        KubeEZ reaches your servers through a <strong className="text-white">Gateway Agent</strong> — a small program on any machine in their network.
-                    </p>
-                    <p className="relative text-slate-400 text-sm leading-relaxed mb-8">
-                        It connects out over an encrypted tunnel, so you open no firewall ports. It takes about a minute.
-                    </p>
-                    <div className="relative flex flex-col sm:flex-row gap-3 justify-center">
-                        <button onClick={() => navigate('/agents')} className="kz-btn-primary !px-6 !py-3">
-                            Set up the Gateway Agent <ArrowRight className="w-4 h-4" />
-                        </button>
-                        <button onClick={onCancel} className="kz-btn-ghost !px-6 !py-3">Cancel</button>
-                    </div>
-                    <div className="relative mt-8 p-5 bg-black/25 rounded-2xl border border-white/[0.06] text-left">
-                        <p className="kz-label">Setup steps</p>
-                        <ol className="space-y-2">
-                            {[
-                                'Open Gateway Agents → Generate Token',
-                                'Run the install command on your local server (as root)',
-                                'Once the agent shows "Online", return here to create your cluster'
-                            ].map((step, i) => (
-                                <li key={i} className="flex items-start gap-2 text-[11px] text-slate-400">
-                                    <span className="w-4 h-4 rounded-full bg-amber-500/20 text-amber-400 font-black flex items-center justify-center text-[9px] shrink-0 mt-0.5">{i+1}</span>
-                                    {step}
-                                </li>
-                            ))}
-                        </ol>
+            <div className="mx-auto max-w-4xl">
+                <div className="kz-banner p-6 sm:p-10">
+                    <BannerArt />
+                    <div className="relative">
+                        <span className="kz-tile flex w-14 h-14"><Wifi className="w-6 h-6" /></span>
+                        <h1 className="mt-6 font-display text-2xl sm:text-[34px] font-semibold leading-tight tracking-[-0.03em] text-white">Connect your network first</h1>
+                        <p className="mt-3 max-w-xl leading-relaxed text-slate-300">
+                            KubeEZ reaches your servers through a <strong className="text-white">Gateway Agent</strong> — a small program on any machine in their network.
+                            It connects out over an encrypted tunnel, so you open no firewall ports. It takes about a minute.
+                        </p>
+                        <div className="mt-7 flex flex-col gap-3 sm:flex-row">
+                            <button onClick={() => navigate('/agents')} className="kz-btn-primary !px-6 !py-3">
+                                Set up the Gateway Agent <ArrowRight className="w-4 h-4" />
+                            </button>
+                            <button onClick={onCancel} className="kz-btn-ghost !px-6 !py-3">Cancel</button>
+                        </div>
                     </div>
                 </div>
+                <ol className="mt-4 grid gap-4 md:grid-cols-3">
+                    {[
+                        ['Get a token', 'Open Gateway Agents → Generate Token.'],
+                        ['Run one command', 'On a server in your network, as root.'],
+                        ['Come back here', 'Once the agent shows "Online", create your cluster.']
+                    ].map(([t, d], i) => (
+                        <li key={t} className="kz-card p-5">
+                            <span aria-hidden="true" className="kz-hexcell text-sm font-semibold" data-on="set">{i + 1}</span>
+                            <p className="mt-4 font-semibold text-white">{t}</p>
+                            <p className="mt-1 text-sm leading-relaxed text-slate-400">{d}</p>
+                        </li>
+                    ))}
+                </ol>
             </div>
         )
     }
@@ -383,718 +354,263 @@ export default function WizardFlow({ onStartInstallation, onCancel, mode = 'inst
     // RBAC: read-only roles cannot reach the create/scale wizard (backend also enforces)
     if (accessDenied) {
         return (
-            <div className="flex flex-col items-center justify-center min-h-[60vh] text-center">
-                <Lock className="w-14 h-14 text-red-500 mb-4" />
-                <h1 className="text-2xl font-black text-white mb-2">Access Denied</h1>
-                <p className="text-slate-400 max-w-sm mb-6">
-                    Your role is read-only. You don't have permission to {mode === 'scale' ? 'scale' : 'create'} clusters.
-                    Ask an Operator or Admin.
-                </p>
-                <button onClick={() => navigate('/')} className="px-6 py-3 bg-blue-600 hover:bg-blue-700 text-white rounded-xl font-bold">
-                    Back to Home
-                </button>
-            </div>
+            <EmptyState icon={Lock} tone="bad" title="Access denied" className="mx-auto max-w-xl !py-16"
+                action={<button onClick={() => navigate('/')} className="kz-btn-primary">Back to home</button>}>
+                Your role is read-only. You don't have permission to {mode === 'scale' ? 'scale' : 'create'} clusters. Ask an Operator or Admin.
+            </EmptyState>
         )
     }
 
-    return (
-        <div className="max-w-5xl mx-auto py-8 px-4 selection:bg-blue-500/30">
-            {/* Horizontal Step Indicator */}
-            <div className="flex items-center justify-center mb-16 animate-in">
-                {steps.map((step, idx) => (
-                    <div key={step.id} className="flex items-center">
-                        <div className="flex flex-col items-center relative">
-                            <div className={`w-12 h-12 rounded-xl flex items-center justify-center transition-all duration-500 shadow-xl ${currentStep >= step.id
-                                ? 'bg-gradient-to-br from-blue-500 to-blue-700 text-white shadow-blue-500/20'
-                                : 'bg-white/5 text-slate-500 border border-white/10'
-                                }`}>
-                                <step.icon className="w-5 h-5" />
-                                {currentStep === step.id && (
-                                    <div className="absolute -inset-1 bg-blue-500 blur-md opacity-20 animate-pulse rounded-xl"></div>
-                                )}
-                            </div>
-                            <span className={`absolute -bottom-8 hidden sm:block text-[10px] font-black uppercase tracking-widest whitespace-nowrap ${currentStep >= step.id ? 'text-blue-400' : 'text-slate-500'
-                                }`}>
-                                {step.title}
-                            </span>
-                        </div>
-                        {idx < steps.length - 1 && (
-                            <div className={`w-5 sm:w-16 md:w-24 h-px mx-1.5 sm:mx-4 transition-colors duration-500 ${currentStep > step.id ? 'bg-blue-500' : 'bg-white/10'
-                                }`} />
-                        )}
-                    </div>
-                ))}
+    const scale = mode === 'scale'
+    const readyCount = allNodes.filter(nodeReady).length
+    const nodeProps = { onChange: updateNode, onVerify: handleNodeVerification }
+    const addButton = (type, label) => (
+        <button type="button" onClick={() => addNode(type)} className="kz-btn-ghost shrink-0"><Plus className="w-4 h-4" /> {label}</button>
+    )
+    const hint = canProceedToNextStep() ? '' : currentStep === 1 ? 'Give the cluster a name to continue'
+        : readyCount < allNodes.length ? `Check every server to continue — ${readyCount} of ${allNodes.length} ready` : vipProblem() ? 'Fix the virtual IP to continue' : ''
+    const firstStep = currentStep === 1 || (scale && currentStep === 2)
+
+    const reviewCard = (title, step, children) => (
+        <section className="rounded-2xl border border-white/10 bg-white/[0.02] p-5">
+            <div className="mb-4 flex items-center justify-between">
+                <h3 className="text-base font-semibold text-white">{title}</h3>
+                {step && <button type="button" onClick={() => setCurrentStep(step)} aria-label={`Change ${title.toLowerCase()}`} className="inline-flex items-center gap-1.5 text-xs font-semibold text-blue-300 hover:text-white"><Pencil className="w-3.5 h-3.5" /> Change</button>}
             </div>
+            {children}
+        </section>
+    )
 
-            <div className="glass-card rounded-[40px] p-8 md:p-12 relative overflow-hidden animate-in [animation-delay:200ms]">
-                <div className="absolute top-0 right-0 p-12 opacity-[0.02] pointer-events-none">
-                    <Shield className="w-64 h-64 text-white" />
-                </div>
+    return (
+        <div className="mx-auto max-w-6xl">
+            <PageHeader icon={scale ? Plus : Rocket} eyebrow={scale ? 'Scale' : 'New cluster'} title={scale ? `Add servers to ${formData.clusterName}` : 'Deploy a cluster'}
+                description={scale ? 'Add control-planes for high availability, or workers for more room. Your apps keep running.' : 'Your servers in, a working Kubernetes cluster out. Nothing is changed before you start the install.'} />
 
-                <div className="relative z-10">
-                    {/* Step 1: Basics */}
-                    {currentStep === 1 && (
-                        <div className="animate-in">
-                            <div className="mb-10">
-                                <h2 className="text-4xl font-black mb-2 tracking-tight">Name &amp; version</h2>
-                                <p className="text-slate-400">Give the cluster a name and pick the Kubernetes version and network plugin.</p>
-                            </div>
-                            <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
-                                <div className="space-y-2">
-                                    <label className="text-xs font-black uppercase tracking-widest text-slate-500 ml-1">Cluster name</label>
-                                    <input
-                                        type="text"
-                                        placeholder="e.g. prod-mumbai"
-                                        className="w-full px-6 py-4 rounded-2xl font-medium"
-                                        value={formData.clusterName}
-                                        onChange={(e) => setFormData({ ...formData, clusterName: e.target.value })}
-                                        required
-                                    />
-                                </div>
-                                <div className="space-y-2">
-                                    <label className="text-xs font-black uppercase tracking-widest text-slate-500 ml-1">Kubernetes version</label>
-                                    <select
-                                        className="w-full px-6 py-4 rounded-2xl bg-white/5 border border-white/10 text-white focus:outline-none focus:border-blue-500 transition-all font-medium appearance-none"
-                                        value={formData.k8sVersion}
-                                        onChange={(e) => setFormData({ ...formData, k8sVersion: e.target.value })}
-                                    >
-                                        {k8sVersions.map(v => (
-                                            <option key={v.value} value={v.value}>{versionLabel(v)}</option>
-                                        ))}
-                                    </select>
-                                </div>
-                                <div className="md:col-span-2 space-y-2">
-                                    <label className="text-xs font-black uppercase tracking-widest text-slate-500 ml-1">Network plugin</label>
-                                    <div className="grid grid-cols-2 gap-4">
-                                        {['flannel', 'calico'].map(plugin => (
-                                            <button
-                                                key={plugin}
-                                                type="button"
-                                                onClick={() => setFormData({ ...formData, networkPlugin: plugin })}
-                                                className={`px-6 py-4 rounded-2xl border transition-all text-sm font-bold flex items-center justify-center space-x-2 ${formData.networkPlugin === plugin
-                                                    ? 'border-blue-500 bg-blue-500/10 text-blue-400'
-                                                    : 'border-white/10 bg-white/5 text-slate-400 hover:bg-white/10'
-                                                    }`}
-                                            >
-                                                <div className={`w-2 h-2 rounded-full ${formData.networkPlugin === plugin ? 'bg-blue-400 shadow-[0_0_8px_rgba(96,165,250,0.8)]' : 'bg-slate-600'}`}></div>
-                                                <span className="capitalize">{plugin}</span><span className="ml-1.5 text-[11px] font-medium normal-case text-slate-500">{plugin === 'calico' ? '· network policies' : '· simple, works everywhere'}</span>
-                                            </button>
-                                        ))}
+            <div ref={top} className="scroll-mt-24" />
+            <Stepper steps={steps} current={currentStep} onGo={setCurrentStep} />
+
+            <div className={currentStep === 4 ? '' : 'grid items-start gap-5 xl:grid-cols-[minmax(0,1fr)_280px]'}>
+                <div className="kz-card min-w-0">
+                    <div key={currentStep} className="animate-in p-5 sm:p-8">
+                        {/* Step 1: Basics */}
+                        {currentStep === 1 && (
+                            <>
+                                <StepHead title="Name &amp; version">Give the cluster a name and pick the Kubernetes version and network plugin.</StepHead>
+                                <div className="grid grid-cols-1 gap-6 md:grid-cols-2">
+                                    <div>
+                                        <label htmlFor="wz-name" className="kz-label">Cluster name</label>
+                                        <input id="wz-name" type="text" placeholder="e.g. prod-mumbai" className="kz-input" value={formData.clusterName}
+                                            onChange={(e) => setFormData({ ...formData, clusterName: e.target.value })} required />
+                                    </div>
+                                    <div>
+                                        <label htmlFor="wz-version" className="kz-label">Kubernetes version</label>
+                                        <select id="wz-version" className="kz-input" value={formData.k8sVersion}
+                                            onChange={(e) => setFormData({ ...formData, k8sVersion: e.target.value })}>
+                                            {k8sVersions.map(v => <option key={v.value} value={v.value}>{versionLabel(v)}</option>)}
+                                        </select>
                                     </div>
                                 </div>
-                            </div>
-                        </div>
-                    )}
-
-                    {/* Step 2: Nodes & Verification */}
-                    {currentStep === 2 && (
-                        <div className="animate-in">
-                            <div className="mb-10 flex items-center justify-between">
-                                <div>
-                                    <h2 className="text-4xl font-black mb-2 tracking-tight">Compute Resources</h2>
-                                    <p className="text-slate-400">Map your nodes and perform <span className="text-white font-medium">Pre-flight verification</span>.</p>
-                                </div>
-                                {mode === 'scale' && (
-                                    <div className="px-4 py-2 bg-blue-500/10 border border-blue-500/20 rounded-xl flex items-center space-x-2">
-                                        <Info className="w-4 h-4 text-blue-400" />
-                                        <span className="text-xs font-bold text-blue-400 uppercase">Scaling Active Fabric</span>
-                                    </div>
-                                )}
-                            </div>
-
-                            <div className="mb-6 p-5 bg-amber-500/10 border border-amber-500/30 rounded-2xl flex items-start gap-4">
-                                <div className="p-2 bg-amber-500/20 rounded-xl">
-                                    <Shield className="w-5 h-5 text-amber-400" />
-                                </div>
-                                <div>
-                                    <h4 className="text-sm font-black text-amber-300 uppercase tracking-widest mb-1">SaaS Deployment Mode</h4>
-                                    <p className="text-xs text-amber-200/80 leading-relaxed mb-3">
-                                        In SaaS mode KubeEZ never connects into private networks directly — servers on a LAN or private IP are reached only through your Gateway Agent (an outbound tunnel you run on your network).
-                                    </p>
-                                    <button
-                                        onClick={(e) => { e.preventDefault(); window.location.href = '/agents'; }}
-                                        className="px-4 py-2 bg-amber-500 hover:bg-amber-400 text-black text-xs font-black uppercase tracking-wider rounded-xl shadow-lg shadow-amber-500/20 transition-all"
-                                    >
-                                        Configure the Gateway Agent
-                                    </button>
-                                </div>
-                            </div>
-
-                            {/* Master Nodes Section - Redesigned for Scaling */}
-                            {mode === 'scale' ? (
-                                <>
-                                    {/* Scale Mode Header Banner */}
-                                    <div className="mb-8 p-6 bg-gradient-to-r from-purple-500/10 via-blue-500/10 to-cyan-500/10 border border-purple-500/20 rounded-2xl">
-                                        <div className="flex items-start space-x-4">
-                                            <div className="p-3 bg-purple-500/20 rounded-xl">
-                                                <Zap className="w-6 h-6 text-purple-400" />
-                                            </div>
-                                            <div className="flex-1">
-                                                <h3 className="text-lg font-black text-white mb-2">Intelligent Cluster Scaling</h3>
-                                                <p className="text-sm text-slate-300 leading-relaxed mb-3">
-                                                    Add new control plane (HA masters) or worker nodes to your existing cluster.
-                                                    The system will automatically configure HA support and join new nodes seamlessly.
-                                                </p>
-                                                <div className="flex items-center space-x-4 text-xs">
-                                                    <div className="flex items-center space-x-2 text-emerald-400">
-                                                        <CheckCircle2 className="w-4 h-4" />
-                                                        <span>Zero Downtime</span>
-                                                    </div>
-                                                    <div className="flex items-center space-x-2 text-blue-400">
-                                                        <Shield className="w-4 h-4" />
-                                                        <span>HA Auto-Config</span>
-                                                    </div>
-                                                    <div className="flex items-center space-x-2 text-purple-400">
-                                                        <Activity className="w-4 h-4" />
-                                                        <span>Live Migration</span>
-                                                    </div>
-                                                </div>
-                                            </div>
-                                        </div>
-                                    </div>
-
-                                    {/* Bridge Master Section (Existing Cluster) */}
-                                    <div className="space-y-6 mb-12">
-                                        <div className="flex items-center justify-between px-2">
-                                            <div className="flex items-center space-x-3">
-                                                <div className="w-10 h-10 bg-gradient-to-br from-blue-500 to-blue-600 rounded-xl flex items-center justify-center border border-blue-400/50 shadow-lg shadow-blue-500/20">
-                                                    <Shield className="w-5 h-5 text-white" />
-                                                </div>
-                                                <div>
-                                                    <h3 className="text-base font-black uppercase tracking-wider text-white">Bridge Master Connection</h3>
-                                                    <p className="text-[11px] text-slate-400 uppercase tracking-wide">Existing Cluster Authentication</p>
-                                                </div>
-                                            </div>
-                                            <div className="px-4 py-2 bg-blue-500/10 border border-blue-500/30 rounded-xl">
-                                                <span className="text-xs font-black text-blue-400 uppercase tracking-wider">Step 1 of 2</span>
-                                            </div>
-                                        </div>
-
-                                        <div className="p-6 bg-blue-500/5 border-2 border-blue-500/20 rounded-2xl">
-                                            <div className="flex items-start space-x-3 mb-4">
-                                                <Info className="w-5 h-5 text-blue-400 mt-0.5" />
-                                                <div className="text-sm text-slate-300 leading-relaxed">
-                                                    <p className="font-semibold text-white mb-1">Connect to your existing cluster master node</p>
-                                                    <p>Provide SSH credentials for the current control plane. This allows us to patch the cluster configuration for HA support and generate join tokens for new nodes.</p>
-                                                </div>
-                                            </div>
-                                        </div>
-
-                                        {(formData.masterNodes.length > 0 ? formData.masterNodes : [{ id: 'fallback', ip: '', username: 'root', password: '', verified: false }]).slice(0, 1).map((node, idx) => (
-                                            <div key={idx} className="p-8 bg-gradient-to-br from-slate-900 to-slate-800 rounded-2xl border-2 border-blue-500/30 space-y-6 relative overflow-hidden shadow-2xl">
-                                                <div className="absolute top-0 right-0 px-5 py-2 bg-gradient-to-r from-blue-600 to-blue-700 text-white text-[10px] font-black uppercase tracking-widest rounded-bl-2xl shadow-lg z-10 flex items-center space-x-2">
-                                                    <Server className="w-3.5 h-3.5" />
-                                                    <span>Primary Control Plane</span>
-                                                </div>
-                                                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                                                    <div className="space-y-1.5">
-                                                        <label className="text-[10px] font-black uppercase text-slate-500 ml-1">Host IP Address</label>
-                                                        <input
-                                                            type="text"
-                                                            placeholder="e.g. 192.168.1.100"
-                                                            className="w-full px-5 py-3 rounded-xl bg-black/40 border border-blue-500/20 focus:border-blue-500 outline-none placeholder:text-slate-700"
-                                                            value={node.ip}
-                                                            onChange={(e) => updateNode('master', idx, 'ip', e.target.value)}
-                                                        />
-                                                    </div>
-                                                    <div className="space-y-1.5">
-                                                        <label className="text-[10px] font-black uppercase text-slate-500 ml-1">SSH Username</label>
-                                                        <input
-                                                            type="text"
-                                                            placeholder="root"
-                                                            className="w-full px-5 py-3 rounded-xl bg-black/40 border border-blue-500/20 focus:border-blue-500 outline-none placeholder:text-slate-700"
-                                                            value={node.username}
-                                                            onChange={(e) => updateNode('master', idx, 'username', e.target.value)}
-                                                        />
-                                                    </div>
-                                                    <div className="space-y-1.5">
-                                                        <label className="text-[10px] font-black uppercase text-slate-500 ml-1">SSH Authentication</label>
-                                                        <div className="relative">
-                                                            <input
-                                                                type={showPasswords[`m-${idx}`] ? "text" : "password"}
-                                                                placeholder={node.hasPassword ? 'Saved — leave empty to keep it' : 'SSH Password'}
-                                                                className="w-full px-5 py-3 rounded-xl bg-black/40 border border-blue-500/20 focus:border-blue-500 outline-none placeholder:text-slate-700"
-                                                                value={node.password}
-                                                                onChange={(e) => updateNode('master', idx, 'password', e.target.value)}
-                                                            />
-                                                            <button
-                                                                onClick={() => togglePasswordVisibility(`m-${idx}`)}
-                                                                className="absolute right-4 top-1/2 -translate-y-1/2 text-slate-500"
-                                                            >
-                                                                {showPasswords[`m-${idx}`] ? <EyeOff size={16} /> : <Eye size={16} />}
-                                                            </button>
-                                                        </div>
-                                                    </div>
-                                                    <div className="space-y-1.5">
-                                                        <label className="text-[10px] font-black uppercase text-slate-500 ml-1">SSH Private Key (or use the password)</label>
-                                                        <SshKeyInput value={node.sshKey} onChange={(v) => updateNode('master', idx, 'sshKey', v)} className="focus:border-blue-500" />
-                                                    </div>
-                                                </div>
-                                                <NodeVerificationCard
-                                                    node={node}
-                                                    nodeType="master"
-                                                    index={idx}
-                                                    onVerify={handleNodeVerification}
-                                                />
-                                            </div>
-                                        ))}
-                                    </div>
-
-                                    {/* New HA Masters Section */}
-                                    <div className="space-y-6 mb-12">
-                                        <div className="flex items-center justify-between px-2">
-                                            <div className="flex items-center space-x-3">
-                                                <div className="w-10 h-10 bg-gradient-to-br from-emerald-500 to-emerald-600 rounded-xl flex items-center justify-center border border-emerald-400/50 shadow-lg shadow-emerald-500/20">
-                                                    <Plus className="w-5 h-5 text-white" />
-                                                </div>
-                                                <div>
-                                                    <h3 className="text-base font-black uppercase tracking-wider text-white">Add HA Control Plane Nodes</h3>
-                                                    <p className="text-[11px] text-slate-400 uppercase tracking-wide">Optional - High Availability Masters</p>
-                                                </div>
-                                            </div>
-                                            <div className="px-4 py-2 bg-emerald-500/10 border border-emerald-500/30 rounded-xl">
-                                                <span className="text-xs font-black text-emerald-400 uppercase tracking-wider">Step 2 of 2</span>
-                                            </div>
-                                        </div>
-
-                                        <div className="p-6 bg-emerald-500/5 border-2 border-emerald-500/20 rounded-2xl">
-                                            <div className="flex items-start space-x-3">
-                                                <Info className="w-5 h-5 text-emerald-400 mt-0.5" />
-                                                <div className="text-sm text-slate-300 leading-relaxed">
-                                                    <p className="font-semibold text-white mb-1">Enable High Availability (HA) for your cluster</p>
-                                                    <p className="mb-2">Add 2 or more control plane nodes for fault tolerance. If one master fails, your cluster continues to operate.</p>
-                                                    <div className="flex items-center space-x-4 text-xs mt-3">
-                                                        <div className="flex items-center space-x-1.5 text-emerald-400">
-                                                            <CheckCircle2 className="w-3.5 h-3.5" />
-                                                            <span>Automatic Failover</span>
-                                                        </div>
-                                                        <div className="flex items-center space-x-1.5 text-blue-400">
-                                                            <Shield className="w-3.5 h-3.5" />
-                                                            <span>etcd Quorum</span>
-                                                        </div>
-                                                        <div className="flex items-center space-x-1.5 text-purple-400">
-                                                            <Activity className="w-3.5 h-3.5" />
-                                                            <span>Load Balancing</span>
-                                                        </div>
-                                                    </div>
-                                                </div>
-                                            </div>
-                                        </div>
-
-                                        <button
-                                            type="button"
-                                            onClick={() => addNode('master')}
-                                            className="w-full py-4 bg-gradient-to-r from-emerald-600 to-emerald-700 text-white font-black uppercase tracking-wider rounded-xl border border-emerald-500/50 hover:scale-[1.02] active:scale-95 transition-all shadow-xl shadow-emerald-600/20 flex items-center justify-center space-x-2"
-                                        >
-                                            <Plus className="w-5 h-5" />
-                                            <span>Add HA Master Node</span>
-                                        </button>
-
-                                        {formData.masterNodes.slice(1).map((node, idx) => {
-                                            const actualIdx = idx + 1;
+                                <div className="mt-7">
+                                    <span className="kz-label">Network plugin</span>
+                                    <div role="radiogroup" aria-label="Network plugin" className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                                        {[['flannel', 'Simple, works everywhere. The right choice for most clusters.'], ['calico', 'Adds network policies: you decide which apps may talk to each other.']].map(([plugin, text]) => {
+                                            const on = formData.networkPlugin === plugin
                                             return (
-                                                <div key={actualIdx} className="p-8 bg-gradient-to-br from-emerald-500/5 to-emerald-500/10 rounded-[32px] border-2 border-emerald-500/30 space-y-6 relative overflow-hidden">
-                                                    <div className="absolute top-0 right-0 px-4 py-1.5 bg-emerald-600 text-white text-[9px] font-black uppercase tracking-widest rounded-bl-xl shadow-lg z-10">
-                                                        New HA Node #{idx + 1}
-                                                    </div>
-                                                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                                                        <div className="space-y-1.5">
-                                                            <label className="text-[10px] font-black uppercase text-slate-500 ml-1">Host IP Address</label>
-                                                            <input
-                                                                type="text"
-                                                                placeholder="e.g. 192.168.1.100"
-                                                                className="w-full px-5 py-3 rounded-xl bg-black/40 border border-emerald-500/20 focus:border-emerald-500 outline-none placeholder:text-slate-700"
-                                                                value={node.ip}
-                                                                onChange={(e) => updateNode('master', actualIdx, 'ip', e.target.value)}
-                                                            />
-                                                        </div>
-                                                        <div className="space-y-1.5">
-                                                            <label className="text-[10px] font-black uppercase text-slate-500 ml-1">SSH Username</label>
-                                                            <input
-                                                                type="text"
-                                                                placeholder="root"
-                                                                className="w-full px-5 py-3 rounded-xl bg-black/40 border border-emerald-500/20 focus:border-emerald-500 outline-none placeholder:text-slate-700"
-                                                                value={node.username}
-                                                                onChange={(e) => updateNode('master', actualIdx, 'username', e.target.value)}
-                                                            />
-                                                        </div>
-                                                        <div className="space-y-1.5">
-                                                            <label className="text-[10px] font-black uppercase text-slate-500 ml-1">SSH Authentication</label>
-                                                            <div className="relative">
-                                                                <input
-                                                                    type={showPasswords[`m-${actualIdx}`] ? "text" : "password"}
-                                                                    placeholder={node.hasPassword ? 'Saved — leave empty to keep it' : 'SSH Password'}
-                                                                    className="w-full px-5 py-3 rounded-xl bg-black/40 border border-emerald-500/20 focus:border-emerald-500 outline-none placeholder:text-slate-700"
-                                                                    value={node.password}
-                                                                    onChange={(e) => updateNode('master', actualIdx, 'password', e.target.value)}
-                                                                />
-                                                                <button
-                                                                    onClick={() => togglePasswordVisibility(`m-${actualIdx}`)}
-                                                                    className="absolute right-4 top-1/2 -translate-y-1/2 text-slate-500"
-                                                                >
-                                                                    {showPasswords[`m-${actualIdx}`] ? <EyeOff size={16} /> : <Eye size={16} />}
-                                                                </button>
-                                                            </div>
-                                                        </div>
-                                                        <div className="space-y-1.5">
-                                                            <label className="text-[10px] font-black uppercase text-slate-500 ml-1">SSH Private Key (or use the password)</label>
-                                                            <div className="flex items-start gap-2">
-                                                                <SshKeyInput value={node.sshKey} onChange={(v) => updateNode('master', actualIdx, 'sshKey', v)} className="focus:border-emerald-500" />
-                                                                <button
-                                                                    type="button"
-                                                                    aria-label="Remove this node"
-                                                                    onClick={() => removeNode('master', actualIdx)}
-                                                                    className="p-3 text-red-400 bg-red-400/10 hover:bg-red-400/20 rounded-xl transition-all h-[52px]"
-                                                                >
-                                                                    <Trash2 size={18} />
-                                                                </button>
-                                                            </div>
-                                                        </div>
-                                                    </div>
-                                                    <NodeVerificationCard
-                                                        node={node}
-                                                        nodeType="master"
-                                                        index={actualIdx}
-                                                        onVerify={handleNodeVerification}
-                                                    />
-                                                </div>
-                                            );
-                                        })}
-
-                                        {formData.masterNodes.length === 1 && (
-                                            <div className="p-6 bg-emerald-500/5 border border-emerald-500/20 rounded-2xl text-center">
-                                                <p className="text-sm text-slate-400">No additional HA masters configured. Click "Add HA Master" to expand control plane redundancy.</p>
-                                            </div>
-                                        )}
-                                    </div>
-                                </>
-                            ) : (
-                                /* Install Mode - Original Design */
-                                <div className="space-y-8 mb-12">
-                                    <div className="flex items-center justify-between px-2">
-                                        <h3 className="text-xs font-black uppercase tracking-[0.2em] text-blue-500 flex items-center">
-                                            <Shield className="w-3.5 h-3.5 mr-2" />
-                                            Control Plane Instances
-                                        </h3>
-                                        <button
-                                            type="button"
-                                            onClick={() => addNode('master')}
-                                            className="text-[10px] font-black uppercase bg-blue-500/10 text-blue-400 border border-blue-500/20 px-3 py-1.5 rounded-lg hover:bg-blue-500/20 transition-all flex items-center space-x-1"
-                                        >
-                                            <Plus className="w-3 h-3" />
-                                            <span>Add Master Node</span>
-                                        </button>
-                                    </div>
-                                    {formData.masterNodes.map((node, idx) => (
-                                        <div key={idx} className="space-y-4">
-                                            <div className="p-8 bg-white/5 rounded-[32px] border border-white/5 space-y-6 group hover:border-blue-500/30 transition-all duration-300 relative overflow-hidden">
-                                                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                                                    <div className="space-y-1.5">
-                                                        <label className="text-[10px] font-black uppercase text-slate-500 ml-1">Host IP Address</label>
-                                                        <input
-                                                            type="text"
-                                                            placeholder="e.g. 192.168.1.100"
-                                                            className="w-full px-5 py-3 rounded-xl bg-black/40 border border-white/10 focus:border-blue-500 outline-none placeholder:text-slate-700"
-                                                            value={node.ip}
-                                                            onChange={(e) => updateNode('master', idx, 'ip', e.target.value)}
-                                                        />
-                                                    </div>
-                                                    <div className="space-y-1.5">
-                                                        <label className="text-[10px] font-black uppercase text-slate-500 ml-1">SSH Username</label>
-                                                        <input
-                                                            type="text"
-                                                            placeholder="root"
-                                                            className="w-full px-5 py-3 rounded-xl bg-black/40 border border-white/10 focus:border-blue-500 outline-none placeholder:text-slate-700"
-                                                            value={node.username}
-                                                            onChange={(e) => updateNode('master', idx, 'username', e.target.value)}
-                                                        />
-                                                    </div>
-                                                    <div className="space-y-1.5">
-                                                        <label className="text-[10px] font-black uppercase text-slate-500 ml-1">SSH Authentication</label>
-                                                        <div className="relative">
-                                                            <input
-                                                                type={showPasswords[`m-${idx}`] ? "text" : "password"}
-                                                                placeholder={node.hasPassword ? 'Saved — leave empty to keep it' : 'SSH Password'}
-                                                                className="w-full px-5 py-3 rounded-xl bg-black/40 border border-white/10 focus:border-blue-500 outline-none placeholder:text-slate-700"
-                                                                value={node.password}
-                                                                onChange={(e) => updateNode('master', idx, 'password', e.target.value)}
-                                                            />
-                                                            <button
-                                                                onClick={() => togglePasswordVisibility(`m-${idx}`)}
-                                                                className="absolute right-4 top-1/2 -translate-y-1/2 text-slate-500"
-                                                            >
-                                                                {showPasswords[`m-${idx}`] ? <EyeOff size={16} /> : <Eye size={16} />}
-                                                            </button>
-                                                        </div>
-                                                    </div>
-                                                    <div className="space-y-1.5 relative">
-                                                        <label className="text-[10px] font-black uppercase text-slate-500 ml-1">SSH Private Key (or use the password)</label>
-                                                        <div className="flex items-start gap-2">
-                                                            <SshKeyInput value={node.sshKey} onChange={(v) => updateNode('master', idx, 'sshKey', v)} className="focus:border-blue-500" />
-                                                            {formData.masterNodes.length > 1 && (
-                                                                <button
-                                                                    type="button"
-                                                                    aria-label="Remove this node"
-                                                                    onClick={() => removeNode('master', idx)}
-                                                                    className="p-3 text-red-400 bg-red-400/10 hover:bg-red-400/20 rounded-xl transition-all h-[52px]"
-                                                                >
-                                                                    <Trash2 size={18} />
-                                                                </button>
-                                                            )}
-                                                        </div>
-                                                    </div>
-                                                </div>
-                                                <NodeVerificationCard
-                                                    node={node}
-                                                    nodeType="master"
-                                                    index={idx}
-                                                    onVerify={handleNodeVerification}
-                                                />
-                                            </div>
-                                        </div>
-                                    ))}
-                                    {formData.masterNodes.length >= 2 && (
-                                        <div className="p-6 rounded-[24px] border border-emerald-500/25 bg-emerald-500/5 space-y-3">
-                                            <div className="flex items-start gap-3">
-                                                <Shield className="w-5 h-5 text-emerald-400 mt-0.5 shrink-0" />
-                                                <div className="text-sm text-slate-300 leading-relaxed">
-                                                    <p className="font-semibold text-white">Virtual IP for the API (recommended)</p>
-                                                    <p className="text-xs text-slate-400 mt-1">A free address on the control-planes' network. KubeEZ runs kube-vip on every control-plane: one of them holds this IP, and if it goes down another takes it over within seconds — kubectl, workers and KubeEZ keep working.</p>
-                                                </div>
-                                            </div>
-                                            <input
-                                                type="text"
-                                                placeholder="e.g. 192.168.1.50 — not used by any machine, outside the DHCP range"
-                                                className={`w-full px-5 py-3 rounded-xl bg-black/40 border outline-none placeholder:text-slate-700 ${vipProblem() ? 'border-red-500/60' : 'border-white/10 focus:border-emerald-500'}`}
-                                                value={formData.controlPlaneVip}
-                                                onChange={(e) => setFormData(prev => ({ ...prev, controlPlaneVip: e.target.value }))}
-                                            />
-                                            {vipProblem() && <p className="text-xs text-red-400">{vipProblem()}</p>}
-                                            {!formData.controlPlaneVip.trim() && (
-                                                <p className="text-xs text-amber-400">Without a virtual IP the API address is the first control-plane's IP — if that machine is down, the cluster can't be managed even though the others still run.</p>
-                                            )}
-                                        </div>
-                                    )}
-                                </div>
-                            )}
-
-                            {/* Worker Nodes Section - Redesigned for Scaling */}
-                            <div className="space-y-6">
-                                <div className="flex items-center justify-between px-2">
-                                    <div className="flex items-center space-x-3">
-                                        <div className="w-10 h-10 bg-gradient-to-br from-purple-500 to-purple-600 rounded-xl flex items-center justify-center border border-purple-400/50 shadow-lg shadow-purple-500/20">
-                                            <Cpu className="w-5 h-5 text-white" />
-                                        </div>
-                                        <div>
-                                            <h3 className="text-base font-black uppercase tracking-wider text-white">Execution Workers</h3>
-                                            <p className="text-[11px] text-slate-400 uppercase tracking-wide">Scalable Compute Resources</p>
-                                        </div>
-                                    </div>
-                                    {mode === 'scale' && (
-                                        <div className="px-4 py-2 bg-purple-500/10 border border-purple-500/30 rounded-xl">
-                                            <span className="text-xs font-black text-purple-400 uppercase tracking-wider">Step 3 (Optional)</span>
-                                        </div>
-                                    )}
-                                </div>
-
-                                {mode === 'scale' && (
-                                    <div className="p-6 bg-purple-500/5 border-2 border-purple-500/20 rounded-2xl">
-                                        <div className="flex items-start space-x-3">
-                                            <Info className="w-5 h-5 text-purple-400 mt-0.5" />
-                                            <div className="text-sm text-slate-300 leading-relaxed">
-                                                <p className="font-semibold text-white mb-1">Expand your cluster's processing power</p>
-                                                <p className="mb-2">Add worker nodes to run your application workloads and containers. Scale horizontally as your needs grow.</p>
-                                                <div className="flex items-center space-x-4 text-xs mt-3">
-                                                    <div className="flex items-center space-x-1.5 text-purple-400">
-                                                        <CheckCircle2 className="w-3.5 h-3.5" />
-                                                        <span>Scalable Compute</span>
-                                                    </div>
-                                                    <div className="flex items-center space-x-1.5 text-blue-400">
-                                                        <Shield className="w-3.5 h-3.5" />
-                                                        <span>Workload Isolation</span>
-                                                    </div>
-                                                    <div className="flex items-center space-x-1.5 text-emerald-400">
-                                                        <Network className="w-3.5 h-3.5" />
-                                                        <span>Auto-Discovery</span>
-                                                    </div>
-                                                </div>
-                                            </div>
-                                        </div>
-                                    </div>
-                                )}
-
-                                <button
-                                    type="button"
-                                    onClick={() => addNode('worker')}
-                                    className="w-full py-4 bg-gradient-to-r from-purple-600 to-purple-700 text-white font-black uppercase tracking-wider rounded-xl border border-purple-500/50 hover:scale-[1.02] active:scale-95 transition-all shadow-xl shadow-purple-600/20 flex items-center justify-center space-x-2"
-                                >
-                                    <Plus className="w-5 h-5" />
-                                    <span>Add Worker Node</span>
-                                </button>
-                                {formData.workerNodes.length === 0 ? (
-                                    <div className="p-12 border-2 border-dashed border-white/5 rounded-[32px] text-center text-slate-500">
-                                        <p className="font-medium">No workers registered yet. Master will host all workloads.</p>
-                                    </div>
-                                ) : (
-                                    formData.workerNodes.map((node, idx) => (
-                                        <div key={idx} className="space-y-4">
-                                            <div className="p-8 bg-white/5 rounded-[32px] border border-white/5 space-y-6 group hover:border-purple-500/30 transition-all duration-300">
-                                                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                                                    <div className="space-y-1.5">
-                                                        <label className="text-[10px] font-black uppercase text-slate-500 ml-1">Host IP Address</label>
-                                                        <input
-                                                            type="text"
-                                                            placeholder="e.g. 192.168.1.101"
-                                                            className="w-full px-5 py-3 rounded-xl bg-black/40 border border-white/10 focus:border-purple-500 outline-none placeholder:text-slate-700"
-                                                            value={node.ip}
-                                                            onChange={(e) => updateNode('worker', idx, 'ip', e.target.value)}
-                                                        />
-                                                    </div>
-                                                    <div className="space-y-1.5">
-                                                        <label className="text-[10px] font-black uppercase text-slate-500 ml-1">SSH Username</label>
-                                                        <input
-                                                            type="text"
-                                                            placeholder="root"
-                                                            className="w-full px-5 py-3 rounded-xl bg-black/40 border border-white/10 focus:border-purple-500 outline-none placeholder:text-slate-700"
-                                                            value={node.username}
-                                                            onChange={(e) => updateNode('worker', idx, 'username', e.target.value)}
-                                                        />
-                                                    </div>
-                                                    <div className="space-y-1.5">
-                                                        <label className="text-[10px] font-black uppercase text-slate-500 ml-1">SSH Authentication</label>
-                                                        <div className="relative">
-                                                            <input
-                                                                type={showPasswords[`w-${idx}`] ? "text" : "password"}
-                                                                placeholder={node.hasPassword ? 'Saved — leave empty to keep it' : 'SSH Password'}
-                                                                className="w-full px-5 py-3 rounded-xl bg-black/40 border border-white/10 focus:border-purple-500 outline-none placeholder:text-slate-700"
-                                                                value={node.password}
-                                                                onChange={(e) => updateNode('worker', idx, 'password', e.target.value)}
-                                                            />
-                                                            <button
-                                                                onClick={() => togglePasswordVisibility(`w-${idx}`)}
-                                                                className="absolute right-4 top-1/2 -translate-y-1/2 text-slate-500"
-                                                            >
-                                                                {showPasswords[`w-${idx}`] ? <EyeOff size={16} /> : <Eye size={16} />}
-                                                            </button>
-                                                        </div>
-                                                    </div>
-                                                    <div className="space-y-1.5 relative">
-                                                        <label className="text-[10px] font-black uppercase text-slate-500 ml-1">SSH Private Key (or use the password)</label>
-                                                        <div className="flex items-start gap-2">
-                                                            <SshKeyInput value={node.sshKey} onChange={(v) => updateNode('worker', idx, 'sshKey', v)} className="focus:border-purple-500" />
-                                                            <button
-                                                                type="button"
-                                                                aria-label="Remove this node"
-                                                                onClick={() => removeNode('worker', idx)}
-                                                                className="p-3 text-red-400 bg-red-400/10 hover:bg-red-400/20 rounded-xl transition-all h-[52px]"
-                                                            >
-                                                                <Trash2 size={18} />
-                                                            </button>
-                                                        </div>
-                                                    </div>
-                                                </div>
-
-                                                {/* Pre-check Component */}
-                                                <NodeVerificationCard
-                                                    node={node}
-                                                    nodeType="worker"
-                                                    index={idx}
-                                                    onVerify={handleNodeVerification}
-                                                />
-                                            </div>
-                                        </div>
-                                    ))
-                                )}
-                            </div>
-                            <SudoNotice nodes={[...(formData.masterNodes || []), ...(formData.workerNodes || [])]}
-                                checked={formData.sudoSetup !== false} onChange={(v) => setFormData(f => ({ ...f, sudoSetup: v }))} />
-                        </div>
-                    )}
-
-                    {/* Step 3: Add-ons */}
-                    {currentStep === 3 && (
-                        <div className="animate-in">
-                            <div className="mb-10">
-                                <h2 className="text-4xl font-black mb-2 tracking-tight">Select OS Add-ons</h2>
-                                <p className="text-slate-400">Enhance your cluster with industrial-grade tools.</p>
-                            </div>
-                            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-                                {WIZARD_ADDONS.map((addon) => {
-                                    const Icon = addonIcon(addon.iconName);
-                                    const locked = addon.tier === 'pro' && isFreePlan;
-                                    const isSelected = formData.addons[addon.key] && !locked;
-
-                                    return (
-                                        <button
-                                            key={addon.key}
-                                            disabled={locked}
-                                            onClick={() => {
-                                                if (locked) {
-                                                    toast({ title: 'Pro add-on', message: `${addon.name} is available on Pro & Enterprise plans. Upgrade to unlock.`, type: 'info' })
-                                                    return
-                                                }
-                                                setFormData({
-                                                    ...formData,
-                                                    addons: { ...formData.addons, [addon.key]: !formData.addons[addon.key] }
-                                                })
-                                            }}
-                                            className={`group relative p-6 rounded-2xl border transition-all duration-300 text-left overflow-hidden ${locked
-                                                ? 'bg-white/[0.02] border-white/5 opacity-60 cursor-not-allowed'
-                                                : isSelected
-                                                ? 'bg-blue-500/5 border-blue-500 ring-1 ring-blue-500/50 shadow-lg shadow-blue-500/10'
-                                                : 'bg-white/5 border-white/10 hover:bg-white/10 hover:border-white/20 hover:shadow-xl hover:shadow-black/20'
-                                                }`}
-                                        >
-                                            {/* Selection Indicator / Lock */}
-                                            {locked ? (
-                                                <div className="absolute top-4 right-4 flex items-center gap-1 px-2 py-1 rounded-lg bg-amber-500/15 border border-amber-500/30 text-amber-400 text-[9px] font-black uppercase tracking-widest">
-                                                    <Lock className="w-3 h-3" /> Pro
-                                                </div>
-                                            ) : (
-                                                <div className={`absolute top-4 right-4 w-6 h-6 rounded-full border flex items-center justify-center transition-all duration-300 ${isSelected
-                                                    ? 'bg-blue-500 border-blue-500 scale-110'
-                                                    : 'border-white/20 group-hover:border-white/40'
-                                                    }`}>
-                                                    {isSelected && <CheckCircle2 className="w-4 h-4 text-white" />}
-                                                </div>
-                                            )}
-
-                                            {/* Badge */}
-                                            {addon.badge && !locked && (
-                                                <div className={`absolute top-4 left-4 px-2.5 py-1 rounded-lg text-[10px] font-black uppercase tracking-wider border ${addon.badgeColor} backdrop-blur-md bg-black/20`}>
-                                                    {addon.badge}
-                                                </div>
-                                            )}
-
-                                            <div className="mt-8">
-                                                <div className={`w-12 h-12 rounded-2xl flex items-center justify-center mb-4 transition-all duration-300 ${isSelected
-                                                    ? `bg-gradient-to-br ${addon.gradient} shadow-lg scale-110`
-                                                    : 'bg-white/5 border border-white/10 group-hover:scale-110 group-hover:bg-white/10'
-                                                    }`}>
-                                                    <Icon className="w-6 h-6 text-white" />
-                                                </div>
-
-                                                <h3 className={`font-bold text-lg mb-2 transition-colors ${isSelected ? 'text-white' : 'text-slate-200 group-hover:text-white'}`}>
-                                                    {addon.name}
-                                                </h3>
-                                                <p className={`text-sm leading-relaxed transition-colors ${isSelected ? 'text-blue-100/80' : 'text-slate-400 group-hover:text-slate-300'}`}>
-                                                    {addon.desc}
-                                                </p>
-                                                {isSelected && catalog?.addons?.some(a => a.key === addon.key) && (
-                                                    <span role="button" tabIndex={0}
-                                                        onClick={(e) => { e.stopPropagation(); setCustomizeKey(addon.key) }}
-                                                        onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.stopPropagation(); setCustomizeKey(addon.key) } }}
-                                                        className="mt-4 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-white/15 bg-black/30 text-xs font-bold text-blue-200 hover:bg-white/10">
-                                                        <Settings className="w-3.5 h-3.5" /> {addonSettings[addon.key] ? 'Customized — edit' : 'Customize'}
+                                                <button key={plugin} type="button" role="radio" aria-checked={on} onClick={() => setFormData({ ...formData, networkPlugin: plugin })} className="kz-pick p-5">
+                                                    <span className="flex items-center justify-between gap-3">
+                                                        <span className="font-semibold text-white">{networkName(plugin)}</span>
+                                                        <span aria-hidden="true" className="kz-pick-mark">{on && <Check className="w-3.5 h-3.5" strokeWidth={3} />}</span>
                                                     </span>
+                                                    <span className="mt-1.5 block text-sm leading-relaxed text-slate-400">{text}</span>
+                                                </button>
+                                            )
+                                        })}
+                                    </div>
+                                </div>
+                            </>
+                        )}
+
+                        {/* Step 2: Nodes & Verification */}
+                        {currentStep === 2 && (
+                            <>
+                                <StepHead title="Servers" aside={<span className="kz-chip text-slate-300 xl:!hidden">{readyCount} of {allNodes.length} checked</span>}>
+                                    Enter each server and how to log in, then press <b className="text-slate-200">Check server</b>. The check only reads — it installs nothing.
+                                </StepHead>
+
+                                {isSaasMode && (
+                                    <p className="mb-7 flex items-start gap-2.5 rounded-2xl border border-white/10 bg-white/[0.03] p-4 text-sm leading-relaxed text-slate-400">
+                                        <Wifi className="mt-0.5 w-4 h-4 shrink-0 text-blue-300" />
+                                        <span>Servers on a private network are reached through your Gateway Agent. <a href="/agents" target="_blank" rel="noreferrer" className="font-semibold text-blue-300 underline-offset-4 hover:underline">See your agents</a></span>
+                                    </p>
+                                )}
+
+                                {scale && (
+                                    <NodeGroup icon={Shield} title="Your cluster now" text="KubeEZ logs in to the first control-plane to let the new servers join.">
+                                        {formData.masterNodes.slice(0, 1).map((node, idx) => (
+                                            <NodeForm key={idx} node={node} type="master" index={idx} title="First control-plane" badge="In the cluster" {...nodeProps} />
+                                        ))}
+                                    </NodeGroup>
+                                )}
+
+                                <NodeGroup icon={Server} title={scale ? 'More control-planes' : 'Control planes'}
+                                    text={scale ? 'Optional. With 3 in total, the cluster keeps working when one of them fails.' : 'They run the cluster itself. One is enough to start; 3 keep it working when one fails.'}
+                                    action={addButton('master', 'Add control-plane')}>
+                                    {formData.masterNodes.map((node, idx) => (scale && idx === 0) ? null : (
+                                        <NodeForm key={idx} node={node} type="master" index={idx} title={`Control-plane ${idx + 1}`} badge={scale ? (node.clusterId ? 'In the cluster' : 'New') : undefined}
+                                            onRemove={scale || formData.masterNodes.length > 1 ? removeNode : undefined} {...nodeProps} />
+                                    ))}
+                                    {!scale && formData.masterNodes.length >= 2 && (
+                                        <div className="kz-node space-y-3">
+                                            <div className="flex items-start gap-3">
+                                                <Shield className="mt-0.5 w-5 h-5 shrink-0 text-emerald-400" />
+                                                <div>
+                                                    <label htmlFor="wz-vip" className="font-semibold text-white">Virtual IP for the API (recommended)</label>
+                                                    <p className="mt-1 text-sm leading-relaxed text-slate-400">A free address on the control-planes' network. KubeEZ runs kube-vip on every control-plane: one of them holds this IP, and if it goes down another takes it over within seconds — kubectl, workers and KubeEZ keep working.</p>
+                                                </div>
+                                            </div>
+                                            <input id="wz-vip" type="text" placeholder="e.g. 192.168.1.50 — not used by any machine, outside the DHCP range"
+                                                className={`kz-input font-mono ${vipProblem() ? '!border-red-500/60' : ''}`} aria-invalid={!!vipProblem()}
+                                                value={formData.controlPlaneVip} onChange={(e) => setFormData(prev => ({ ...prev, controlPlaneVip: e.target.value }))} />
+                                            {vipProblem() && <p className="text-sm text-red-400">{vipProblem()}</p>}
+                                            {!formData.controlPlaneVip.trim() && (
+                                                <p className="text-sm text-amber-400">Without a virtual IP the API address is the first control-plane's IP — if that machine is down, the cluster can't be managed even though the others still run.</p>
+                                            )}
+                                        </div>
+                                    )}
+                                </NodeGroup>
+
+                                <NodeGroup icon={Cpu} title="Workers" text={scale ? 'Optional. They run your apps: add one when the cluster gets full.' : 'They run your apps.'} action={addButton('worker', 'Add worker')}>
+                                    {formData.workerNodes.length === 0 ? (
+                                        <p className="rounded-2xl border border-dashed border-white/15 px-5 py-7 text-center text-sm text-slate-400">No workers — {scale ? 'none will be added' : 'the control-plane runs your apps too. Fine for a test; add workers for production'}.</p>
+                                    ) : formData.workerNodes.map((node, idx) => (
+                                        <NodeForm key={idx} node={node} type="worker" index={idx} title={`Worker ${idx + 1}`} badge={scale ? (node.clusterId ? 'In the cluster' : 'New') : undefined} onRemove={removeNode} {...nodeProps} />
+                                    ))}
+                                </NodeGroup>
+
+                                <SudoNotice nodes={[...(formData.masterNodes || []), ...(formData.workerNodes || [])]}
+                                    checked={formData.sudoSetup !== false} onChange={(v) => setFormData(f => ({ ...f, sudoSetup: v }))} />
+                            </>
+                        )}
+
+                        {/* Step 3: Add-ons */}
+                        {currentStep === 3 && (
+                            <>
+                                <StepHead title="Add-ons" aside={<span className="kz-chip text-slate-300">{Object.values(selectedAddons).filter(Boolean).length} selected</span>}>
+                                    Installed with the cluster and kept up to date. You can add or remove them later too.
+                                </StepHead>
+                                <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+                                    {WIZARD_ADDONS.map((addon) => {
+                                        const Icon = addonIcon(addon.iconName)
+                                        const locked = addon.tier === 'pro' && isFreePlan
+                                        const isSelected = !!formData.addons[addon.key] && !locked
+                                        const canCustomize = isSelected && catalog?.addons?.some(a => a.key === addon.key)
+                                        return (
+                                            <div key={addon.key} className="relative">
+                                                <button type="button" disabled={locked} aria-pressed={isSelected}
+                                                    onClick={() => setFormData({ ...formData, addons: { ...formData.addons, [addon.key]: !formData.addons[addon.key] } })}
+                                                    className={`kz-pick flex h-full w-full items-start gap-4 p-4 ${canCustomize ? '!pb-14' : ''}`}>
+                                                    <span aria-hidden="true" className={`flex w-11 h-11 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br ${addon.gradient} ${isSelected ? '' : 'opacity-80'}`}><Icon className="kz-on-colour w-5 h-5" /></span>
+                                                    <span className="min-w-0 flex-1">
+                                                        <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                                                            <span className="font-semibold text-white">{addon.name}</span>
+                                                            {addon.badge && !locked && !/New/.test(addon.badge) && <span className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold ${addon.badgeColor}`}>{addon.badge.replace(/^[^A-Za-z]+/, '')}</span>}
+                                                        </span>
+                                                        <span className="mt-1 block text-sm leading-relaxed text-slate-400">{addon.desc}</span>
+                                                    </span>
+                                                    {locked
+                                                        ? <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 text-[10px] font-semibold text-amber-400"><Lock className="w-3 h-3" /> Pro</span>
+                                                        : <span aria-hidden="true" className="kz-pick-mark">{isSelected && <Check className="w-3.5 h-3.5" strokeWidth={3} />}</span>}
+                                                </button>
+                                                {canCustomize && (
+                                                    <button type="button" onClick={() => setCustomizeKey(addon.key)} className="kz-btn-ghost absolute bottom-3.5 left-[76px] !rounded-lg !px-3 !py-1.5 !text-xs">
+                                                        <Settings className="w-3.5 h-3.5" /> {addonSettings[addon.key] ? 'Customized — edit' : 'Customize'}
+                                                    </button>
                                                 )}
                                             </div>
-                                        </button>
-                                    );
-                                })}
-                            </div>
-                        </div>
-                    )}
+                                        )
+                                    })}
+                                </div>
+                            </>
+                        )}
+
+                        {/* Step 4: Review */}
+                        {currentStep === 4 && (() => {
+                            const osId = (verificationResults[formData.masterNodes[0]?.ip]?.osInfo?.id || '').toLowerCase()
+                            const redHat = ['centos', 'rhel', 'rocky', 'almalinux', 'ol', 'fedora'].includes(osId)
+                            const topology = scale && verificationResults[formData.masterNodes[0]?.ip]?.clusterTopology
+                            const chosen = ADDONS_LIST.filter(a => selectedAddons[a.key])
+                            const inCluster = (n, i) => scale && (i === 0 || !!n.clusterId)
+                            const fresh = allNodes.filter((n, i) => !inCluster(n, i)).length
+                            const todo = scale ? [
+                                'Get a join token from the first control-plane',
+                                `Install containerd and Kubernetes ${formData.k8sVersion} on the new servers`,
+                                'Join them and wait until they are Ready'
+                            ] : [
+                                'Check every server once more',
+                                `Turn off swap, install containerd${osId ? ` (${redHat ? 'RHEL family' : 'Debian / Ubuntu family'} packages)` : ''}`,
+                                `Install Kubernetes ${formData.k8sVersion} and start the control plane`,
+                                `Set up the ${networkName(formData.networkPlugin)} network${formData.workerNodes.length ? ' and join the workers' : ''}`,
+                                ...(chosen.length ? [`Install ${chosen.length} add-on${chosen.length > 1 ? 's' : ''}`] : [])
+                            ]
+                            return (
+                                <>
+                                    <StepHead title="Review">{scale ? `${fresh} new server${fresh === 1 ? '' : 's'}. ` : ''}Look it over. Next you see the full plan, step by step — only then the install starts.</StepHead>
+                                    <div className="kz-banner mb-5 p-6">
+                                        <BannerArt />
+                                        <div className="relative flex flex-wrap items-center gap-x-8 gap-y-5">
+                                            <div className="min-w-0">
+                                                <p className="truncate font-display text-2xl sm:text-3xl font-semibold tracking-tight text-white">{formData.clusterName}</p>
+                                                <p className="mt-1 text-sm text-slate-400">Kubernetes {formData.k8sVersion} · {networkName(formData.networkPlugin)} · {allNodes.length} server{allNodes.length === 1 ? '' : 's'}</p>
+                                            </div>
+                                            <HexMap masters={formData.masterNodes} workers={formData.workerNodes} className="max-w-full" />
+                                        </div>
+                                    </div>
+                                    {topology && (
+                                        <div className="mb-4">{reviewCard('The cluster now', null, (
+                                            <ul className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4">
+                                                {topology.map((n, i) => (
+                                                    <li key={i} className="flex items-center gap-3 rounded-xl border border-white/10 p-3">
+                                                        <span className={`h-2 w-2 shrink-0 rounded-full ${n.status === 'Ready' ? 'bg-emerald-400' : 'bg-red-400'}`} />
+                                                        <span className="min-w-0">
+                                                            <span className="block truncate text-sm font-medium text-white">{n.name}</span>
+                                                            <span className="block truncate font-mono text-xs text-slate-400">{n.ip}</span>
+                                                            <span className="block text-xs text-slate-500">{n.role} · {n.status}</span>
+                                                        </span>
+                                                    </li>
+                                                ))}
+                                            </ul>
+                                        ))}</div>
+                                    )}
+                                    <div className="grid items-start gap-4 lg:grid-cols-2">
+                                        {reviewCard('Servers', 2, (
+                                            <ul className="divide-y divide-white/[0.07]">
+                                                {allNodes.map((node, i) => (
+                                                    <li key={i} className="flex items-center gap-3 py-2.5 first:pt-0 last:pb-0">
+                                                        {node.role === 'master' ? <Server className="w-4 h-4 shrink-0 text-blue-300" /> : <Cpu className="w-4 h-4 shrink-0 text-slate-400" />}
+                                                        <span className="min-w-0 flex-1">
+                                                            <span className="block truncate font-mono text-sm text-white">{node.ip}</span>
+                                                            <span className="block truncate text-xs text-slate-500">{verificationResults[node.ip]?.osInfo?.prettyName || 'Linux'}</span>
+                                                        </span>
+                                                        <span className="shrink-0 text-xs text-slate-400">{node.role === 'master' ? 'Control plane' : 'Worker'}{inCluster(node, i) ? ' · already in' : ''}</span>
+                                                    </li>
+                                                ))}
+                                            </ul>
+                                        ))}
+                                        <div className="space-y-4">
+                                            {!scale && reviewCard('Add-ons', 3, chosen.length ? (
+                                                <div className="flex flex-wrap gap-2">{chosen.map(a => <span key={a.key} className="kz-chip text-slate-200"><Package className="w-3.5 h-3.5 text-blue-300" />{a.name}</span>)}</div>
+                                            ) : <p className="text-sm text-slate-400">None. You can add them later.</p>)}
+                                            {reviewCard('What KubeEZ will do', null, (
+                                                <ol className="space-y-2.5">
+                                                    {todo.map((t, i) => <li key={t} className="flex gap-3 text-sm text-slate-300"><span className="w-4 shrink-0 tabular-nums text-slate-500">{i + 1}</span>{t}</li>)}
+                                                </ol>
+                                            ))}
+                                        </div>
+                                    </div>
+                                </>
+                            )
+                        })()}
+                    </div>
 
                     {customizeKey && catalog && (
                         <AddonSettingsDialog addonKey={customizeKey}
@@ -1107,221 +623,37 @@ export default function WizardFlow({ onStartInstallation, onCancel, mode = 'inst
                             onSave={(d) => { setAddonSettings(x => ({ ...x, [customizeKey]: d })); setCustomizeKey(null); toast({ title: 'Settings saved', message: 'Used when the cluster is created', type: 'success' }) }} />
                     )}
 
-                    {/* Step 4: Final Review (Synthesized Manifest) */}
-                    {currentStep === 4 && (
-                        <div className="animate-in">
-                            <div className="mb-10">
-                                <h2 className="text-4xl font-black mb-2 tracking-tight">Final Synthesis</h2>
-                                <p className="text-slate-400">Review the generated deployment manifest and tactical plan.</p>
-                            </div>
-
-                            <div className="space-y-6">
-                                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                                    <div className="p-8 bg-white/5 rounded-[32px] border border-white/5 group hover:border-blue-500/30 transition-all">
-                                        <div className="text-[10px] font-black uppercase text-slate-500 tracking-widest mb-4">Cluster Identity</div>
-                                        <div className="flex items-center space-x-4">
-                                            <div className="w-12 h-12 bg-blue-500/10 rounded-2xl flex items-center justify-center border border-blue-500/20">
-                                                <Globe className="w-6 h-6 text-blue-400" />
-                                            </div>
-                                            <div>
-                                                <p className="text-2xl font-black text-white">{formData.clusterName}</p>
-                                                <p className="text-xs text-blue-400 font-bold uppercase tracking-widest">Runtime: K8s v{formData.k8sVersion}</p>
-                                            </div>
-                                        </div>
-                                    </div>
-                                    <div className="p-8 bg-white/5 rounded-[32px] border border-white/5 group hover:border-purple-500/30 transition-all">
-                                        <div className="text-[10px] font-black uppercase text-slate-500 tracking-widest mb-4">Network Fabric</div>
-                                        <div className="flex items-center space-x-4">
-                                            <div className="w-12 h-12 bg-purple-500/10 rounded-2xl flex items-center justify-center border border-purple-500/20">
-                                                <Network className="w-6 h-6 text-purple-400" />
-                                            </div>
-                                            <div>
-                                                <p className="text-2xl font-black text-white uppercase">{formData.networkPlugin}</p>
-                                                <p className="text-xs text-purple-400 font-bold uppercase tracking-widest">Protocol: VXLAN/BGP Overlay</p>
-                                            </div>
-                                        </div>
-                                    </div>
-                                </div>
-
-                                <div className="p-10 bg-black/40 rounded-[40px] border border-white/10 relative overflow-hidden">
-                                    <div className="absolute top-0 right-0 p-12 opacity-[0.03] pointer-events-none">
-                                        <FileCode className="w-64 h-64 text-blue-400" />
-                                    </div>
-
-                                    {mode === 'scale' && verificationResults[formData.masterNodes[0]?.ip]?.clusterTopology && (
-                                        <div className="mb-10 p-8 bg-blue-500/5 rounded-[32px] border border-blue-500/20 animate-in fade-in slide-in-from-bottom-4 duration-700">
-                                            <div className="flex items-center justify-between mb-6">
-                                                <div className="text-[10px] font-black uppercase text-blue-400 tracking-[0.2em]">Live Cluster State (Pre-expansion)</div>
-                                                <div className="px-2 py-0.5 bg-blue-500/20 rounded text-[8px] font-black text-blue-300 tracking-widest uppercase">Authorized via Bridge</div>
-                                            </div>
-                                            <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-                                                {verificationResults[formData.masterNodes[0]?.ip].clusterTopology.map((node, i) => (
-                                                    <div key={i} className="p-3 bg-white/5 rounded-2xl border border-white/5 flex items-center space-x-3 group hover:border-blue-500/30 transition-all">
-                                                        <div className={`w-2 h-2 rounded-full ${node.status === 'Ready' ? 'bg-emerald-500 shadow-[0_0_8px_rgba(16,185,129,0.5)]' : 'bg-red-500 animate-pulse'}`}></div>
-                                                        <div className="min-w-0 flex-1">
-                                                            <div className="text-[10px] font-mono text-slate-300 truncate leading-none mb-1">{node.name}</div>
-                                                            <div className="text-[9px] font-mono text-blue-400 truncate leading-none mb-1">{node.ip}</div>
-                                                            <div className="text-[8px] font-black text-slate-500 uppercase tracking-tighter">{node.role} • {node.status}</div>
-                                                        </div>
-                                                    </div>
-                                                ))}
-                                            </div>
-                                        </div>
-                                    )}
-
-                                    <div className="flex items-center justify-between mb-8">
-                                        <div className="flex items-center space-x-3">
-                                            <div className="w-2 h-2 rounded-full bg-emerald-500 shadow-[0_0_10px_rgba(16,185,129,0.8)]"></div>
-                                            <h3 className="text-[11px] font-black uppercase tracking-[0.3em] text-emerald-400">Implementation Manifest</h3>
-                                        </div>
-                                        <span className="text-[10px] font-mono text-slate-600">YAML Auto-generated</span>
-                                    </div>
-
-                                    {(() => {
-                                        const firstMaster = formData.masterNodes[0]?.ip;
-                                        const osId = (verificationResults[firstMaster]?.osInfo?.id || 'linux').toLowerCase();
-                                        const isRedHat = osId === 'centos' || osId === 'rhel' || osId === 'rocky';
-
-                                        return (
-                                            <div className="grid grid-cols-1 lg:grid-cols-2 gap-10">
-                                                <div className="space-y-6">
-                                                    <div>
-                                                        <p className="text-[10px] font-black text-slate-500 uppercase tracking-widest mb-3">Target Nodes Strategy</p>
-                                                        <div className="space-y-2 border-l-2 border-white/5 pl-4">
-                                                            {allNodes.map((node, i) => (
-                                                                <div key={i} className="flex items-center justify-between group">
-                                                                    <div className="flex items-center space-x-3">
-                                                                        <div className={`w-1.5 h-1.5 rounded-full ${node.role === 'master' ? 'bg-blue-400' : 'bg-purple-400'} ${mode === 'scale' && i === 0 ? 'opacity-50' : ''}`}></div>
-                                                                        <span className={`text-sm font-mono ${mode === 'scale' && i === 0 ? 'text-slate-500 line-through decoration-slate-600' : 'text-slate-300'}`}>{node.ip}</span>
-                                                                    </div>
-                                                                    <div className="flex items-center space-x-2">
-                                                                        <span className="text-[9px] font-black px-2 py-0.5 rounded bg-black/40 border border-white/5 text-slate-500 group-hover:text-white transition-colors uppercase">
-                                                                            {verificationResults[node.ip]?.osInfo?.prettyName?.split(' ')[0] || 'LINUX'}
-                                                                        </span>
-                                                                        <span className={`text-[8px] font-black uppercase ${mode === 'scale' && i === 0 ? 'text-slate-500' : 'text-blue-500'}`}>
-                                                                            {mode === 'scale' && i === 0 ? 'EXISTING (IGNORED)' : node.role}
-                                                                        </span>
-                                                                    </div>
-                                                                </div>
-                                                            ))}
-                                                        </div>
-                                                    </div>
-                                                    <div>
-                                                        <p className="text-[10px] font-black text-slate-500 uppercase tracking-widest mb-3">OS Specific Strategy ({isRedHat ? 'RHEL' : 'DEB'})</p>
-                                                        <div className="space-y-2 border-l-2 border-white/5 pl-4 text-[11px] font-medium text-slate-400">
-                                                            {isRedHat ? (
-                                                                <>
-                                                                    <div className="flex items-center space-x-2"><div className="w-1 h-1 rounded-full bg-orange-500"></div><span>YUM/DNF Repository Automation</span></div>
-                                                                    <div className="flex items-center space-x-2"><div className="w-1 h-1 rounded-full bg-orange-500"></div><span>Firewalld / SELinux Management</span></div>
-                                                                    <div className="flex items-center space-x-2"><div className="w-1 h-1 rounded-full bg-orange-500"></div><span>Resilient modprobe Execution</span></div>
-                                                                </>
-                                                            ) : (
-                                                                <>
-                                                                    <div className="flex items-center space-x-2"><div className="w-1 h-1 rounded-full bg-blue-500"></div><span>APT GPG Keyring Setup</span></div>
-                                                                    <div className="flex items-center space-x-2"><div className="w-1 h-1 rounded-full bg-blue-500"></div><span>UFW / Iptables Persistence</span></div>
-                                                                    <div className="flex items-center space-x-2"><div className="w-1 h-1 rounded-full bg-blue-500"></div><span>AppArmor Profile Optimization</span></div>
-                                                                </>
-                                                            )}
-                                                        </div>
-                                                    </div>
-                                                </div>
-
-                                                <div className="space-y-6">
-                                                    <div>
-                                                        <p className="text-[10px] font-black text-slate-500 uppercase tracking-widest mb-3">Base Components</p>
-                                                        <div className="grid grid-cols-1 gap-2 text-[11px] font-medium text-slate-400">
-                                                            <div className="flex items-center space-x-2"><div className="w-1 h-1 rounded-full bg-blue-500"></div><span>Containerd v1.7+ ({isRedHat ? 'RHEL Pkgs' : 'Docker-DEB'})</span></div>
-                                                            <div className="flex items-center space-x-2"><div className="w-1 h-1 rounded-full bg-blue-500"></div><span>Kubernetes Binaries v{formData.k8sVersion}</span></div>
-                                                            <div className="flex items-center space-x-2"><div className="w-1 h-1 rounded-full bg-emerald-500"></div><span>{formData.networkPlugin.toUpperCase()} Network Fabric</span></div>
-                                                        </div>
-                                                    </div>
-                                                    <div>
-                                                        <p className="text-[10px] font-black text-slate-500 uppercase tracking-widest mb-3">Add-on Ecosystem</p>
-                                                        <div className="grid grid-cols-2 gap-3">
-                                                            {Object.entries(selectedAddons).filter(([_, v]) => v).map(([k, _]) => (
-                                                                <div key={k} className="p-2 bg-white/5 border border-white/5 rounded-xl flex items-center space-x-2">
-                                                                    <Package size={12} className="text-blue-400" />
-                                                                    <span className="text-[10px] font-bold text-slate-200 capitalize truncate">{k.replace('-', ' ')}</span>
-                                                                </div>
-                                                            ))}
-                                                        </div>
-                                                    </div>
-                                                    <div className="p-4 bg-blue-500/5 rounded-2xl border border-blue-500/20">
-                                                        <div className="flex items-center space-x-2 mb-2">
-                                                            <Info size={14} className="text-blue-400" />
-                                                            <span className="text-[10px] font-black uppercase text-blue-400">What happens next</span>
-                                                        </div>
-                                                        <p className="text-[10px] text-slate-400 leading-relaxed font-medium">
-                                                            KubeEZ sets up {allNodes.length} server{allNodes.length > 1 ? "s" : ""} ({isRedHat ? "RHEL family" : "Debian / Ubuntu family"}): the control plane first, then the workers.
-                                                        </p>
-                                                    </div>
-                                                </div>
-                                            </div>
-                                        )
-                                    })()}
-                                </div>
-                            </div>
-                        </div>
-                    )}
-
-
-
-                    {/* Footer Navigation */}
-                    <div className="mt-16 flex items-center justify-between pt-10 border-t border-white/5">
-                        <button
-                            onClick={prevStep}
-                            className="flex items-center space-x-2 px-8 py-4 text-slate-500 hover:text-white transition-all font-bold group"
-                        >
-                            <ChevronLeft className="w-5 h-5 group-hover:-translate-x-1 transition-transform" />
-                            <span>{currentStep === 1 || (mode === 'scale' && currentStep === 2) ? 'Abort' : 'Back'}</span>
+                    {/* Back and next: always in reach */}
+                    <div className="kz-wizard-foot">
+                        <button type="button" onClick={prevStep} className="kz-btn-ghost">
+                            {!firstStep && <ChevronLeft className="w-4 h-4" />}{firstStep ? 'Cancel' : 'Back'}
                         </button>
-
-                        <div className="flex items-center space-x-4">
-                            {currentStep === 2 && !canProceedToNextStep() && (
-                                <div className="hidden md:flex items-center space-x-2 px-4 py-2 bg-yellow-500/10 border border-yellow-500/20 rounded-xl text-yellow-500">
-                                    <AlertTriangle className="w-4 h-4" />
-                                    <span className="text-[10px] font-black uppercase tracking-widest">Verify All Nodes</span>
-                                </div>
-                            )}
-
-                            {currentStep < 4 ? (
-                                <button
-                                    onClick={nextStep}
-                                    disabled={!canProceedToNextStep()}
-                                    className="px-12 py-4 bg-white text-black rounded-[20px] font-black shadow-xl hover:shadow-white/20 hover:scale-105 active:scale-95 transition-all disabled:opacity-30 disabled:hover:scale-100 disabled:shadow-none flex items-center space-x-2"
-                                >
-                                    <span>Continue</span>
-                                    <ChevronRight className="w-5 h-5" />
-                                </button>
-                            ) : (
-                                <button
-                                    onClick={handleInstallClick}
-                                    className="px-12 py-5 bg-gradient-to-r from-blue-500 to-blue-700 text-white rounded-[24px] font-black shadow-2xl shadow-blue-500/40 hover:scale-105 active:scale-95 transition-all flex items-center space-x-3"
-                                >
-                                    <Rocket className="w-5 h-5" />
-                                    <span>Launch Cluster</span>
-                                </button>
-                            )}
-                        </div>
+                        <p role="status" className="hidden min-w-0 flex-1 text-right text-sm text-slate-400 sm:block">{hint}</p>
+                        {currentStep < 4 ? (
+                            <button type="button" onClick={nextStep} disabled={!canProceedToNextStep()} className="kz-btn-primary !px-6 max-sm:ml-auto">Continue <ChevronRight className="w-4 h-4" /></button>
+                        ) : (
+                            <button type="button" onClick={() => setShowDeploymentPlan(true)} className="kz-btn-primary !px-6 max-sm:ml-auto"><Rocket className="w-4 h-4" /> {scale ? 'Add the servers' : 'Launch cluster'}</button>
+                        )}
                     </div>
-
-
-                    {/* Support Modals */}
-                    {showDeploymentPlan && (
-                        <DeploymentPlan
-                            config={{
-                                ...formData,
-                                masterNodes: sanitizeNodeData(formData.masterNodes),
-                                workerNodes: sanitizeNodeData(formData.workerNodes || [])
-                            }}
-                            verificationResults={verificationResults}
-                            onConfirm={handleConfirmInstall}
-                            onCancel={() => setShowDeploymentPlan(false)}
-                            isInstalling={isInstalling}
-                        />
-                    )}
                 </div>
+
+                {currentStep !== 4 && <ClusterSummary formData={formData} selectedAddons={selectedAddons} mode={mode} />}
             </div>
-        </div >
+
+            {showDeploymentPlan && (
+                <DeploymentPlan
+                    config={{
+                        ...formData,
+                        addons: selectedAddons,
+                        masterNodes: sanitizeNodeData(formData.masterNodes),
+                        workerNodes: sanitizeNodeData(formData.workerNodes || [])
+                    }}
+                    verificationResults={verificationResults}
+                    onConfirm={handleConfirmInstall}
+                    onCancel={() => setShowDeploymentPlan(false)}
+                    isInstalling={isInstalling}
+                />
+            )}
+        </div>
     )
 }
