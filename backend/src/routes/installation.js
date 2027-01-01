@@ -1,3 +1,4 @@
+import { fixProblem } from '../utils/fixPolicy.js'
 import express from 'express'
 import { auditLog } from '../services/auditLog.js'
 import net from 'net'
@@ -451,6 +452,9 @@ router.post('/action/fix', requireAuth, requirePermission('cluster:create'), asy
         // Find installation to get node details (credentials)
         const installation = loadOwnedInstallation(req, res, installationId)
         if (!installation) return
+
+        const no = fixProblem(fixAction, installation)
+        if (no) return res.status(409).json({ error: no })
 
         // Find the specific node
         const allNodes = [...installation.masterNodes, ...(installation.workerNodes || [])]

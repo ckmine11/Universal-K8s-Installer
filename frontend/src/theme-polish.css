@@ -170,3 +170,20 @@
   .kz-comb-row > :nth-child(n + 7) { display: none; }
   :root[data-skin="zen"] .kz-hero-line { font-size: min(9.2vw, 44px) !important; white-space: nowrap; }
 }
+
+/* ═══ Live job page ════════════════════════════════════════════════════════ */
+.kz-jobbar { height: 10px; overflow: hidden; border-radius: 999px; background: rgb(var(--c-slate-500) / .2); }
+.kz-jobbar > span { display: block; height: 100%; border-radius: inherit; background: rgb(var(--tone)); transition: width .7s var(--kz-out); }
+.kz-jobbar > span[data-run] { background: linear-gradient(90deg, transparent, rgb(255 255 255 / .45), transparent) 0 0 / 220px 100% no-repeat, rgb(var(--tone)); animation: kz-jobrun 1.8s linear infinite; }
+@keyframes kz-jobrun { from { background-position: -220px 0, 0 0; } to { background-position: 1400px 0, 0 0; } }
+:root[data-skin="zen"] [data-tone="accent"] > * > .kz-jobbar > span { background-color: var(--kz-lime); }
+.kz-stage { position: relative; display: flex; gap: 12px; padding-bottom: 16px; }
+.kz-stage:last-child { padding-bottom: 0; }
+.kz-stage-line { position: absolute; left: 12px; top: 26px; bottom: 0; width: 2px; background: rgb(var(--c-slate-500) / .25); }
+.kz-stage[data-state="done"] .kz-stage-line { background: rgb(var(--c-emerald-400) / .5); }
+.kz-stage-dot { display: flex; flex-shrink: 0; align-items: center; justify-content: center; width: 26px; height: 26px; border-radius: 999px; font-size: 12px; font-weight: 600; color: rgb(var(--c-slate-500)); background: rgb(var(--c-slate-500) / .15); }
+.kz-stage > :last-child { padding-top: 3px; }
+.kz-stage[data-state="done"] .kz-stage-dot { color: rgb(var(--c-emerald-400)); background: rgb(var(--c-emerald-400) / .16); }
+.kz-stage[data-state="now"] .kz-stage-dot { color: var(--kz-tile-ink); background: var(--kz-tile-bg); }
+.kz-stage[data-state="stopped"] .kz-stage-dot { color: rgb(var(--c-red-400)); background: rgb(var(--c-red-400) / .16); }
+@media (prefers-reduced-motion: reduce) { .kz-jobbar > span[data-run] { animation: none; background: rgb(var(--tone)); } }

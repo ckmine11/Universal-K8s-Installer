@@ -4,9 +4,8 @@ import { apiFetch, useAuth } from '../context/AuthContext'
 import { can } from '../config/permissions'
 import { useNavigate } from 'react-router-dom'
 import { ADDONS_LIST, WIZARD_ADDONS } from '../config/addons'
-import { addonIcon } from '../config/addonIcons'
 import { K8S_VERSIONS, useK8sVersions, versionLabel } from '../config/versions'
-import { ArrowRight, Check, ChevronLeft, ChevronRight, Cpu, Globe, Lock, Package, Pencil, Plus, Rocket, Server, Settings, Shield, Wifi } from 'lucide-react'
+import { ArrowRight, Check, ChevronLeft, ChevronRight, Cpu, Globe, Lock, Package, Pencil, Plus, Rocket, Server, Shield, Wifi } from 'lucide-react'
 import SudoNotice from '../components/SudoNotice'
 import { nodesForInstall } from '../utils/nodes'
 import AddonSettingsDialog from '../components/AddonSettingsDialog'
@@ -14,7 +13,7 @@ import DeploymentPlan from '../components/DeploymentPlan'
 import PageHeader, { BannerArt } from '../components/ui/PageHeader'
 import EmptyState from '../components/ui/EmptyState'
 import NodeForm, { nodeReady } from '../components/wizard/NodeForm'
-import { Stepper, StepHead, NodeGroup, HexMap, ClusterSummary, networkName } from '../components/wizard/WizardParts'
+import { AddonCard, Stepper, StepHead, NodeGroup, HexMap, ClusterSummary, networkName } from '../components/wizard/WizardParts'
 
 export default function WizardFlow({ onStartInstallation, onCancel, mode = 'install', initialData = null }) {
     const { toast } = useToast()
@@ -500,33 +499,11 @@ export default function WizardFlow({ onStartInstallation, onCancel, mode = 'inst
                                 </StepHead>
                                 <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
                                     {WIZARD_ADDONS.map((addon) => {
-                                        const Icon = addonIcon(addon.iconName)
                                         const locked = addon.tier === 'pro' && isFreePlan
-                                        const isSelected = !!formData.addons[addon.key] && !locked
-                                        const canCustomize = isSelected && catalog?.addons?.some(a => a.key === addon.key)
                                         return (
-                                            <div key={addon.key} className="relative">
-                                                <button type="button" disabled={locked} aria-pressed={isSelected}
-                                                    onClick={() => setFormData({ ...formData, addons: { ...formData.addons, [addon.key]: !formData.addons[addon.key] } })}
-                                                    className={`kz-pick flex h-full w-full items-start gap-4 p-4 ${canCustomize ? '!pb-14' : ''}`}>
-                                                    <span aria-hidden="true" className={`flex w-11 h-11 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br ${addon.gradient} ${isSelected ? '' : 'opacity-80'}`}><Icon className="kz-on-colour w-5 h-5" /></span>
-                                                    <span className="min-w-0 flex-1">
-                                                        <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                                                            <span className="font-semibold text-white">{addon.name}</span>
-                                                            {addon.badge && !locked && !/New/.test(addon.badge) && <span className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold ${addon.badgeColor}`}>{addon.badge.replace(/^[^A-Za-z]+/, '')}</span>}
-                                                        </span>
-                                                        <span className="mt-1 block text-sm leading-relaxed text-slate-400">{addon.desc}</span>
-                                                    </span>
-                                                    {locked
-                                                        ? <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 text-[10px] font-semibold text-amber-400"><Lock className="w-3 h-3" /> Pro</span>
-                                                        : <span aria-hidden="true" className="kz-pick-mark">{isSelected && <Check className="w-3.5 h-3.5" strokeWidth={3} />}</span>}
-                                                </button>
-                                                {canCustomize && (
-                                                    <button type="button" onClick={() => setCustomizeKey(addon.key)} className="kz-btn-ghost absolute bottom-3.5 left-[76px] !rounded-lg !px-3 !py-1.5 !text-xs">
-                                                        <Settings className="w-3.5 h-3.5" /> {addonSettings[addon.key] ? 'Customized — edit' : 'Customize'}
-                                                    </button>
-                                                )}
-                                            </div>
+                                            <AddonCard key={addon.key} addon={addon} locked={locked} selected={!!formData.addons[addon.key] && !locked}
+                                                onToggle={() => setFormData({ ...formData, addons: { ...formData.addons, [addon.key]: !formData.addons[addon.key] } })}
+                                                onCustomize={catalog?.addons?.some(a => a.key === addon.key) ? () => setCustomizeKey(addon.key) : undefined} customized={!!addonSettings[addon.key]} />
                                         )
                                     })}
                                 </div>

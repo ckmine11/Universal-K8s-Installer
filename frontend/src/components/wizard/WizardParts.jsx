@@ -1,4 +1,5 @@
-import { Check, Server, Cpu, Package, Network, Layers } from 'lucide-react'
+import { Check, Server, Cpu, Package, Network, Layers, Lock, Settings } from 'lucide-react'
+import { addonIcon } from '../../config/addonIcons'
 import { ADDONS_LIST } from '../../config/addons'
 import { nodeReady } from './NodeForm'
 
@@ -66,6 +67,35 @@ export function HexMap({ masters, workers, className = '' }) {
                 <span key={i} title={`${t} ${n.ip}`} className="kz-hexcell" data-on={nodeReady(n) ? 'ready' : n.ip ? 'set' : undefined}><I className="w-4 h-4" /></span>
             ))}
             {cells.length > 15 && <span className="kz-hexcell text-xs font-semibold">+{cells.length - 15}</span>}
+        </div>
+    )
+}
+
+// one add-on to choose; `onCustomize` adds its settings once it is selected
+export function AddonCard({ addon, selected, locked, installed, onToggle, onCustomize, customized }) {
+    const Icon = addonIcon(addon.iconName)
+    const settings = selected && onCustomize
+    return (
+        <div className="relative">
+            <button type="button" disabled={locked} aria-pressed={selected} onClick={onToggle} className={`kz-pick flex h-full w-full items-start gap-4 p-4 ${settings ? '!pb-14' : ''}`}>
+                <span aria-hidden="true" className={`flex w-11 h-11 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br ${addon.gradient} ${selected ? '' : 'opacity-80'}`}><Icon className="kz-on-colour w-5 h-5" /></span>
+                <span className="min-w-0 flex-1">
+                    <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                        <span className="font-semibold text-white">{addon.name}</span>
+                        {installed ? <span className="rounded-full border border-emerald-400/30 px-2 py-0.5 text-[10px] font-semibold text-emerald-400">Installed</span>
+                            : addon.badge && !locked && !/New/.test(addon.badge) && <span className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold ${addon.badgeColor}`}>{addon.badge.replace(/^[^A-Za-z]+/, '')}</span>}
+                    </span>
+                    <span className="mt-1 block text-sm leading-relaxed text-slate-400">{addon.desc}</span>
+                </span>
+                {locked
+                    ? <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 text-[10px] font-semibold text-amber-400"><Lock className="w-3 h-3" /> Pro</span>
+                    : <span aria-hidden="true" className="kz-pick-mark">{selected && <Check className="w-3.5 h-3.5" strokeWidth={3} />}</span>}
+            </button>
+            {settings && (
+                <button type="button" onClick={onCustomize} className="kz-btn-ghost absolute bottom-3.5 left-[76px] !rounded-lg !px-3 !py-1.5 !text-xs">
+                    <Settings className="w-3.5 h-3.5" /> {customized ? 'Customized — edit' : 'Customize'}
+                </button>
+            )}
         </div>
     )
 }

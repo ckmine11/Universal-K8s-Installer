@@ -275,7 +275,7 @@ function ToDashboard() {
 
 function DashboardWrapper({ onGoHome, onScaleCluster }) {
     const { id } = useParams()
-    return <InstallationDashboard installationId={id} onGoHome={onGoHome} onScaleCluster={onScaleCluster} />
+    return <InstallationDashboard key={id} installationId={id} onGoHome={onGoHome} onScaleCluster={onScaleCluster} />
 }
 
 
