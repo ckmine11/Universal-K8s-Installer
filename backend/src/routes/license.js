@@ -4,6 +4,7 @@ import { clusterStore } from '../services/clusterStore.js'
 import { requireAuth } from '../middleware/authMiddleware.js'
 import { canAccessResource } from '../utils/access.js'
 import { authService } from '../services/authService.js'
+import { totalNodes } from '../utils/clusterNodes.js'
 
 const router = express.Router()
 
@@ -74,11 +75,7 @@ router.get('/license/status', requireAuth, async (req, res) => {
         }
 
         activeClustersCount = activeClusters.length
-        activeNodesCount = activeClusters.reduce((sum, c) => {
-            const masters = c.masterNodes?.length || 0
-            const workers = c.workerNodes?.length || 0
-            return sum + masters + workers
-        }, 0)
+        activeNodesCount = totalNodes(activeClusters)
 
         const { licenseKey: _key, ...shown } = state   // the key itself stays on the server
         res.json({
@@ -131,11 +128,11 @@ router.post('/license/generate', requireAuth, async (req, res) => {
         }
 
         const token = licenseService.generateLicense(
-            plan, 
-            parseInt(maxClusters), 
-            parseInt(maxNodes), 
-            parseInt(validityDays),
-            systemId,
+            String(plan).slice(0, 40),
+            Number(maxClusters),
+            Number(maxNodes),
+            Number(validityDays),
+            String(systemId).trim(),
             // optional: team seats per workspace (empty = no limit)
             Number.isInteger(parseInt(maxMembers)) && parseInt(maxMembers) > 0 ? parseInt(maxMembers) : null
         )
@@ -146,7 +143,7 @@ router.post('/license/generate', requireAuth, async (req, res) => {
             token
         })
     } catch (error) {
-        res.status(403).json({ error: error.message })
+        res.status(error.status || 403).json({ error: error.message })
     }
 })
 

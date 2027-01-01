@@ -82,7 +82,7 @@ function AuthenticatedApp() {
     const navigate = useNavigate()
     const [flowMode, setFlowMode] = useState('install')
     const [initialData, setInitialData] = useState(null)
-    const { isAuthenticated, isLoading } = useAuth()
+    const { isAuthenticated, isLoading, serverDown, retry } = useAuth()
     const location = useLocation()
     useEffect(() => { if (isAuthenticated) prefetchPages() }, [isAuthenticated])
 
@@ -93,6 +93,20 @@ function AuthenticatedApp() {
                 <div className="flex flex-col items-center gap-5">
                     <LogoMark className="w-14 h-14 animate-spin-slow drop-shadow-[0_0_24px_rgba(128,105,251,.5)]" />
                     <p className="text-xs uppercase tracking-[0.3em] text-slate-400">Loading KubeEZ…</p>
+                </div>
+            </div>
+        )
+    }
+
+    if (serverDown) {
+        return (
+            <div className="min-h-screen flex items-center justify-center px-6 text-white">
+                <AuroraBackground />
+                <div role="alert" className="flex max-w-sm flex-col items-center gap-4 text-center">
+                    <LogoMark className="w-14 h-14" />
+                    <h1 className="text-xl font-semibold">KubeEZ is not answering</h1>
+                    <p className="text-sm text-slate-400">The server may be restarting, or you are offline. You are still signed in — this page opens by itself as soon as it answers.</p>
+                    <button type="button" onClick={retry} className="kz-btn-ghost">Try now</button>
                 </div>
             </div>
         )

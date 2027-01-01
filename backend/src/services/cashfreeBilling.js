@@ -8,11 +8,11 @@
 //   ACTIVE                                      Pro, renews on next_schedule_date
 //   ON_HOLD                                     a charge failed, Cashfree retries: Pro, past_due
 //   CANCELLED, CUSTOMER_CANCELLED, COMPLETED…   ended: Pro until the period paid for ends, then Free
-import { PLAN_LIMITS } from './plans.js'
+import { PLAN_LIMITS, effectiveSubscription } from './plans.js'
 
 const PENDING = new Set(['INITIALIZED', 'BANK_APPROVAL_PENDING'])
 const GRACE = new Set(['ON_HOLD'])
-const ENDED = new Set(['CANCELLED', 'CUSTOMER_CANCELLED', 'PAUSED', 'CUSTOMER_PAUSED', 'COMPLETED', 'EXPIRED', 'LINK_EXPIRED', 'CARD_EXPIRED'])
+export const ENDED = new Set(['CANCELLED', 'CUSTOMER_CANCELLED', 'PAUSED', 'CUSTOMER_PAUSED', 'COMPLETED', 'EXPIRED', 'LINK_EXPIRED', 'CARD_EXPIRED'])
 const DAY = 864e5
 const CYCLE_DAYS = { monthly: 30, halfyearly: 182, yearly: 365 }
 
@@ -20,6 +20,12 @@ const isoOrNull = (v) => { const t = v ? Date.parse(v) : NaN; return Number.isFi
 
 /** The KubeEZ user a subscription was bought for (its tags, written at checkout). */
 export const subscriberId = (sub) => sub?.subscription_tags?.kubeez_user || null
+
+// A subscription another payment took over is cancelled at Cashfree. Until Cashfree says it has
+// ended it is remembered on the user (cashfreeReplaced): its events must not bring it back — that
+// would drop the year just paid for, or cancel the newer subscription — and the cancel is repeated.
+const takeOver = (user, id) => { if (id) user.cashfreeReplaced = [...new Set([...(user.cashfreeReplaced || []), id])].slice(-10) }
+const byHandEnterprise = (sub, now) => effectiveSubscription(sub, now).plan === 'ENTERPRISE'
 
 /**
  * Apply a subscription's current state. Returns
@@ -39,9 +45,21 @@ export function applyCashfreeSubscription(sub, { users, now = Date.now() }) {
     const cycle = Object.hasOwn(CYCLE_DAYS, sub.subscription_tags?.cycle) ? sub.subscription_tags.cycle : 'monthly'
     const currency = String(sub.subscription_tags?.currency || sub.plan_details?.plan_currency || 'INR').toUpperCase()
 
+    if ((user.cashfreeReplaced || []).includes(id)) {
+        if (!ENDED.has(status)) return { user, changed: false, replaced: PENDING.has(status) ? null : id, message: `subscription ${id} of ${user.username} was replaced but is still ${status} — cancelling it again` }
+        user.cashfreeReplaced = user.cashfreeReplaced.filter(x => x !== id)
+        if (!user.cashfreeReplaced.length) delete user.cashfreeReplaced
+        return { user, changed: true, message: `replaced subscription ${id} of ${user.username} has ended (${status})` }
+    }
+
     if (PENDING.has(status)) return { user, changed: false, message: `subscription ${id} of ${user.username} is ${status} — waiting` }
 
     if (status === 'ACTIVE') {
+        // an Enterprise deal made meanwhile: Pro would take features away — and must not be charged on top
+        if (!current && byHandEnterprise(prev, now)) {
+            takeOver(user, id)
+            return { user, changed: true, replaced: id, message: `subscription ${id}: ${user.username} is on Enterprise — cancelling the Pro subscription` }
+        }
         const plan = String(sub.subscription_tags?.plan || 'PRO').toUpperCase()
         const replaced = !current && prev.cashfreeSubscriptionId && prev.paymentStatus !== 'canceled' ? prev.cashfreeSubscriptionId : null
         const next = {
@@ -57,6 +75,7 @@ export function applyCashfreeSubscription(sub, { users, now = Date.now() }) {
         }
         const same = current && prev.plan === next.plan && prev.renewsAt === next.renewsAt && prev.paymentStatus === 'active' && !prev.endsAt
         user.subscription = next
+        takeOver(user, replaced)
         return { user, changed: !same, replaced, message: `subscription ${id}: ${user.username} on ${plan} (${cycle}), renews ${next.renewsAt}` }
     }
 
@@ -82,10 +101,14 @@ export function applyCashfreeSubscription(sub, { users, now = Date.now() }) {
     return { user, changed: false, message: `subscription ${id}: status "${status}" not known — nothing changed` }
 }
 
-/** Owners whose paid Cashfree subscription should be re-checked (missed webhooks). */
+/** Subscriptions to read again now and then, because a webhook can be missed. */
 export const subscriptionsToCheck = (users) => users
-    .filter(u => u.subscription?.cashfreeSubscriptionId && String(u.subscription.plan).toUpperCase() !== 'FREE')
-    .map(u => u.subscription.cashfreeSubscriptionId)
+    .flatMap(u => [
+        ...(u.subscription?.cashfreeSubscriptionId && String(u.subscription.plan).toUpperCase() !== 'FREE' ? [u.subscription.cashfreeSubscriptionId] : []),
+        ...(u.cashfreePendingSubs || []).map(p => p.id),   // started, not approved when last seen
+        ...(u.cashfreeReplaced || []),                     // to be cancelled for good
+    ])
+    .filter((id, i, all) => all.indexOf(id) === i)
 
 // ── One-time payments (6 months / yearly in rupees: a Cashfree order) ──────────
 //
@@ -116,6 +139,11 @@ export function applyCashfreeOrder(order, { users, now = Date.now() }) {
     const paidOrders = prev.paidOrders || []
     if (paidOrders.includes(id)) return { user, changed: false, message: `order ${id} already counted` }
 
+    if (byHandEnterprise(prev, now)) {
+        user.subscription = { ...prev, paidOrders: [...paidOrders, id].slice(-ORDERS_KEPT) }
+        return { user, changed: true, refund: true, message: `order ${id}: ${user.username} paid for Pro but is on Enterprise — refund it in the Cashfree dashboard` }
+    }
+
     const cycle = Object.hasOwn(MONTHS, order.order_tags?.cycle) ? order.order_tags.cycle : 'yearly'
     const plan = String(order.order_tags?.plan || 'PRO').toUpperCase()
     // Pro already paid for runs first: a prepaid end date, or a subscription's next charge
@@ -139,5 +167,6 @@ export function applyCashfreeOrder(order, { users, now = Date.now() }) {
         cashfreeOrderId: id,
         paidOrders: [...paidOrders, id].slice(-ORDERS_KEPT),
     }
+    takeOver(user, replaced)
     return { user, changed: true, replaced, message: `order ${id}: ${user.username} on ${plan} (${cycle}, paid once) until ${endsAt}` }
 }

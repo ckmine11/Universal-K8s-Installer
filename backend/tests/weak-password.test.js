@@ -31,6 +31,6 @@ test('an old weak password signs in and flags the account; a new one through the
 test('a password that meets the rules is never flagged; a wrong password changes nothing', async () => {
     await authService.login('goodie', 'a-long-Passphrase-2026')
     assert.equal(authService.getUserById('u-good').weakPassword, undefined)
-    await assert.rejects(authService.login('goodie', '123456'), /Invalid credentials/)
+    await assert.rejects(authService.login('goodie', '123456'), /Wrong username or password/)
     assert.equal(authService.getUserById('u-good').weakPassword, undefined)
 })

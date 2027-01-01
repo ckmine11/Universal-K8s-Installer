@@ -3,6 +3,7 @@ import { useToast } from '../components/ToastProvider'
 import { useAuth, apiFetch } from '../context/AuthContext'
 import { Lock, Key, Loader2 } from 'lucide-react'
 import { Navigate } from 'react-router-dom'
+import CopyButton from '../components/ui/CopyButton'
 import { PageTitle } from '../components/ui/PageHeader'
 
 export default function VendorPortal() {
@@ -128,7 +129,7 @@ export default function VendorPortal() {
 
                 <button
                     onClick={handleGenerateLicense}
-                    disabled={vendorGenerating || !vendorForm.systemId}
+                    disabled={vendorGenerating || !vendorForm.systemId.trim() || !(vendorForm.clusters > 0 && vendorForm.nodes > 0 && vendorForm.validityDays > 0)}
                     className="w-full py-4 rounded-2xl bg-gradient-to-r from-purple-600 to-purple-700 hover:from-purple-500 hover:to-purple-600 disabled:opacity-50 text-white font-black text-xs uppercase tracking-wider shadow-lg shadow-purple-600/20 active:scale-[0.98] transition-all duration-300 flex items-center justify-center gap-2 mb-6"
                 >
                     {vendorGenerating ? <Loader2 className="w-4 h-4 animate-spin" /> : <Key className="w-4 h-4" />}
@@ -139,15 +140,7 @@ export default function VendorPortal() {
                     <div className="bg-black/40 border border-purple-500/20 rounded-2xl p-6 relative mt-6">
                         <div className="flex items-center justify-between mb-3">
                             <label className="text-[10px] font-black text-purple-400 uppercase tracking-widest">Generated JWT Token</label>
-                            <button
-                                onClick={() => {
-                                    navigator.clipboard.writeText(vendorToken)
-                                    toast({ title: 'Copied', message: 'Token copied to clipboard', type: 'success' })
-                                }}
-                                className="bg-purple-500/20 hover:bg-purple-500/40 text-purple-300 px-4 py-2 rounded-xl text-xs font-black uppercase tracking-wider transition-colors"
-                            >
-                                Copy Token
-                            </button>
+                            <CopyButton text={vendorToken} label="Copy the key" />
                         </div>
                         <textarea
                             readOnly

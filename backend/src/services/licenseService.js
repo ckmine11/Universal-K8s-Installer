@@ -10,6 +10,7 @@ import { DATA_DIR } from '../utils/paths.js'
 import { writeFileAtomic } from '../utils/atomicWrite.js'
 import { PLAN_LIMITS, effectiveSubscription } from './plans.js'
 import { kubeezMode } from '../utils/mode.js'
+import { totalNodes } from '../utils/clusterNodes.js'
 const FREE_LIMITS = { maxClusters: PLAN_LIMITS.FREE.maxClusters, maxNodes: PLAN_LIMITS.FREE.maxNodes }
 
 const __filename = fileURLToPath(import.meta.url)
@@ -48,7 +49,8 @@ class LicenseService {
         return newSystemId
     }
 
-    parseLicenseKey(key) {
+    /** expired: true reads a key whose time is over too (to say so); everything else is still checked */
+    parseLicenseKey(key, { expired = false } = {}) {
         if (!key || typeof key !== 'string') {
             throw new Error('Invalid license key format.')
         }
@@ -61,7 +63,7 @@ class LicenseService {
             const publicKey = fs.readFileSync(PUBLIC_KEY_FILE, 'utf8')
             
             // Verifies signature, expiration, and algorithm. Throws error if invalid.
-            const decoded = jwt.verify(key, publicKey, { algorithms: ['RS256'] })
+            const decoded = jwt.verify(key, publicKey, { algorithms: ['RS256'], ignoreExpiration: expired })
             
             // Validate Machine Binding (System ID)
             const currentSystemId = this.getSystemId()
@@ -129,16 +131,16 @@ class LicenseService {
                 }
             }
 
-            const parsed = this.parseLicenseKey(saved.licenseKey)
-            const expiryDate = new Date(parsed.expiresAt)
-            const isExpired = new Date() > expiryDate
+            const parsed = this.parseLicenseKey(saved.licenseKey, { expired: true })
+            const isExpired = new Date() > new Date(parsed.expiresAt)
 
             return {
                 mode: 'selfhosted',
                 licenseKey: saved.licenseKey,
                 plan: parsed.plan,
-                maxClusters: isExpired ? 0 : parsed.maxClusters,
-                maxNodes: isExpired ? 0 : parsed.maxNodes,
+                // after the license: the Free limits, as without one (nothing is stopped or deleted)
+                maxClusters: isExpired ? FREE_LIMITS.maxClusters : parsed.maxClusters,
+                maxNodes: isExpired ? FREE_LIMITS.maxNodes : parsed.maxNodes,
                 status: isExpired ? 'expired' : 'active',
                 expiresAt: parsed.expiresAt,
                 systemId
@@ -214,6 +216,9 @@ class LicenseService {
     }
 
     generateLicense(plan, maxClusters, maxNodes, validityDays, systemId, maxMembers = null) {
+        for (const [what, v, max] of [['Max clusters', maxClusters, 1e6], ['Max nodes', maxNodes, 1e6], ['Validity (days)', validityDays, 3660]]) {
+            if (!Number.isInteger(v) || v < 1 || v > max) throw Object.assign(new Error(`${what}: a whole number from 1 to ${max}`), { status: 400 })
+        }
         const privateKeyPath = this.vendorKeyPath()
         if (!privateKeyPath) {
             throw new Error('The vendor private key is not on this server — put it at <data>/vendor-keys/private.pem (or set KUBEEZ_VENDOR_KEY_FILE).')
@@ -259,11 +264,7 @@ class LicenseService {
             // 0 clusters) consume their org's quota, not their own.
             activeClusters = clusters.filter(c => canAccessResource({ id: userId, orgId }, c))
             activeClustersCount = activeClusters.length
-            activeNodesCount = activeClusters.reduce((sum, c) => {
-                const masters = c.masterNodes?.length || 0
-                const workers = c.workerNodes?.length || 0
-                return sum + masters + workers
-            }, 0)
+            activeNodesCount = totalNodes(activeClusters)
 
             // Use the user's own subscription limits (falls back to plan defaults)
             const { authService } = await import('./authService.js')
@@ -289,33 +290,24 @@ class LicenseService {
         } else {
             // Self-hosted mode: Instance-wide limits. Applies to all clusters.
             activeClustersCount = clusters.length
-            activeNodesCount = clusters.reduce((sum, c) => {
-                const masters = c.masterNodes?.length || 0
-                const workers = c.workerNodes?.length || 0
-                return sum + masters + workers
-            }, 0)
+            activeNodesCount = totalNodes(clusters)
 
             const maxClusters = state.maxClusters
             const maxNodes = state.maxNodes
 
-            if (state.status === 'expired') {
-                return {
-                    allowed: false,
-                    error: 'License expired. Please activate a valid license key to deploy or scale clusters.'
-                }
-            }
+            const whose = state.status === 'expired' ? 'The license of this server has expired, so the Free limits apply: it' : state.status === 'active' ? 'Your self-hosted license' : 'Without a license this server'
 
             if (activeClustersCount + newClustersCount > maxClusters) {
                 return {
                     allowed: false,
-                    error: `Cluster limit exceeded. Your self-hosted license allows up to ${maxClusters} clusters (currently managing ${activeClustersCount}, requesting ${newClustersCount} more).`
+                    error: `Cluster limit exceeded. ${whose} allows up to ${maxClusters} clusters (currently managing ${activeClustersCount}, requesting ${newClustersCount} more).`
                 }
             }
 
             if (activeNodesCount + newNodesCount > maxNodes) {
                 return {
                     allowed: false,
-                    error: `Node limit exceeded. Your self-hosted license allows up to ${maxNodes} total nodes (currently using ${activeNodesCount}, requesting ${newNodesCount} more).`
+                    error: `Node limit exceeded. ${whose} allows up to ${maxNodes} total nodes (currently using ${activeNodesCount}, requesting ${newNodesCount} more).`
                 }
             }
 

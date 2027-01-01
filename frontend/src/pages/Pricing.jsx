@@ -1,7 +1,10 @@
 import { useState, useEffect } from 'react'
 import { BorderBeam } from '@/components/lightswind/border-beam'
 import { CheckCircle2, Zap, Shield, ArrowRight, X, Loader2, Mail, ChevronDown, Lock, Sparkles } from 'lucide-react'
+import { Link } from 'react-router-dom'
 import { apiFetch } from '../context/AuthContext'
+import { json } from '../utils/useList'
+import LoadError from '../components/ui/LoadError'
 import UpgradeDialog, { formatPrice, defaultCurrency, CYCLES, savingPct } from '../components/billing/UpgradeDialog'
 import { savedCoupon } from '../utils/coupon'
 
@@ -31,8 +34,10 @@ export default function Pricing() {
     const saving = savingPct(prices, shown.key)
     const payOnce = (mine?.checkout?.prepaid?.[cur] || []).includes(shown.key)   // one-time payment, no auto-renewal
 
+    const [error, setError] = useState(null)
+    const load = async () => { setError(null); try { setMine(await json(await apiFetch('/api/billing/plan'))) } catch (e) { setError(e.message) } }
     useEffect(() => {
-        apiFetch('/api/billing/plan').then(r => r.ok ? r.json() : null).then(setMine).catch(() => { })
+        load()
         const code = savedCoupon()
         if (code) apiFetch(`/api/cashfree/coupon?code=${encodeURIComponent(code)}`).then(r => r.ok ? r.json() : null).then(setPromo).catch(() => { })
     }, [])
@@ -45,6 +50,8 @@ export default function Pricing() {
     const isPaidPro = plan === 'PRO' && !trial
     const trialDays = mine?.trialDays ?? 14
 
+    const selfHosted = !!mine && !mine.checkout     // a license for the server, not a subscription
+    const canBuy = !!mine?.canBuy && !selfHosted
     const handleUpgrade = () => setUpgrade(shown.key)
 
     return (
@@ -62,8 +69,9 @@ export default function Pricing() {
                 </p>
             </div>
 
+            {error && <LoadError className="max-w-5xl mx-auto mb-8 relative z-10" what="Could not load your plan" error={error} onRetry={load} />}
             {mine && <YourPlan mine={mine} trial={trial} onUpgrade={handleUpgrade} loading={loading} />}
-            {upgrade && <UpgradeDialog initialCycle={upgrade} initialCurrency={cur} onClose={() => setUpgrade(null)} onUpgraded={() => apiFetch('/api/billing/plan').then(r => r.ok ? r.json() : null).then(setMine).catch(() => { })} />}
+            {upgrade && <UpgradeDialog initialCycle={upgrade} initialCurrency={cur} onClose={() => setUpgrade(null)} onUpgraded={load} />}
 
             {promo && (
                 <div className="flex justify-center mb-5 relative z-10">
@@ -189,7 +197,11 @@ export default function Pricing() {
                         >
                             <CheckCircle2 className="w-4 h-4" /> Current Plan
                         </button>
-                    ) : plan === 'ENTERPRISE' ? null : (
+                    ) : plan === 'ENTERPRISE' || !mine ? null : selfHosted ? (
+                        <Link to="/settings?tab=licensing" className="kz-btn-light w-full !py-3.5 !rounded-2xl justify-center">Activate a license <ArrowRight className="w-4 h-4" /></Link>
+                    ) : !canBuy ? (
+                        <p className="rounded-2xl border border-white/10 bg-white/[0.03] p-3.5 text-center text-xs text-slate-300">A workspace admin can upgrade — ask them.</p>
+                    ) : (
                         <button
                             onClick={handleUpgrade}
                             disabled={loading}
@@ -203,9 +215,9 @@ export default function Pricing() {
                     )}
 
                     {/* Trust signals */}
-                    <p className="text-center text-slate-600 text-[11px] mt-3">
+                    {mine && !selfHosted && <p className="text-center text-slate-600 text-[11px] mt-3">
                         ✓ New workspaces get {trialDays} days of Pro free &nbsp;·&nbsp; ✓ {cur !== 'INR' ? 'International card' : payOnce ? 'UPI, card or net banking' : 'UPI Autopay or card'}, by Cashfree
-                    </p>
+                    </p>}
                 </div>
 
                 {/* ENTERPRISE */}
@@ -246,7 +258,7 @@ export default function Pricing() {
                     {[
                         { q: 'What is the Pro trial?', a: `Every new workspace gets ${trialDays} days of Pro: every feature and Pro limits. No card needed. When it ends the workspace is Free again — nothing is deleted.` },
                         { q: 'What happens when the trial ends, or I hit a limit?', a: 'Clusters, apps and settings stay and keep running. You cannot add more than the Free limits allow, and Pro sections show an upgrade card instead of their content until you upgrade.' },
-                        { q: 'Can I change plans later?', a: 'Yes. Upgrade or downgrade anytime. Changes apply immediately and billing is prorated.' },
+                        { q: 'Can I change plans later?', a: 'Yes. Upgrade at any time. To go back to Free, cancel under Settings → Plan & limits: Pro stays until the end of the period you paid for. Paying for 6 months or a year early adds that time after what is already paid.' },
                         { q: 'Do I need a credit card for the Free plan?', a: 'No. The Free plan is free forever — no card required.' },
                         { q: 'Is it safe to give KubeEZ access to my servers?', a: 'Your apps and their data stay on your own servers. The SSH keys, passwords and tokens you give KubeEZ are stored encrypted (AES-256-GCM), every action is in a tamper-evident audit trail, and private servers need no open port. The full details are on the Security page: k8scluster.space/security.' },
                         { q: 'Where do my clusters run?', a: 'On your own servers, VPS or cloud. KubeEZ reaches them over SSH or a secure agent — your workloads never leave your infrastructure.' },
@@ -286,7 +298,7 @@ function YourPlan({ mine, trial, onUpgrade, loading }) {
                                 : mine.plan === 'FREE' ? 'The table below shows what is included and what comes with Pro.' : 'Every feature is included.'}
                     </p>
                 </div>
-                {(mine.plan === 'FREE' || trial) && !mine.superadmin && (
+                {(mine.plan === 'FREE' || trial) && !mine.superadmin && mine.canBuy && mine.checkout && (
                     <button onClick={onUpgrade} disabled={loading} className="kz-btn-primary !text-xs">{loading ? <Loader2 className="w-4 h-4 animate-spin" /> : <><Sparkles className="w-3.5 h-3.5" /> {trial ? 'Keep Pro' : 'Upgrade to Pro'}</>}</button>
                 )}
             </div>

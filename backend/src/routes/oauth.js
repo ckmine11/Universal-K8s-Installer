@@ -60,7 +60,11 @@ PROVIDERS.oidc = {
     get scope() { return process.env.OIDC_SCOPES || 'openid email profile' },
     pkce: true,
     async profile(tokens, ep) {
-        const claims = { ...idTokenClaims(tokens.id_token), ...(ep.userinfo ? await getJson(ep.userinfo, tokens.access_token) : {}) }
+        const id = idTokenClaims(tokens.id_token)
+        const info = ep.userinfo ? await getJson(ep.userinfo, tokens.access_token) : {}
+        // OIDC Core 5.3.2: both must be about the same person
+        if (id.sub && info.sub && id.sub !== info.sub) throw Object.assign(new Error('The identity provider answered for two different accounts.'), { code: 'TOKEN' })
+        const claims = { ...id, ...info }
         const raw = claims[process.env.OIDC_GROUPS_CLAIM || 'groups']
         const groups = (Array.isArray(raw) ? raw : typeof raw === 'string' ? raw.split(/[,\s]+/) : []).map(String).filter(Boolean)
         return { subject: claims.sub, email: claims.email_verified === false ? null : claims.email || null, name: claims.preferred_username || claims.name, groups }

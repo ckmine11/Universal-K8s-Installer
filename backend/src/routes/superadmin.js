@@ -6,6 +6,7 @@ import { agentService } from '../services/agentService.js';
 import { scheduleOrg } from '../services/namespaceAccess.js';
 import { effectiveSubscription } from '../services/plans.js';
 import { cashfreeConfig } from '../services/cashfree.js';
+import { clusterNodes as nodeCount } from '../utils/clusterNodes.js';
 import { CATALOG } from '../config/incidentCatalog.js';
 import { requireAuth, requireSuperAdmin } from '../middleware/authMiddleware.js';
 
@@ -16,7 +17,6 @@ router.use(requireAuth, requireSuperAdmin);
 
 const fail = (res, err) => res.status(err.status || 500).json({ error: err.message });
 const isMember = (u) => String(u.subscription?.plan || 'FREE').toUpperCase() === 'MEMBER';
-const nodeCount = (c) => c.nodeCount ?? ((c.masterNodes?.length || 0) + (c.workerNodes?.length || 0));
 const CLOSED = new Set(['resolved', 'cleared']);
 const people = (n) => `${n} ${n === 1 ? 'person' : 'people'}`;
 

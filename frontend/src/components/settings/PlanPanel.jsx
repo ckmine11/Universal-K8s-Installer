@@ -11,7 +11,8 @@ const day = (iso) => new Date(iso).toLocaleDateString(undefined, { year: 'numeri
 const Line = ({ label, children }) => <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 border-b border-white/[0.06] py-2.5 last:border-0"><dt className="text-xs text-slate-400">{label}</dt><dd className="text-sm font-semibold text-white text-right min-w-0 break-words">{children}</dd></div>
 
 function Usage({ label, used, max }) {
-    const limited = max != null && max !== '' && (max > 0 || max === 0), pct = !limited ? 0 : max ? Math.min(100, used / max * 100) : 100
+    const limited = max != null && max !== '' && max >= 0 && max < 9999,   // 9999: unlimited
+        pct = !limited ? 0 : max ? Math.min(100, used / max * 100) : 100
     return (
         <div>
             <div className="flex justify-between gap-3 text-sm"><span className="text-slate-300">{label}</span><span className="font-semibold text-white">{used} {limited ? `of ${max}` : '· no limit'}</span></div>
@@ -34,7 +35,7 @@ export default function PlanPanel({ mode, license, isSuperAdmin, onUpgrade }) {
     const canUpgrade = l.planCode === 'FREE' || l.plan === 'Free Tier' || !!l.trial?.daysLeft   // also while the trial runs
 
     const cancel = async () => {
-        if (!await ask({ title: 'Cancel Pro?', text: 'It stops renewing. Pro stays until the end of the period you already paid for; then the workspace is on Free.', confirm: 'Cancel subscription', danger: true })) return
+        if (!await ask({ title: 'Cancel Pro?', text: l.paymentStatus === 'past_due' ? 'The last payment failed, so nothing is paid ahead: the workspace is on Free at once. Nothing is deleted.' : 'It stops renewing. Pro stays until the end of the period you already paid for; then the workspace is on Free. Nothing is deleted.', confirm: 'Cancel subscription', danger: true })) return
         setBusy(true)
         try { const j = await json(await apiFetch('/api/cashfree/cancel', { method: 'POST', body: '{}' })); toast({ title: 'Subscription cancelled', message: j.message, type: 'success' }); license.reload() }
         catch (e) { toast({ title: 'Not cancelled', message: e.message, type: 'error' }) }
@@ -56,9 +57,9 @@ export default function PlanPanel({ mode, license, isSuperAdmin, onUpgrade }) {
                 {license.error && <LoadError className="mt-3" what="Could not refresh it" error={license.error} onRetry={license.reload} busy={license.loading} />}
                 <dl className="mt-3">
                     <Line label="Plan">{l.plan}</Line>
-                    <Line label="Status">{l.status === 'active' ? <span className="inline-flex items-center gap-1.5 text-emerald-300"><CheckCircle2 className="w-4 h-4" />Active</span> : <span className="inline-flex items-center gap-1.5 text-amber-200"><AlertTriangle className="w-4 h-4" />{l.status === 'expired' ? 'Expired' : 'No license'}</span>}</Line>
+                    <Line label="Status">{l.status === 'active' ? <span className="inline-flex items-center gap-1.5 text-emerald-300"><CheckCircle2 className="w-4 h-4" />Active</span> : <span className="inline-flex items-center gap-1.5 text-amber-200"><AlertTriangle className="w-4 h-4" />{l.status === 'expired' ? 'Expired — the Free limits apply' : 'No license'}</span>}</Line>
                     {l.autoRenew ? <Line label="Billing">{l.expiresAt ? `Renews ${day(l.expiresAt)}` : `Renews ${l.billingCycle === 'halfyearly' ? 'every 6 months' : l.billingCycle || 'monthly'}`}</Line>
-                        : l.expiresAt ? <Line label={l.trial?.daysLeft ? 'Trial ends' : l.prepaid ? 'Paid until' : 'Ends'}>{day(l.expiresAt)}</Line>
+                        : l.expiresAt ? <Line label={l.status === 'expired' ? 'Ended' : l.trial?.daysLeft ? 'Trial ends' : l.prepaid ? 'Paid until' : 'Ends'}>{day(l.expiresAt)}</Line>
                             : saas && <Line label="Ends">Never — Free stays free</Line>}
                     {!saas && l.systemId && <Line label="System ID"><span className="inline-flex items-center gap-2"><code className="font-mono text-xs break-all">{l.systemId}</code><CopyButton text={l.systemId} ariaLabel="Copy the system ID" /></span></Line>}
                 </dl>

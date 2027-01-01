@@ -40,7 +40,7 @@ export default function OAuthButtons({ providers, verb = 'Continue', ssoName = '
                 })}
             </div>
             <div className="mt-6 flex items-center gap-3 text-[11px] uppercase tracking-[0.18em] text-slate-500" aria-hidden="true">
-                <span className="h-px flex-1 bg-white/10" />or with email<span className="h-px flex-1 bg-white/10" />
+                <span className="h-px flex-1 bg-white/10" />or with a password<span className="h-px flex-1 bg-white/10" />
             </div>
         </div>
     )

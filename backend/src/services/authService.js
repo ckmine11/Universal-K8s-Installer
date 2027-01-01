@@ -29,6 +29,7 @@ const RESET_CODE_TTL_MS = 15 * 60 * 1000;
 // bcrypt hash of a random string — compared against when the username does not exist
 const DUMMY_HASH = bcrypt.hashSync(crypto.randomBytes(16).toString('hex'), 10);
 const MAX_RESET_ATTEMPTS = 5;
+const LOCK_MS = 15 * 60 * 1000;   // 10 wrong passwords within 15 minutes lock the account for 15 minutes
 const hashResetCode = (code) => crypto.createHash('sha256').update(code).digest('hex');
 
 // Ensure data directory exists
@@ -37,6 +38,8 @@ if (!fs.existsSync(DATA_DIR)) {
 }
 
 const RESET_RESEND_MS = 60 * 1000;   // one reset email per account per minute
+const CODES_PER_HOUR = 5;   // emailed codes per account and hour: nobody's inbox is flooded, a code is not guessed by asking for new ones
+const UNCONFIRMED_KEPT_MS = 24 * 3600 * 1000;   // a sign-up never confirmed holds its name and email this long
 const RESET_TICKET_TTL_MS = 10 * 60 * 1000;   // to set the password after the code was verified
 
 class AuthService {
@@ -117,12 +120,22 @@ class AuthService {
     // sign-up is the admin of its own new workspace. SaaS Super Admins are made
     // with scripts/make-superadmin.js, never by signing up.
     async registerUser(username, password, email, { setup = false, verified = false } = {}) {
-        const existing = this.users.find(u => u.username.toLowerCase() === username.toLowerCase() || (u.email && email && u.email.toLowerCase() === email.toLowerCase()));
-        if (existing) {
+        email = email ? String(email).trim() : email;
+        const clash = () => this.users.filter(u => u.username.toLowerCase() === username.toLowerCase() || (u.email && email && u.email.toLowerCase() === email.toLowerCase()));
+        // a sign-up nobody confirmed for a day never was an account: its name and email are free again
+        const stale = (u) => u.emailVerified === false && !(Date.now() - Date.parse(u.createdAt) < UNCONFIRMED_KEPT_MS);
+        const refuse = () => {
+            const taken = clash().filter(u => !stale(u));
+            if (!taken.length) return;
+            if (taken.every(u => u.emailVerified === false)) throw new Error('A sign-up with this username or email is waiting for its code. Sign in with it to get a new code, or use "Forgot password" to choose another password.');
             throw new Error('Username or email is already taken');
-        }
+        };
+        refuse();
 
         const hashedPassword = await bcrypt.hash(password, 10);
+        refuse();   // again: someone else may have signed up with it meanwhile
+        const gone = new Set(clash());
+        if (gone.size) this.users = this.users.filter(u => !gone.has(u));
 
         // Every new registration is a Tenant Admin with a unique orgId
         // BUT the very first user is the Global Super Admin
@@ -161,6 +174,7 @@ class AuthService {
     async sendVerificationCode(user, { force = false } = {}) {
         if (!user || user.emailVerified !== false) return true;
         if (!force && user.verifyRequestedAt && Date.now() - user.verifyRequestedAt < RESET_RESEND_MS) return true;
+        if (!this._mayEmailCode(user)) return true;
         const code = crypto.randomInt(100000, 1000000).toString();
         Object.assign(user, { verifyCode: hashResetCode(code), verifyCodeExpiry: Date.now() + RESET_CODE_TTL_MS, verifyAttempts: 0, verifyRequestedAt: Date.now() });
         this.saveUsers();
@@ -172,6 +186,14 @@ class AuthService {
             console.error('[auth] verification email failed:', mailError(error));
             throw Object.assign(new Error('The confirmation email could not be sent right now. Please try again in a few minutes.'), { code: 'MAIL_FAILED' });
         }
+        return true;
+    }
+
+    /** Counts one more emailed code for this account; false when it had enough in the last hour. */
+    _mayEmailCode(user) {
+        const recent = (user.codesSent || []).filter(t => Date.now() - t < 3600e3);
+        if (recent.length >= CODES_PER_HOUR) return false;
+        user.codesSent = [...recent, Date.now()];
         return true;
     }
 
@@ -214,7 +236,15 @@ class AuthService {
             user = this.users.find(u => u.email && u.email.toLowerCase() === String(email).toLowerCase());
             if (user) {
                 user.oauth = { ...(user.oauth || {}), [provider]: sub };
-                if (user.emailVerified === false) Object.assign(user, { emailVerified: true, emailVerifiedAt: new Date().toISOString(), verifyCode: undefined, verifyCodeExpiry: undefined, verifyAttempts: undefined });
+                if (user.emailVerified === false) {
+                    // whoever signed up with this email never proved it is theirs: their password must not
+                    // open the account of the person who just did
+                    Object.assign(user, {
+                        emailVerified: true, emailVerifiedAt: new Date().toISOString(), verifyCode: undefined, verifyCodeExpiry: undefined, verifyAttempts: undefined,
+                        password: await bcrypt.hash(crypto.randomBytes(32).toString('hex'), 10), passwordSet: false, passwordVersion: (user.passwordVersion || 0) + 1
+                    });
+                    sendAccountEmailLater(user.email, welcomeEmail(user), 'welcome');
+                }
             }
         }
         if (!user) {
@@ -268,10 +298,11 @@ class AuthService {
     }
 
     async createTeamMember(adminOrgId, username, password, email, role = 'viewer') {
-        const existing = this.users.find(u => u.username.toLowerCase() === username.toLowerCase() || (u.email && email && u.email.toLowerCase() === email.toLowerCase()));
-        if (existing) {
-            throw new Error('Username or email is already taken');
-        }
+        email = email ? String(email).trim() : email;
+        const free = () => {
+            if (this.users.some(u => u.username.toLowerCase() === username.toLowerCase() || (u.email && email && u.email.toLowerCase() === email.toLowerCase()))) throw new Error('Username or email is already taken');
+        };
+        free();
 
         // Validate role — only assignable workspace roles are allowed here
         // (custom roles — 'custom:<id>' — are checked against the workspace's roles by the route)
@@ -281,13 +312,16 @@ class AuthService {
         }
 
         // Enforce the plan's team-member seat limit (counts ALL users in the org)
-        const maxMembers = this.seatLimit(adminOrgId)
-        const currentCount = this.users.filter(u => u.orgId === adminOrgId).length
-        if (maxMembers != null && currentCount >= maxMembers) {
-            throw new Error(`Team seat limit reached (${maxMembers}). Upgrade your plan to add more members.`)
+        const seat = () => {
+            const maxMembers = this.seatLimit(adminOrgId)
+            if (maxMembers != null && this.users.filter(u => u.orgId === adminOrgId).length >= maxMembers) {
+                throw new Error(`Team seat limit reached (${maxMembers}). Upgrade your plan to add more members.`)
+            }
         }
+        seat()
 
         const hashedPassword = await bcrypt.hash(password, 10);
+        free(); seat();   // again: two at the same moment must not both get the last seat or the same name
 
         const newUser = {
             id: uuidv4(),
@@ -323,28 +357,30 @@ class AuthService {
 
     async login(username, password) {
         if (this._unreadable) throw Object.assign(new Error('The server\'s account file cannot be read — nobody can sign in until the administrator restores it (see the server log).'), { code: 'STORE_UNREADABLE' });
-        const name = String(username || '').trim()
+        const name = String(username || '').trim().slice(0, 254)
         const user = this.findByLogin(name);
         // one counter per account, whether the username or the email was typed
         const lockKey = (user ? user.username : name).toLowerCase();
 
         // Per-account lockout: 10 wrong passwords → 15 minutes (on top of the
         // per-IP limit, which a distributed attack would get around)
-        const lock = this._failures.get(lockKey);
-        if (lock && lock.until > Date.now()) {
+        const now = Date.now();
+        const f = this._failures.get(lockKey) || { count: 0, until: 0, at: now };
+        if (f.until > now) {
             throw new Error('Too many failed attempts for this account. Try again in 15 minutes.');
         }
+        // counted before the comparison: many tries sent at the same moment do not slip through
+        if (now - f.at > LOCK_MS) f.count = 0;   // old mistakes are forgotten
+        f.at = now; f.count += 1;
+        if (f.count >= 10) { f.until = now + LOCK_MS; f.count = 0; }
+        // names that do not exist are counted too: keep the list small
+        if (this._failures.size > 5000) for (const [k, v] of this._failures) if (now - v.at > LOCK_MS) this._failures.delete(k);
+        this._failures.set(lockKey, f);
 
         // Always run one bcrypt comparison, so the response time does not reveal
         // whether the username exists
         const isMatch = await bcrypt.compare(String(password || ''), user ? user.password : DUMMY_HASH);
-        if (!user || !isMatch) {
-            const f = this._failures.get(lockKey) || { count: 0, until: 0 };
-            f.count += 1;
-            if (f.count >= 10) { f.until = Date.now() + 15 * 60 * 1000; f.count = 0; }
-            this._failures.set(lockKey, f);
-            throw new Error('Invalid credentials');
-        }
+        if (!user || !isMatch) throw new Error('Wrong username or password');
         this._failures.delete(lockKey);
         if (user.isSuspended) throw new Error('This account is suspended. Contact your administrator.');
         // unconfirmed sign-up: said only after the password was right
@@ -409,7 +445,7 @@ class AuthService {
 
     // Strip password hash + reset state before anything leaves the service
     toSafeUser(u) {
-        const { password, resetToken, resetTokenExpiry, resetAttempts, resetTicket, resetTicketExpiry, verifyCode, verifyCodeExpiry, verifyAttempts, ...safeUser } = u;
+        const { password, resetToken, resetTokenExpiry, resetAttempts, resetTicket, resetTicketExpiry, verifyCode, verifyCodeExpiry, verifyAttempts, codesSent, ...safeUser } = u;
         return safeUser;
     }
 
@@ -432,8 +468,7 @@ class AuthService {
         if (idx === -1) throw new Error('User not found');
         const [removed] = this.users.splice(idx, 1);
         this.saveUsers();
-        const { password, resetToken, resetTokenExpiry, ...safe } = removed;
-        return safe;
+        return this.toSafeUser(removed);
     }
 
     updateUserRole(id, role) {
@@ -576,6 +611,8 @@ class AuthService {
         // Resend protection: a new code at most once a minute per account
         if (user.resetRequestedAt && Date.now() - user.resetRequestedAt < RESET_RESEND_MS) return true;
 
+        if (!this._mayEmailCode(user)) return true;
+
         // A cryptographically random 6-digit code. Only its hash is stored; it's
         // bound to this account and burns after MAX_RESET_ATTEMPTS.
         const resetCode = crypto.randomInt(100000, 1000000).toString();
@@ -647,6 +684,8 @@ class AuthService {
 
         user.resetToken = undefined; user.resetTokenExpiry = undefined; user.resetAttempts = undefined;
         user.resetRequestedAt = undefined; user.resetTicket = undefined; user.resetTicketExpiry = undefined;
+        // the code came to that address: the email of a sign-up waiting for confirmation is confirmed too
+        if (user.emailVerified === false) Object.assign(user, { emailVerified: true, emailVerifiedAt: new Date().toISOString(), verifyCode: undefined, verifyCodeExpiry: undefined, verifyAttempts: undefined, verifyRequestedAt: undefined });
         await this.setPassword(user, newPassword);   // ends every older session
         this._failures.delete(user.username.toLowerCase());   // the lockout is over too
         // Tell the owner (best effort) — a reset they did not do is a warning sign

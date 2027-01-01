@@ -81,7 +81,7 @@ router.post('/auth/change-password', requireAuth, async (req, res) => {
         // signs in with Google / GitHub / SSO only: there is no current password to enter
         if (users[userIdx].passwordSet === false) return res.status(400).json({ error: 'Your account has no password yet — you sign in with a provider. To add one, sign out and use "Forgot password".' })
         // Verify current password
-        const isMatch = await bcrypt.compare(currentPassword, users[userIdx].password)
+        const isMatch = await bcrypt.compare(String(currentPassword), users[userIdx].password)
         if (!isMatch) {
             // 400, not 401: a 401 makes the app log the person out instead of showing the message
             return res.status(400).json({ error: 'Current password is incorrect' })

@@ -51,7 +51,7 @@ const FEATURE_GROUPS = [
 
 
 export default function Login() {
-    const { login, setup, register, forgotPassword, verifyResetCode, resetPassword, verifyEmail, resendVerification, isSetupRequired } = useAuth();
+    const { login, setup, register, forgotPassword, verifyResetCode, resetPassword, verifyEmail, resendVerification, isSetupRequired, notice } = useAuth();
     // ?mode=register (from the landing page) opens on Create account
     const [authMode, setAuthMode] = useState(() => new URLSearchParams(window.location.search).get('mode') === 'register' ? 'register' : 'login'); // 'login', 'register', 'forgot' → 'verify' → 'reset'
     const [ticket, setTicket] = useState('');   // from a verified code, for the new password
@@ -85,7 +85,7 @@ export default function Login() {
         const t = setTimeout(() => setResendIn(n => n - 1), 1000);
         return () => clearTimeout(t);
     }, [resendIn]);
-    const go = (mode) => { setAuthMode(mode); setError(''); setSuccessMessage(''); setShowPw(false); };
+    const go = (mode) => { setAuthMode(mode); setError(''); setSuccessMessage(''); setShowPw(false); setFormData(d => ({ ...d, password: '', confirm: '' })); };
 
     const sendCode = async () => {
         try { await forgotPassword(formData.identifier.trim(), captcha.token); } finally { freshCaptcha(); }
@@ -127,6 +127,7 @@ export default function Login() {
             } else if (authMode === 'verify') {
                 const t = await verifyResetCode(formData.identifier.trim(), formData.resetCode.trim());
                 setTicket(t);
+                setFormData(d => ({ ...d, resetCode: '' }));
                 go('reset');
                 setSuccessMessage('Code verified ✓ — now choose your new password.');
             } else if (authMode === 'reset') {
@@ -141,9 +142,9 @@ export default function Login() {
             }
         } catch (err) {
             if (err.code === 'EMAIL_UNVERIFIED') { askForCode(err.identifier || formData.username, ''); setSuccessMessage('Your email is not confirmed yet — we sent a new code.'); return; }
-            if (err.code === 'CODE_BURNED' && authMode === 'confirm') { setFormData(d => ({ ...d, resetCode: '' })); }
             // fetch() itself failed (offline, blocked): say so instead of "Failed to fetch"
-            if (err.code === 'BAD_TICKET' || err.code === 'CODE_BURNED') { setTicket(''); setFormData(d => ({ ...d, resetCode: '' })); setAuthMode(err.code === 'BAD_TICKET' ? 'forgot' : 'verify'); }
+            if (err.code === 'BAD_TICKET' || err.code === 'CODE_BURNED') { setTicket(''); setFormData(d => ({ ...d, resetCode: '' })); }
+            if (err.code === 'BAD_TICKET') setAuthMode('forgot');   // a burned code: the same step, with "Resend code"
             setError(err instanceof TypeError ? 'Could not reach the KubeEZ server — check your connection and try again.' : err.message);
         } finally {
             setLoading(false);
@@ -237,15 +238,18 @@ export default function Login() {
                         )}
 
                         <form onSubmit={handleSubmit} className="space-y-6 relative z-10">
+                            {notice && !error && !successMessage && authMode === 'login' && !isSetupRequired && (
+                                <div role="status" className="p-4 bg-amber-500/10 border border-amber-500/20 rounded-2xl text-amber-200 text-xs font-bold">{notice}</div>
+                            )}
                             {error && (
-                                <div className="p-4 bg-red-500/10 border border-red-500/20 rounded-2xl flex items-center space-x-3 text-red-400 text-xs font-bold animate-in fade-in">
+                                <div role="alert" className="p-4 bg-red-500/10 border border-red-500/20 rounded-2xl flex items-center space-x-3 text-red-400 text-xs font-bold animate-in fade-in">
                                     <Activity className="w-4 h-4 shrink-0" />
                                     <span>{error}</span>
                                 </div>
                             )}
 
                             {successMessage && (
-                                <div className="p-4 bg-emerald-500/10 border border-emerald-500/20 rounded-2xl flex items-center space-x-3 text-emerald-400 text-xs font-bold animate-in fade-in">
+                                <div role="status" className="p-4 bg-emerald-500/10 border border-emerald-500/20 rounded-2xl flex items-center space-x-3 text-emerald-400 text-xs font-bold animate-in fade-in">
                                     <CheckCircle2 className="w-4 h-4 shrink-0" />
                                     <span>{successMessage}</span>
                                 </div>
@@ -265,7 +269,7 @@ export default function Login() {
                                         <Mail className="h-5 w-5 text-slate-500 group-focus-within:text-blue-400 transition-colors" />
                                     </div>
                                     <input type="text" required autoComplete="username" autoCapitalize="none" className="w-full pl-14 pr-6 py-4 sm:py-5 bg-black/40 border border-white/[0.09] rounded-2xl focus:border-blue-400/60 focus:bg-white/[0.03] outline-none transition-all text-base sm:text-sm font-medium placeholder:text-slate-600 text-white shadow-inner"
-                                        placeholder="Email address or username" value={formData.identifier}
+                                        aria-label="Email address or username" placeholder="Email address or username" value={formData.identifier}
                                         onChange={(e) => setFormData({ ...formData, identifier: e.target.value })} />
                                 </div>
                             )}
@@ -300,7 +304,8 @@ export default function Login() {
                                             type="email"
                                             required
                                             className="w-full pl-14 pr-6 py-4 sm:py-5 bg-black/40 border border-white/[0.09] rounded-2xl focus:border-blue-400/60 focus:bg-white/[0.03] outline-none transition-all text-base sm:text-sm font-medium placeholder:text-slate-600 text-white shadow-inner"
-                                            placeholder="Email Address"
+                                            autoComplete="email" maxLength={254}
+                                            aria-label="Email address" placeholder="Email address"
                                             value={formData.email}
                                             onChange={(e) => setFormData({ ...formData, email: e.target.value })}
                                         />
@@ -321,7 +326,7 @@ export default function Login() {
                                             autoComplete="one-time-code"
                                             pattern="[0-9]{6}"
                                             className="w-full pl-14 pr-6 py-4 sm:py-5 bg-black/40 border border-white/[0.09] rounded-2xl focus:border-blue-400/60 focus:bg-white/[0.03] outline-none transition-all text-base sm:text-sm font-medium placeholder:text-slate-600 text-white shadow-inner tracking-widest uppercase font-mono"
-                                            placeholder="6-digit code"
+                                            aria-label="6-digit code" placeholder="6-digit code"
                                             value={formData.resetCode}
                                             onChange={(e) => setFormData({ ...formData, resetCode: e.target.value.replace(/\D/g, '').slice(0, 6) })}
                                             maxLength={6}
@@ -342,7 +347,9 @@ export default function Login() {
                                             autoComplete="username"
                                             autoCapitalize="none"
                                             className="w-full pl-14 pr-6 py-4 sm:py-5 bg-black/40 border border-white/[0.09] rounded-2xl focus:border-blue-400/60 focus:bg-white/[0.03] outline-none transition-all text-base sm:text-sm font-medium placeholder:text-slate-600 text-white shadow-inner"
+                                            aria-label={authMode === 'login' && !isSetupRequired ? 'Username or email' : 'Username'}
                                             placeholder={authMode === 'login' && !isSetupRequired ? 'Username or email' : 'Username'}
+                                            {...(authMode === 'login' && !isSetupRequired ? {} : { minLength: 3, maxLength: 32, pattern: '[a-zA-Z0-9_.\\-]+', title: '3-32 letters, numbers, ".", "-" or "_"' })}
                                             value={formData.username}
                                             onChange={(e) => setFormData({ ...formData, username: e.target.value })}
                                         />
@@ -361,7 +368,9 @@ export default function Login() {
                                             required
                                             autoComplete={authMode === 'login' ? 'current-password' : 'new-password'}
                                             className="w-full pl-14 pr-14 py-4 sm:py-5 bg-black/40 border border-white/[0.09] rounded-2xl focus:border-blue-400/60 focus:bg-white/[0.03] outline-none transition-all text-base sm:text-sm font-medium placeholder:text-slate-600 text-white shadow-inner"
-                                            placeholder={authMode === 'reset' ? 'New password (min. 8 characters)' : 'Password'}
+                                            aria-label={authMode === 'reset' ? 'New password' : 'Password'}
+                                            placeholder={authMode === 'reset' ? 'New password (8+ characters)' : authMode === 'login' && !isSetupRequired ? 'Password' : 'Password (8+ characters)'}
+                                            {...(authMode === 'login' && !isSetupRequired ? {} : { minLength: 8, maxLength: 128 })}
                                             value={formData.password}
                                             onChange={(e) => setFormData({ ...formData, password: e.target.value })}
                                         />
@@ -380,7 +389,7 @@ export default function Login() {
                                     </div>
                                     <input type={showPw ? 'text' : 'password'} required autoComplete="new-password"
                                         className="w-full pl-14 pr-6 py-4 sm:py-5 bg-black/40 border border-white/[0.09] rounded-2xl focus:border-blue-400/60 focus:bg-white/[0.03] outline-none transition-all text-base sm:text-sm font-medium placeholder:text-slate-600 text-white shadow-inner"
-                                        placeholder="Repeat the new password" value={formData.confirm}
+                                        aria-label="Repeat the new password" placeholder="Repeat the new password" value={formData.confirm}
                                         onChange={(e) => setFormData({ ...formData, confirm: e.target.value })} />
                                     {formData.confirm && formData.confirm !== formData.password && <p className="mt-1.5 ml-2 text-[11px] text-red-400">The passwords are not the same yet</p>}
                                 </div>
@@ -430,14 +439,10 @@ export default function Login() {
                                 <div className="text-center pt-4">
                                     <button
                                         type="button"
-                                        onClick={() => {
-                                            setAuthMode('login');
-                                            setError('');
-                                            setSuccessMessage('');
-                                        }}
+                                        onClick={() => go('login')}
                                         className="text-[10px] font-black uppercase tracking-[0.2em] text-slate-500 hover:text-white transition-colors pb-1"
                                     >
-                                        Back to Login
+                                        Back to sign in
                                     </button>
                                 </div>
                             )}

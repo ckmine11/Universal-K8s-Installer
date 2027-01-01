@@ -3,6 +3,8 @@ import { createPortal } from 'react-dom'
 import { X, Loader2, Zap, ShieldCheck } from 'lucide-react'
 import { apiFetch } from '../../context/AuthContext'
 import useBackdropClose from '../ui/useBackdropClose'
+import { json } from '../../utils/useList'
+import LoadError from '../ui/LoadError'
 import { savedCoupon, rememberCoupon, forgetCoupon } from '../../utils/coupon'
 
 // Buying Pro with Cashfree Subscriptions: the customer approves a mandate
@@ -17,7 +19,7 @@ function loadCashfree() {
     loading ||= new Promise((resolve, reject) => {
         const s = document.createElement('script')
         s.src = SDK; s.async = true
-        s.onload = () => (window.Cashfree ? resolve(window.Cashfree) : reject(new Error('Cashfree did not load')))
+        s.onload = () => { if (window.Cashfree) return resolve(window.Cashfree); loading = null; reject(new Error('Cashfree did not load — try again')) }
         s.onerror = () => { loading = null; reject(new Error('Could not reach Cashfree — check your connection or ad blocker')) }
         document.head.appendChild(s)
     })
@@ -83,10 +85,23 @@ export default function UpgradeDialog({ onClose, onUpgraded, initialCycle = 'mon
     // a code from a launch link
     useEffect(() => { const c = savedCoupon(); if (c) { setPromo(c); applyPromo(c, { quiet: true }) } }, [])
 
-    const loadOptions = () => apiFetch('/api/cashfree/options').then(r => r.ok ? r.json() : null).then(o => {
-        setOptions(o || { available: false, prices: {}, currencies: [] })
-    }).catch(() => setOptions({ available: false, prices: {}, currencies: [] }))
+    const [loadError, setLoadError] = useState(null)
+    const loadOptions = async () => {
+        setLoadError(null)
+        try { setOptions(await json(await apiFetch('/api/cashfree/options'))) } catch (e) { setLoadError(e.message) }
+    }
     useEffect(() => { loadOptions() }, [])
+    // the browser's Back button from Cashfree's page brings this page back as it was: waiting
+    useEffect(() => {
+        const back = (e) => { if (e.persisted) setBusy(false) }
+        window.addEventListener('pageshow', back)
+        return () => window.removeEventListener('pageshow', back)
+    }, [])
+    useEffect(() => {
+        const key = (e) => { if (e.key === 'Escape' && !busy) onClose() }
+        window.addEventListener('keydown', key)
+        return () => window.removeEventListener('keydown', key)
+    }, [busy, onClose])
 
     const currencies = options?.currencies || []
     const cur = currencies.includes(currency) ? currency : defaultCurrency(currencies)
@@ -124,18 +139,18 @@ export default function UpgradeDialog({ onClose, onUpgraded, initialCycle = 'mon
 
     return createPortal(
         <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4" {...backdrop}>
-            <div className="glass w-full max-w-md rounded-2xl border border-white/10" onClick={e => e.stopPropagation()} role="dialog" aria-modal="true" aria-label="Upgrade to Pro">
+            <div className="glass w-full max-w-md max-h-[calc(100dvh-2rem)] overflow-y-auto rounded-2xl border border-white/10" onClick={e => e.stopPropagation()} role="dialog" aria-modal="true" aria-label="Upgrade to Pro">
                 <div className="flex items-start gap-3 p-5 border-b border-white/5">
                     <Zap className="w-5 h-5 text-sky-300 mt-0.5" />
                     <div className="flex-1">
                         <h3 className="text-white font-black">Upgrade to Pro</h3>
-                        <p className="text-xs text-slate-400 mt-0.5">Pay in rupees (UPI, card, net banking) or US dollars (international card). Cancel any time — Pro stays until the end of the period you paid for.</p>
+                        <p className="text-xs text-slate-400 mt-0.5">{currencies.length > 1 ? 'Pay in rupees (UPI, card, net banking) or US dollars (international card). ' : currencies[0] === 'INR' ? 'Pay in rupees: UPI, card or net banking. ' : currencies[0] === 'USD' ? 'Pay in US dollars with an international card. ' : ''}Cancel any time — Pro stays until the end of the period you paid for.</p>
                     </div>
                     <button onClick={onClose} className="text-slate-500 hover:text-white" aria-label="Close"><X className="w-5 h-5" /></button>
                 </div>
 
                 <div className="p-5 space-y-4">
-                    {!options ? (
+                    {!options && loadError ? <LoadError what="Could not load the prices" error={loadError} onRetry={loadOptions} /> : !options ? (
                         <div className="flex justify-center py-6"><Loader2 className="w-5 h-5 animate-spin text-slate-400" /></div>
                     ) : !options.available ? (
                         <p className="text-sm text-slate-300">Online payment is not set up on this server yet. Write to <a className="text-sky-300 underline" href="mailto:trenddecoded769@gmail.com">trenddecoded769@gmail.com</a> to upgrade.</p>
@@ -223,7 +238,7 @@ export default function UpgradeDialog({ onClose, onUpgraded, initialCycle = 'mon
                                 <ShieldCheck className="w-3.5 h-3.5" /> Payments by Cashfree. KubeEZ never sees your card or UPI details.
                             </p>
                             <p className="text-center text-[11px] text-slate-500">
-                                By subscribing you agree to the <a className="underline hover:text-slate-300" href="/terms" target="_blank" rel="noopener">Terms</a> and
+                                By paying you agree to the <a className="underline hover:text-slate-300" href="/terms" target="_blank" rel="noopener">Terms</a> and
                                 the <a className="underline hover:text-slate-300" href="/refund-policy" target="_blank" rel="noopener">Refund and Cancellation Policy</a>.
                             </p>
                         </>

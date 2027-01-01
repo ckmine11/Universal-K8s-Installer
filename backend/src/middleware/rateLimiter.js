@@ -44,6 +44,29 @@ export const authLimiter = rateLimit({
 });
 
 /**
+ * Forms that send an email or open an account (sign-up, forgot password, resend):
+ * every request counts — authLimiter only counts the failed ones.
+ * KUBEEZ_MAIL_FORMS_PER_HOUR: per IP address, default 30.
+ */
+export const mailFormLimiter = rateLimit({
+    windowMs: 60 * 60 * 1000,
+    max: Math.max(1, Number(process.env.KUBEEZ_MAIL_FORMS_PER_HOUR) || 30),
+    message: { success: false, error: 'Too many requests from your network. Please try again in an hour.', retryAfter: '1 hour' },
+    standardHeaders: true,
+    legacyHeaders: false
+});
+
+/** Promo codes: 30 wrong ones per 15 minutes and IP address — not a guessing game. */
+export const couponLimiter = rateLimit({
+    windowMs: 15 * 60 * 1000,
+    max: 30,
+    message: { success: false, error: 'Too many promo codes tried. Please wait 15 minutes.', retryAfter: '15 minutes' },
+    standardHeaders: true,
+    legacyHeaders: false,
+    skipSuccessfulRequests: true
+});
+
+/**
  * Rate limiter for cluster operations
  * Prevents overwhelming the system with too many installations
  */

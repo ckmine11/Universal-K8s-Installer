@@ -20,7 +20,7 @@ import nodeVerificationRoutes from './routes/nodeVerification.js'
 import { installationManager } from './services/installationManager.js'
 import { terminalService } from './services/terminalService.js'
 import { healthRouter } from './routes/health.js'
-import { apiLimiter, authLimiter } from './middleware/rateLimiter.js'
+import { apiLimiter, authLimiter, mailFormLimiter } from './middleware/rateLimiter.js'
 import { BackupService } from './services/backupService.js'
 import licenseRoutes from './routes/license.js'
 import agentRoutes from './routes/agent.js'
@@ -170,7 +170,8 @@ app.use(cors((req, callback) => {
 app.use(cookieParser())
 
 // Billing (Cashfree) before express.json(): the webhook signature covers the raw body
-app.use('/api/cashfree', cashfreeRoutes)
+// (Cashfree's own webhook is not limited: all its events come from a few addresses)
+app.use('/api/cashfree', (req, res, next) => req.path === '/webhook' ? next() : apiLimiter(req, res, next), cashfreeRoutes)
 // ChatOps from Slack — signed with the channel's secret over the raw body (before express.json)
 app.use('/api/chatops', chatopsRoutes)
 
@@ -182,7 +183,7 @@ app.use(auditTrail)    // who changed what (services/auditLog.js)
 app.use('/api/', apiLimiter) // Apply to all API routes
 app.use('/api/auth/login', authLimiter)
 app.use('/api/auth/setup', authLimiter)
-app.use('/api/auth/register', authLimiter)
+app.use('/api/auth/register', authLimiter, mailFormLimiter)
 app.use('/api/auth/change-password', authLimiter)
 
 // Public Auth & System Config Routes
@@ -208,6 +209,7 @@ app.get('/api/auth/status', (req, res) => {
 // Same rule for setup, register, reset, change-password and team members
 const validatePassword = passwordProblem
 // a@example.com → a••••@example.com (shown back after sign-up)
+const validateEmail = (email) => typeof email !== 'string' || email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim()) ? 'Please enter a valid email address' : null
 const maskEmail = (e) => String(e || '').replace(/^(.)[^@]*(@.*)$/, '$1••••$2')
 function validateUsername(username) {
     if (typeof username !== 'string' || username.length < 3 || username.length > 32) return 'Username must be 3-32 characters'
@@ -219,7 +221,7 @@ app.post('/api/auth/setup', async (req, res) => {
     try {
         const { username, password, email } = req.body
         if (!username || !password) return res.status(400).json({ error: 'Missing credentials' })
-        const inputError = validateUsername(username) || validatePassword(password)
+        const inputError = validateUsername(username) || validatePassword(password) || (email ? validateEmail(email) : null)
         if (inputError) return res.status(400).json({ error: inputError })
         if (!authService.isSetupRequired()) {
             return res.status(400).json({ error: 'Setup already completed. Please register or login.' })
@@ -252,8 +254,7 @@ app.post('/api/auth/register', requireCaptcha, async (req, res) => {
             return res.status(403).json({ error: 'Sign-up is closed on this server. Ask your KubeEZ administrator to add you (Team → Add member).' })
         }
         if (!username || !password || !email) return res.status(400).json({ error: 'Username, password, and email are required' })
-        const inputError = validateUsername(username) || validatePassword(password)
-            || (typeof email !== 'string' || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) ? 'Please enter a valid email address' : null)
+        const inputError = validateUsername(username) || validatePassword(password) || validateEmail(email)
         if (inputError) return res.status(400).json({ error: inputError })
         const token = await authService.registerUser(username, password, email)
         if (!token) {
@@ -279,7 +280,7 @@ app.get('/api/auth/options', (req, res) => {
     res.json({ emailReset: mailConfigured(), selfHosted: process.env.KUBEEZ_MODE !== 'saas', signup: signupOpen(), captchaSiteKey: captchaSiteKey(), oauth: oauthProviders(), ssoName: process.env.OIDC_NAME || 'SSO' })
 })
 
-app.post('/api/auth/forgot-password', authLimiter, requireCaptcha, async (req, res) => {
+app.post('/api/auth/forgot-password', authLimiter, mailFormLimiter, requireCaptcha, async (req, res) => {
     try {
         const identifier = String(req.body?.identifier || req.body?.email || '').trim();
         if (!identifier) return res.status(400).json({ error: 'Enter your email address or username' });
@@ -338,7 +339,7 @@ app.post('/api/auth/login', async (req, res) => {
             authService.resendVerification(e.identifier).catch(() => { })   // a fresh code (at most one a minute)
             return res.status(403).json({ error: e.message, code: e.code, identifier: e.identifier })
         }
-        res.status(401).json({ error: e.message })
+        res.status(e.code === 'STORE_UNREADABLE' ? 503 : 401).json({ error: e.message, code: e.code })
     }
 })
 
@@ -357,7 +358,7 @@ app.post('/api/auth/verify-email', authLimiter, (req, res) => {
         res.status(400).json({ error: e.message, code: e.code, attemptsLeft: e.attemptsLeft })
     }
 })
-app.post('/api/auth/resend-verification', authLimiter, requireCaptcha, async (req, res) => {
+app.post('/api/auth/resend-verification', authLimiter, mailFormLimiter, requireCaptcha, async (req, res) => {
     try {
         await authService.resendVerification(String(req.body?.identifier || '').trim())
         res.json({ message: 'If this sign-up is waiting for confirmation, a new code was sent to its email.' })

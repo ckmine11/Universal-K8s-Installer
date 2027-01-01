@@ -1,4 +1,4 @@
-import { createContext, useContext, useState, useEffect } from 'react';
+import { createContext, useContext, useState, useEffect, useRef } from 'react';
 import { setAccess } from '../config/permissions';
 import { claimBrowser, clearAccountData } from '../utils/accountStorage';
 
@@ -32,10 +32,7 @@ export async function apiFetch(url, options = {}) {
     // Only auto-logout on 401 (auth failure). 402 = limit/upgrade, 403 = permission —
     // those are real API responses the caller must handle, not session expiry.
     if (res.status === 401) {
-        if (typeof window.__kubeezLogout === 'function') {
-            console.warn('[apiFetch] 401 Unauthorized — logging out');
-            window.__kubeezLogout(true);
-        }
+        window.__kubeezSessionEnded?.();
     }
 
     // An error page instead of KubeEZ's answer (Cloudflare or the web server in
@@ -78,69 +75,73 @@ export const AuthProvider = ({ children }) => {
         checkAuthStatus();
     }, []);
 
-    const logout = async (redirectToLogin = true) => {
-        try {
-            await apiFetch(`${API_URL}/api/auth/logout`, { method: 'POST' });
-        } catch (_) { /* ignore network errors on logout */ }
+    const [serverDown, setServerDown] = useState(false);   // signed in last time, but the server does not answer
+    const [notice, setNotice] = useState('');              // shown on the sign-in page
+    const signedIn = useRef(false);
+    signedIn.current = isAuthenticated;
+    const forget = () => {
         localStorage.removeItem('user');
         clearAccountData();
         setUser(null);
         setIsAuthenticated(false);
-        // Login screen renders at '/' when unauthenticated — there is no
-        // dedicated '/login' route, so redirect home to avoid a 404.
-        if (redirectToLogin && window.location.pathname !== '/') {
-            window.location.href = '/';
-        }
     };
 
-    // Register logout globally so apiFetch can call it
-    window.__kubeezLogout = logout;
+    const logout = async () => {
+        try {
+            await fetch(`${API_URL}/api/auth/logout`, { method: 'POST', credentials: 'include' });
+        } catch (_) { /* ignore network errors on logout */ }
+        setNotice('');
+        forget();
+        // the public page, freshly loaded
+        if (window.location.pathname !== '/') window.location.href = '/';
+    };
+
+    // The session ended by itself (time, password change, access taken away). The address stays:
+    // signing in again continues on the same page. Answers that arrive later change nothing.
+    window.__kubeezSessionEnded = () => {
+        if (!signedIn.current) return;
+        signedIn.current = false;
+        setNotice('Your session has ended — sign in again to continue.');
+        forget();
+    };
 
     const checkAuthStatus = async () => {
+        let stored = null;
+        try { stored = JSON.parse(localStorage.getItem('user')); } catch (_) { /* not readable: none */ }
+        // back from "Continue with Google / GitHub": a session cookie, maybe no stored user yet
+        const back = new URLSearchParams(window.location.search).get('signed_in') === '1';
         try {
             const statusRes = await fetch(`${API_URL}/api/auth/status`);
-            if (statusRes.ok) {
-                const statusData = await statusRes.json();
-                setIsSetupRequired(statusData.setupRequired);
-            }
-
-            // Try to restore user from localStorage, then verify with /api/auth/me
-            const storedUser = localStorage.getItem('user');
-            // back from "Continue with Google / GitHub": a session cookie, no stored user yet
-            if (!storedUser && new URLSearchParams(window.location.search).get('signed_in') === '1') {
-                const meRes = await apiFetch(`${API_URL}/api/auth/me`).catch(() => null);
-                if (meRes?.ok) {
+            if (statusRes.ok) setIsSetupRequired(!!(await statusRes.json()).setupRequired);
+            if (stored || back) {
+                const meRes = await fetch(`${API_URL}/api/auth/me`, { credentials: 'include' });
+                if (meRes.ok) {
                     const me = await meRes.json();
                     const info = { id: me.id, username: me.username, role: me.role, orgId: me.orgId };
                     localStorage.setItem('user', JSON.stringify(info));
                     setUser({ ...info, ...me });
                     setIsAuthenticated(true);
-                }
-                window.history.replaceState(null, '', window.location.pathname);
-            }
-            if (storedUser) {
-                try {
-                    const parsed = JSON.parse(storedUser);
-                    // Verify the cookie is still valid via /api/auth/me
-                    const meRes = await apiFetch(`${API_URL}/api/auth/me`);
-                    if (meRes.ok) {
-                        const meData = await meRes.json();
-                        setUser({ ...parsed, ...meData });
-                        setIsAuthenticated(true);
-                    } else {
-                        // Cookie expired or invalid — clear local state
-                        localStorage.removeItem('user');
-                    }
-                } catch (_) {
+                } else if (meRes.status === 401) {
                     localStorage.removeItem('user');
-                }
+                    if (stored) setNotice('Your session has ended — sign in again to continue.');
+                } else throw new Error(`HTTP ${meRes.status}`);   // restarting, too many requests: still signed in
+                if (back) window.history.replaceState(null, '', window.location.pathname);
             }
+            setServerDown(false);
         } catch (e) {
             console.error('Auth check failed', e);
+            setServerDown(!!(stored || back));
         } finally {
             setIsLoading(false);
         }
     };
+    // the server was not there: ask again until it is
+    useEffect(() => {
+        if (!serverDown) return;
+        const t = setInterval(checkAuthStatus, 5000);
+        return () => clearInterval(t);
+    }, [serverDown]);
+    useEffect(() => { if (isAuthenticated) setNotice(''); }, [isAuthenticated]);
 
     const login = async (username, password) => {
         const res = await fetch(`${API_URL}/api/auth/login`, {
@@ -275,7 +276,7 @@ export const AuthProvider = ({ children }) => {
     };
 
     return (
-        <AuthContext.Provider value={{ user, isAuthenticated, isLoading, isSetupRequired, login, register, setup, logout, forgotPassword, verifyResetCode, resetPassword, access, refreshAccess, verifyEmail, resendVerification }}>
+        <AuthContext.Provider value={{ user, isAuthenticated, isLoading, isSetupRequired, login, register, setup, logout, forgotPassword, verifyResetCode, resetPassword, access, refreshAccess, verifyEmail, resendVerification, serverDown, retry: checkAuthStatus, notice }}>
             {children}
         </AuthContext.Provider>
     );

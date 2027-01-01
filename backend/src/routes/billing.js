@@ -8,6 +8,7 @@ import { isPaidPlan, PLAN_CAPABILITIES } from '../config/planFeatures.js'
 import { PLAN_LIMITS, TRIAL_DAYS } from '../services/plans.js'
 import { licenseService } from '../services/licenseService.js'
 import { checkoutOptions } from '../services/cashfree.js'
+import { totalNodes } from '../utils/clusterNodes.js'
 
 const router = express.Router()
 
@@ -38,12 +39,13 @@ router.get('/plan', requireAuth, async (req, res) => {
         const plan = authService.getOrgPlan(orgId)
         const paid = req.user.role === 'superadmin' || isPaidPlan(plan)
         const clusters = (await clusterStore.getClusters().catch(() => [])).filter(c => canAccessResource({ id: req.user.id, orgId }, c))
-        const nodes = clusters.reduce((n, c) => n + (c.masterNodes?.length || 0) + (c.workerNodes?.length || 0), 0)
+        const nodes = totalNodes(clusters)
         const seats = authService.seatLimit(orgId)
         // self-hosted: clusters and nodes are the server's license (licenseService)
         const lic = licenseService.getMode() === 'saas' ? null : await licenseService.getLicenseState()
         res.json({
-            plan, trial: sub.trial || null, superadmin: req.user.role === 'superadmin',
+            // only a workspace admin can buy or cancel (routes/cashfree.js)
+            plan, trial: sub.trial || null, canBuy: ['admin', 'superadmin'].includes(req.user.role), superadmin: req.user.role === 'superadmin',
             limits: { clusters: lic ? lic.maxClusters : sub.maxClusters, nodes: lic ? lic.maxNodes : sub.maxNodes, members: seats ?? null },
             usage: { clusters: clusters.length, nodes, members: orgId ? authService.getUsersByOrgId(orgId).length : 1 },
             features: features.view(orgId, req.user.role).filter(f => f.available).map(({ key, label, group, description, plan: needs, on, included }) => ({ key, label, group, description, plan: needs, on, included })),
