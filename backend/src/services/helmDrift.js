@@ -106,10 +106,13 @@ const seen = new Map()   // "clusterId|ns/release" → driftKey
 export async function alertCluster(cluster, deps) {
     if (!deps.usable(cluster.orgId)) return { skip: 'feature' }
     const releases = await deps.list(cluster)
-    const results = await deps.check(cluster, releases.map(r => ({ namespace: r.namespace, name: r.name })))
+    const all = releases.map(r => ({ namespace: r.namespace, name: r.name }))
+    const results = []
+    for (let i = 0; i < all.length; i += MAX_RELEASES) results.push(...await deps.check(cluster, all.slice(i, i + MAX_RELEASES)))
     const fresh = []
     for (const d of results) {
         const k = `${cluster.id}|${d.namespace}/${d.release}`
+        if (d.error) continue   // not checked this time: neither drifted nor restored
         if (!d.drifted) { seen.delete(k); continue }
         const fp = driftKey(d)
         if (seen.get(k) === fp) continue

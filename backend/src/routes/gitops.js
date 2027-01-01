@@ -7,7 +7,7 @@ import { clusterStore } from '../services/clusterStore.js'
 import { requireApproval } from '../services/approvals.js'
 import { capabilities } from '../services/clusterAccess.js'
 import { readGitops, summarize, visibleTo, cleanSyncRequest, runSync, cleanCreateApp, createArgoApp, deleteArgoApp, createFluxApp, deleteFluxApp, SYSTEM_NS } from '../services/gitops.js'
-import { checkFreeze } from '../services/deliveryStore.js'
+import { checkFreeze, deliveryStore } from '../services/deliveryStore.js'
 import { detectPaths } from '../services/gitopsPaths.js'
 
 // GitOps view (mounted at /api/clusters):
@@ -41,11 +41,13 @@ router.get('/:id/gitops', requirePermission('gitops:view'), async (req, res) => 
         const apps = r.apps.filter(a => visibleTo(a, match))
         const write = capabilities(cluster).gitopsSync
         const mayAct = canOn(req.user, 'gitops:sync', cluster) && write?.ok !== false
+        const freeze = deliveryStore.activeFreeze(cluster.orgId, cluster.id)
         // the tools a new app can be made with (Argo CD, Flux) — when installed and the member may create
         const createTools = write?.ok !== false && canOn(req.user, 'gitops:create', cluster) && features.isOn(req.user.orgId, 'gitopsCreate') ? ['argocd', 'flux'].filter(t => r.tools[t].state === 'ok') : []
         res.json({
-            ...r, apps: apps.map(a => ({ ...a, canSync: mayAct && (!a.destination.external || isAdmin(req.user)), canDelete: !!a.managed && write?.ok !== false && canOn(req.user, 'gitops:delete', cluster) })),
+            ...r, apps: apps.map(a => ({ ...a, canSync: mayAct && !a.deleting && (!a.destination.external || isAdmin(req.user)), canDelete: !!a.managed && write?.ok !== false && canOn(req.user, 'gitops:delete', cluster) })),
             canCreate: createTools.length > 0, createTools,
+            freeze: freeze || null,
             summary: summarize(apps), hidden: r.apps.length - apps.length,
             canSync: mayAct, readOnlyReason: write?.ok === false ? write.why : null
         })
@@ -53,7 +55,7 @@ router.get('/:id/gitops', requirePermission('gitops:view'), async (req, res) => 
 })
 
 // a bad request is 400 before a second person is asked to approve it
-const validSync = (req, res, next) => { try { req.body = cleanSyncRequest(req.body); next() } catch (e) { fail(res, e) } }
+const validSync = (req, res, next) => { try { const why = req.body?.overrideFreeze; req.body = { ...cleanSyncRequest(req.body), ...(why ? { overrideFreeze: String(why).slice(0, 300) } : {}) }; next() } catch (e) { fail(res, e) } }
 
 router.post('/:id/gitops/sync', requirePermission('gitops:sync'), validSync, requireApproval('gitops:sync'), async (req, res) => {
     const cluster = await visibleCluster(req, res)
@@ -67,7 +69,8 @@ router.post('/:id/gitops/sync', requirePermission('gitops:sync'), validSync, req
         const app = r.apps.find(a => a.kind === kind && a.namespace === namespace && a.name === name)
         if (!app || !visibleTo(app, matcherFor(req.user, cluster))) return res.status(404).json({ error: `${kind} ${namespace}/${name} not found on this cluster` })
         if (app.destination.external && !isAdmin(req.user)) return res.status(403).json({ error: `${name} deploys to another cluster (${app.destination.server}) — only an admin may sync it from here.` })
-        const override = checkFreeze(req.user, cluster, req.body)
+        // Argo CD's refresh only compares with Git again: a freeze does not stop it
+        const override = app.tool === 'argocd' && action === 'refresh' ? null : checkFreeze(req.user, cluster, req.body)
         req.auditDetail = `${action} ${app.tool} ${kind} ${namespace}/${name}${override ? ` — ${override}` : ''}`
         const out = await withTimeout(runSync(cluster, app, action, { by: req.user.username }), 70e3, 'The cluster did not answer in time')
         res.json({ success: true, ...out })

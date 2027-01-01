@@ -3,8 +3,10 @@ import { Link } from 'react-router-dom'
 import { apiFetch } from '../context/AuthContext'
 import {
     Bell, Send, MessageCircle, Mail, Webhook, Hash, Users, Plus, Trash2, Loader2, CheckCircle2,
-    XCircle, X, Moon, Clock, History, Pencil, AlertTriangle, Power, Lock, Sparkles, Siren
+    X, Moon, RefreshCw, Clock, History, Pencil, AlertTriangle, Power, Lock, Sparkles, Siren
 } from 'lucide-react'
+import LoadError from './ui/LoadError'
+import Dialog, { useAsk } from './ui/Dialog'
 
 // Alert channels + rules for the workspace (the Alerts page)
 
@@ -104,6 +106,8 @@ const zones = (current) => {
 const nowIn = (tz) => { try { return new Intl.DateTimeFormat(undefined, { timeZone: tz, hour: '2-digit', minute: '2-digit' }).format(new Date()) } catch { return '—' } }
 
 export default function AlertsPanel() {
+    const [ask, question] = useAsk()
+    const [loading, setLoading] = useState(false)
     const [data, setData] = useState(null)
     // server-setup tips are for whoever runs the server (self-hosted), not hosted customers
     const [selfHosted, setSelfHosted] = useState(false)
@@ -116,12 +120,13 @@ export default function AlertsPanel() {
     const [rulesMsg, setRulesMsg] = useState(null)   // { ok, msg } next to "Save rules"
 
     const load = async () => {
+        setLoading(true)
         try {
             const r = await apiFetch('/api/notifications')
             const j = await r.json().catch(() => ({}))
             if (!r.ok) throw new Error(j.error || 'Could not load alerts')
-            setData(j); setRules(r => (r && JSON.stringify(r) !== JSON.stringify(data?.rules)) ? r : j.rules)
-        } catch (e) { setError(e.message) }
+            setError(null); setData(j); setRules(r => (r && JSON.stringify(r) !== JSON.stringify(data?.rules)) ? r : j.rules)
+        } catch (e) { setError(e.message) } finally { setLoading(false) }
     }
     useEffect(() => { load() }, [])
     // editing again after a save hides the old "Saved" note
@@ -152,6 +157,12 @@ export default function AlertsPanel() {
         } catch (e) { setRulesMsg({ ok: false, msg: e.message }) } finally { setBusy(null) }
     }
 
+    const remove = async (c) => {
+        const only = data.rules?.escalation?.enabled && data.rules.escalation.channelIds?.length === 1 && data.rules.escalation.channelIds[0] === c.id
+        const also = [only && 'It is the only channel for escalated alerts: escalation is switched off.', c.chatDeploys > 0 && 'People can no longer deploy from this chat.'].filter(Boolean)
+        if (await ask({ title: `Delete ${c.name}?`, text: ['Alerts no longer go there. To stop them for a while, pause it instead.', ...also].join('\n'), confirm: 'Delete channel', danger: true })) call(`del-${c.id}`, 'DELETE', `/api/notifications/channels/${c.id}`, null, `${c.name} deleted.`)
+    }
+
     const saveForm = async () => {
         const body = { type: form.type, name: form.name, config: form.config, enabled: form.enabled, ...(data.plan?.rules !== false ? { routing: form.routing } : {}) }
         const done = form.id
@@ -160,7 +171,7 @@ export default function AlertsPanel() {
         if (done) setForm(null)
     }
 
-    if (error) return <div className="glass rounded-2xl border border-white/8 p-6 text-sm text-red-300">{error}</div>
+    if (error && !data) return <LoadError what="Could not load the alert channels" error={error} onRetry={load} busy={loading} />
     if (!data) return <div className="py-16 flex justify-center"><Loader2 className="w-6 h-6 animate-spin text-blue-400" /></div>
 
     const rulesDirty = !!rules && JSON.stringify(rules) !== JSON.stringify(data.rules)
@@ -168,6 +179,7 @@ export default function AlertsPanel() {
     const usable = data.channels.filter(c => !c.locked).length
     const full = plan.maxChannels != null && usable >= plan.maxChannels
     const clusterName = (id) => data.clusters?.find(c => c.id === id)?.name || 'removed cluster'
+    const failure = (f) => `${data.channels.find(c => c.id === f.id)?.name || 'deleted channel'}: ${f.error}`
     const esc = rules?.escalation || { enabled: false, afterMinutes: 15, channelIds: [] }
     const setEsc = (p) => setRules(r => ({ ...r, escalation: { ...esc, ...p } }))
     const chip = (on, tone = 'sky') => `px-2.5 py-1 rounded-lg border text-[11px] font-bold ${on ? (tone === 'red' ? 'border-red-400/50 bg-red-500/10 text-white' : 'border-sky-500/50 bg-sky-500/10 text-white') : 'border-white/10 text-slate-400 hover:bg-white/5'}`
@@ -179,6 +191,8 @@ export default function AlertsPanel() {
 
     return (
         <div className="space-y-6">
+            {question}
+            {error && <LoadError what="Could not refresh the alerts" error={error} onRetry={load} busy={loading} />}
             {!plan.paid && (
                 <div className="relative overflow-hidden rounded-2xl border border-blue-400/20 bg-gradient-to-r from-blue-500/10 via-indigo-500/5 to-violet-500/10 p-4 flex flex-wrap items-center gap-4">
                     <Sparkles className="w-5 h-5 text-blue-300 shrink-0" />
@@ -192,15 +206,15 @@ export default function AlertsPanel() {
                 </div>
             )}
             <div className="glass rounded-2xl border border-white/8 p-6">
-                <div className="flex items-center justify-between gap-3 mb-4">
-                    <div className="flex items-center gap-3">
+                <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
+                    <div className="flex items-center gap-3 flex-1 min-w-[15rem]">
                         <div className="p-2.5 rounded-xl bg-blue-500/10 border border-blue-500/20"><Bell className="w-5 h-5 text-blue-400" /></div>
                         <div>
                             <h3 className="text-lg font-black text-white">Alert channels</h3>
                             <p className="text-xs text-slate-500">Where KubeEZ tells your team about incidents, failed backups, upgrades and offline agents</p>
                         </div>
                     </div>
-                    <div className="flex flex-wrap gap-1.5 justify-end">
+                    <div className="flex flex-wrap gap-1.5 md:justify-end">
                         {Object.entries(data.types).map(([k, t]) => {
                             const M = TYPE_META[k]
                             return (
@@ -234,13 +248,13 @@ export default function AlertsPanel() {
                         {data.channels.map(c => {
                             const M = TYPE_META[c.type] || TYPE_META.webhook
                             return (
-                                <div key={c.id} className={`rounded-xl border p-3.5 ${c.locked ? 'border-amber-400/20 bg-amber-500/[0.03]' : c.enabled ? 'border-white/10 bg-white/[0.02]' : 'border-white/5 bg-white/[0.01] opacity-60'}`}>
+                                <div key={c.id} className={`min-w-0 rounded-xl border p-3.5 ${c.locked ? 'border-amber-400/20 bg-amber-500/[0.03]' : c.enabled ? 'border-white/10 bg-white/[0.02]' : 'border-white/5 bg-white/[0.01]'}`}>
                                     {c.locked && <p className="mb-2 flex items-center gap-1.5 text-[11px] font-semibold text-amber-300"><Lock className="w-3 h-3" /> Not on the Free plan — paused. <Link to="/pricing" className="underline">Upgrade</Link> or delete it.</p>}
-                                    <div className="flex items-start justify-between gap-2">
-                                        <div className="flex items-center gap-2.5 min-w-0">
+                                    <div className="flex flex-wrap items-start justify-between gap-2">
+                                        <div className="flex items-center gap-2.5 min-w-0 flex-1 basis-40">
                                             <div className="p-2 rounded-lg bg-black/30 border border-white/5"><M.Icon className={`w-4 h-4 ${M.color}`} /></div>
                                             <div className="min-w-0">
-                                                <p className="text-sm font-bold text-white truncate">{c.name}</p>
+                                                <p className="text-sm font-bold text-white truncate">{c.name}{!c.enabled && <span className="ml-1.5 rounded bg-white/[0.07] px-1.5 py-0.5 text-[10px] font-semibold text-slate-300">paused</span>}</p>
                                                 <p className="text-[11px] text-slate-500 truncate">{data.types[c.type]?.label} · {Object.values(c.config).filter(Boolean).slice(0, 2).join(' · ')}</p>
                                             </div>
                                         </div>
@@ -250,11 +264,11 @@ export default function AlertsPanel() {
                                                 {busy === `test-${c.id}` ? <Loader2 className="w-3 h-3 animate-spin" /> : <Send className="w-3 h-3" />} Test
                                             </button>
                                             <button onClick={() => setForm({ id: c.id, type: c.type, name: c.name, config: Object.fromEntries(Object.entries(c.config).map(([k, v]) => [k, data.types[c.type].secret.includes(k) ? '' : v])), enabled: c.enabled, routing: c.routing || { clusters: [], minSeverity: 'info' } })}
-                                                aria-label="Edit" className="p-1.5 rounded-lg border border-white/10 text-slate-300 hover:bg-white/5"><Pencil className="w-3 h-3" /></button>
-                                            <button onClick={() => call(`tog-${c.id}`, 'PUT', `/api/notifications/channels/${c.id}`, { enabled: !c.enabled })}
-                                                aria-label={c.enabled ? 'Pause' : 'Resume'} className="p-1.5 rounded-lg border border-white/10 text-slate-300 hover:bg-white/5"><Power className="w-3 h-3" /></button>
-                                            <button onClick={() => { if (window.confirm(`Delete ${c.name}?`)) call(`del-${c.id}`, 'DELETE', `/api/notifications/channels/${c.id}`) }}
-                                                aria-label="Delete" className="p-1.5 rounded-lg border border-white/10 text-slate-400 hover:text-red-300 hover:bg-red-500/10"><Trash2 className="w-3 h-3" /></button>
+                                                aria-label={`Edit ${c.name}`} title="Edit" className="p-1.5 rounded-lg border border-white/10 text-slate-300 hover:bg-white/5"><Pencil className="w-3 h-3" /></button>
+                                            <button onClick={() => call(`tog-${c.id}`, 'PUT', `/api/notifications/channels/${c.id}`, { enabled: !c.enabled }, c.enabled ? `${c.name} is paused.` : `${c.name} is on again.`)} disabled={busy === `tog-${c.id}` || c.locked}
+                                                aria-label={`${c.enabled ? 'Pause' : 'Resume'} ${c.name}`} title={c.enabled ? 'Pause' : 'Resume'} className="p-1.5 rounded-lg border border-white/10 text-slate-300 hover:bg-white/5"><Power className="w-3 h-3" /></button>
+                                            <button onClick={() => remove(c)} disabled={busy === `del-${c.id}`}
+                                                aria-label={`Delete ${c.name}`} className="p-1.5 rounded-lg border border-white/10 text-slate-400 hover:text-red-300 hover:bg-red-500/10"><Trash2 className="w-3 h-3" /></button>
                                         </div>
                                     </div>
                                     {plan.rules && c.routing && (c.routing.clusters.length > 0 || c.routing.minSeverity !== 'info') && (
@@ -264,7 +278,7 @@ export default function AlertsPanel() {
                                         </div>
                                     )}
                                     {c.lastResult && (
-                                        <p className={`mt-2 text-[10px] ${c.lastResult.ok ? 'text-emerald-300' : 'text-red-300'}`}>
+                                        <p className={`mt-2 text-[11px] break-words ${c.lastResult.ok ? 'text-emerald-300' : 'text-red-300'}`}>
                                             {c.lastResult.ok ? '✓ Last delivery worked' : `✗ Last delivery failed: ${c.lastResult.error}`} · {fmt(c.lastResult.at)}
                                         </p>
                                     )}
@@ -357,34 +371,41 @@ export default function AlertsPanel() {
 
             {/* History */}
             <div className="glass rounded-2xl border border-white/8 p-6">
-                <h3 className="flex items-center gap-2 text-lg font-black text-white mb-3"><History className="w-5 h-5 text-slate-400" /> Recent alerts</h3>
+                <div className="flex items-center justify-between gap-3 mb-3">
+                    <h3 className="flex items-center gap-2 text-lg font-black text-white"><History className="w-5 h-5 text-slate-400" /> Recent alerts</h3>
+                    <button type="button" onClick={load} disabled={loading} aria-label="Refresh" className="kz-btn-ghost !py-1.5 !px-2"><RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} /></button>
+                </div>
                 {!data.history.length ? <p className="text-xs text-slate-500">Nothing sent yet.</p> : (
-                    <div className="space-y-1.5 max-h-80 overflow-y-auto">
+                    <ul className="space-y-1.5 max-h-96 overflow-y-auto">
                         {data.history.map((h, i) => (
-                            <div key={i} className="flex items-center justify-between gap-3 rounded-lg bg-white/[0.02] border border-white/5 px-3 py-2 text-[11px]">
-                                <span className="min-w-0 truncate"><span className={SEV[h.severity] || 'text-slate-300'}>●</span> <span className="text-white">{h.title}</span>{h.clusterName ? <span className="text-slate-500"> · {h.clusterName}</span> : null}</span>
-                                <span className={`shrink-0 ${h.failures?.length ? 'text-red-300' : 'text-slate-500'}`}>{h.outcome} · {fmt(h.at)}</span>
-                            </div>
+                            <li key={i} className="rounded-lg bg-white/[0.02] border border-white/5 px-3 py-2 text-[11px]">
+                                <div className="flex flex-wrap items-baseline justify-between gap-x-3">
+                                    <span className="min-w-0 break-words"><span aria-hidden="true" className={SEV[h.severity] || 'text-slate-300'}>●</span> <span className="text-white">{h.title}</span>{h.clusterName ? <span className="text-slate-500"> · {h.clusterName}</span> : null}</span>
+                                    <span className={h.failures?.length ? 'text-red-300' : 'text-slate-500'}>{h.outcome} · {fmt(h.at)}</span>
+                                </div>
+                                {h.failures?.map((f, j) => <p key={j} className="mt-0.5 text-red-300 break-words">{failure(f)}</p>)}
+                            </li>
                         ))}
-                    </div>
+                    </ul>
                 )}
             </div>
 
             {/* Add / edit dialog */}
             {form && (
-                <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm">
-                    <div className="glass border border-white/10 rounded-3xl max-w-lg w-full p-6 relative max-h-[90vh] overflow-y-auto">
-                        <button onClick={() => setForm(null)} aria-label="Close" className="absolute top-5 right-5 text-slate-400 hover:text-white"><X className="w-5 h-5" /></button>
-                        {(() => { const M = TYPE_META[form.type]; return <h2 className="flex items-center gap-2 text-lg font-black text-white mb-1"><M.Icon className={`w-5 h-5 ${M.color}`} /> {form.id ? 'Edit' : 'Add'} {data.types[form.type].label}</h2> })()}
+                <Dialog title={`${form.id ? 'Edit' : 'Add'} ${data.types[form.type].label}`} icon={TYPE_META[form.type].Icon} busy={busy === 'save'} keepOpen={() => form.dirty} onClose={() => setForm(null)} footer={<>
+                    <button type="button" onClick={() => setForm(null)} disabled={busy === 'save'} className="kz-btn-ghost !py-2 !text-xs">Cancel</button>
+                    <button type="submit" form="ch-form" disabled={busy === 'save'} className="kz-btn-primary !py-2 !text-xs">{busy === 'save' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <CheckCircle2 className="w-3.5 h-3.5" />} Save</button>
+                </>}>
+                    <form id="ch-form" onSubmit={e => { e.preventDefault(); saveForm() }} onInput={() => !form.dirty && setForm(f => ({ ...f, dirty: true }))}>
                         <p className="text-[11px] text-slate-400 mb-4 leading-relaxed">{TYPE_META[form.type].help}</p>
                         {form.type === 'email' && !data.emailConfigured && <p className="mb-3 text-[11px] text-amber-300">The server has no SMTP settings yet — email alerts will fail until SMTP_HOST / SMTP_USER / SMTP_PASS are set.</p>}
-                        <label className="block text-[10px] font-black uppercase tracking-wider text-slate-500 mb-1" htmlFor="ch-name">Name</label>
+                        <label className="kz-label" htmlFor="ch-name">Name</label>
                         <input id="ch-name" className={`${input} mb-3`} value={form.name} onChange={e => setForm(f => ({ ...f, name: e.target.value }))} />
                         {(form.type === 'telegram' ? ['botToken', 'chatId'] : data.types[form.type].fields).map(k => {
                             const secret = data.types[form.type].secret.includes(k)
                             return (
                                 <div key={k} className="mb-3">
-                                    <label className="block text-[10px] font-black uppercase tracking-wider text-slate-500 mb-1" htmlFor={`ch-${k}`}>{FIELD_LABEL[k] || k}</label>
+                                    <label className="kz-label" htmlFor={`ch-${k}`}>{FIELD_LABEL[k] || k}</label>
                                     <input id={`ch-${k}`} type={secret ? 'password' : 'text'} autoComplete="off" className={input}
                                         placeholder={secret && form.id ? 'unchanged' : (FIELD_HINT[k]?.[form.type] || '')}
                                         value={form.config[k] || ''} onChange={e => setForm(f => ({ ...f, config: { ...f.config, [k]: e.target.value } }))} />
@@ -414,15 +435,9 @@ export default function AlertsPanel() {
                                 </>)
                             })()}
                         </div>
-                        {notice && !notice.ok && <p className="mb-3 text-xs text-red-300 flex items-start gap-1.5"><XCircle className="w-3.5 h-3.5 mt-0.5 shrink-0" />{notice.msg}</p>}
-                        <div className="flex justify-end gap-2 mt-2">
-                            <button onClick={() => setForm(null)} className="px-4 py-2.5 rounded-xl border border-white/10 text-slate-300 text-xs font-bold">Cancel</button>
-                            <button onClick={saveForm} disabled={busy === 'save'} className="flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-black disabled:opacity-50">
-                                {busy === 'save' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <CheckCircle2 className="w-3.5 h-3.5" />} Save
-                            </button>
-                        </div>
-                    </div>
-                </div>
+                        {notice && !notice.ok && <p role="alert" className="mb-1 text-xs text-red-300 flex items-start gap-1.5"><AlertTriangle className="w-3.5 h-3.5 mt-0.5 shrink-0" />{notice.msg}</p>}
+                    </form>
+                </Dialog>
             )}
         </div>
     )

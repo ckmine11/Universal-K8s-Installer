@@ -22,6 +22,10 @@
 # etcdutl in /usr/local/bin are not found. Fix the PATH up front.
 export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:$PATH
 
+# The connection can drop while this runs. Writing to a closed connection would
+# then kill the script (SIGPIPE) with the control plane stopped — go on instead.
+trap '' PIPE HUP
+
 BK_DIR="/var/lib/etcd-backup"
 mkdir -p "$BK_DIR" 2>/dev/null || true
 LOG_FILE="$BK_DIR/last-restore.log"
@@ -30,10 +34,10 @@ TOOL_LOG="$BK_DIR/last-restore-etcdutl.log"   # etcdutl's verbose output (kept o
 : > "$TOOL_LOG" 2>/dev/null || true
 # Log to stdout AND a file — the control-plane restart can drop the SSH stream,
 # and the backend reads this file back to show the full log + result.
-log()  { echo "[etcd-restore] $1" | tee -a "$LOG_FILE"; }
-fail() { echo "[etcd-restore] ❌ $1" | tee -a "$LOG_FILE"; echo "[etcd-restore] RESULT=FAILED" >> "$LOG_FILE"; exit 1; }
+log()  { echo "[etcd-restore] $1" >> "$LOG_FILE"; echo "[etcd-restore] $1" 2>/dev/null; }
+fail() { log "❌ $1"; echo "[etcd-restore] RESULT=FAILED" >> "$LOG_FILE"; exit 1; }
 # Progress marker for the UI (step key), also kept in the log file
-step() { echo "[etcd-restore] STEP=$1" >> "$LOG_FILE"; echo "KUBEEZ_PROGRESS|$2|$3"; }
+step() { echo "[etcd-restore] STEP=$1" >> "$LOG_FILE"; echo "KUBEEZ_PROGRESS|$2|$3" 2>/dev/null; }
 
 SNAP_NAME="${1:-}"
 # --no-safety: KubeEZ already took the safety snapshot (HA: before the other

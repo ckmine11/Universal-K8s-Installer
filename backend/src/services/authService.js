@@ -94,10 +94,13 @@ class AuthService {
         } catch (error) {
             console.error('Error loading users:', error);
             this.users = [];
+            // not "a new server": nobody may run the first setup over the real accounts, and nothing is written over the file
+            this._unreadable = true;
         }
     }
 
     saveUsers() {
+        if (this._unreadable) throw Object.assign(new Error('The server\'s account file (users.json) cannot be read. Nothing was changed — restore it from a server backup and restart KubeEZ.'), { status: 500, code: 'STORE_UNREADABLE' });
         writeFileAtomicSync(USERS_FILE, JSON.stringify(this.users, null, 2));
     }
 
@@ -105,6 +108,7 @@ class AuthService {
         if (process.env.KUBEEZ_MODE === 'saas') {
             return false;
         }
+        if (this._unreadable) return false;
         return this.users.length === 0;
     }
 
@@ -318,6 +322,7 @@ class AuthService {
     }
 
     async login(username, password) {
+        if (this._unreadable) throw Object.assign(new Error('The server\'s account file cannot be read — nobody can sign in until the administrator restores it (see the server log).'), { code: 'STORE_UNREADABLE' });
         const name = String(username || '').trim()
         const user = this.findByLogin(name);
         // one counter per account, whether the username or the email was typed
@@ -365,6 +370,7 @@ class AuthService {
     // (a leaked password or an admin reset logs everyone else out).
     async setPassword(user, plain) {
         user.password = await bcrypt.hash(plain, 10);
+        delete user.passwordSet;    // (false: an account that only signed in with Google / GitHub / SSO)
         delete user.weakPassword;   // set through the policy (passwordProblem) — no longer weak
         user.passwordChangedAt = Math.floor(Date.now() / 1000);
         user.passwordVersion = (user.passwordVersion || 0) + 1;   // every older session ends, even one from the same second
@@ -403,15 +409,12 @@ class AuthService {
 
     // Strip password hash + reset state before anything leaves the service
     toSafeUser(u) {
-        const { password, resetToken, resetTokenExpiry, resetAttempts, verifyCode, verifyCodeExpiry, verifyAttempts, ...safeUser } = u;
+        const { password, resetToken, resetTokenExpiry, resetAttempts, resetTicket, resetTicketExpiry, verifyCode, verifyCodeExpiry, verifyAttempts, ...safeUser } = u;
         return safeUser;
     }
 
     getAllUsers() {
-        return this.users.map(u => {
-            const { password, resetToken, resetTokenExpiry, verifyCode, verifyCodeExpiry, verifyAttempts, ...safeUser } = u;
-            return safeUser;
-        });
+        return this.users.map(u => this.toSafeUser(u));
     }
 
     updateUserStatus(id, isSuspended) {
@@ -480,10 +483,20 @@ class AuthService {
     }
 
     getUsersByOrgId(orgId) {
-        return this.users.filter(u => u.orgId === orgId).map(u => {
-            const { password, resetToken, resetTokenExpiry, ...safeUser } = u;
-            return safeUser;
-        });
+        return this.users.filter(u => u.orgId === orgId).map(u => this.toSafeUser(u));
+    }
+
+    /** Cluster rules of clusters that were deleted (isGone(clusterId) → true) → how many */
+    purgeClusterRules(isGone) {
+        let n = 0;
+        for (const u of this.users) {
+            if (!Array.isArray(u.clusterAccess)) continue;
+            const kept = u.clusterAccess.filter(r => !(r.type === 'cluster' && isGone(r.clusterId)));
+            n += u.clusterAccess.length - kept.length;
+            if (kept.length) u.clusterAccess = kept; else delete u.clusterAccess;
+        }
+        if (n) this.saveUsers();
+        return n;
     }
 
     updateUserSubscription(id, plan, maxClusters, maxNodes, maxMembers, billing) {

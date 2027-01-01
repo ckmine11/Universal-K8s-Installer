@@ -386,7 +386,7 @@ class Notifier {
             }
             if (ev.severity !== 'critical' && inQuietHours(rules.quietHours, now)) {
                 // held, not lost: one summary goes out when quiet hours end
-                notificationStore.hold(orgId, pick(ev))
+                notificationStore.hold(orgId, { ...pick(ev), clusterId: ev.clusterId || null })
                 notificationStore.record(orgId, { ...pick(ev), outcome: 'held — quiet hours (sent in the summary afterwards)' })
                 this._startDigest()
                 return { sent: 0, reason: 'quiet hours' }
@@ -448,7 +448,7 @@ class Notifier {
     /** Started with the server: escalations and quiet-hours summaries survive restarts. */
     start() {
         this._startDigest()
-        if (notificationStore.escalations().length) this.flushEscalations().catch(() => { })
+        this.flushEscalations().catch(e => console.error(`[Alerts] ${e.message}`))
     }
 
     // Is a waiting escalation still needed? (acknowledged, muted, closed or back → no)
@@ -499,16 +499,20 @@ class Notifier {
             if (!held.length) continue
             const all = notificationStore.channels(orgId)
             const locked = lockedChannelIds(all, plan)
+            // each channel: what it would have received (its clusters and severity) — nothing else
             const channels = all.filter(c => c.enabled !== false && !locked.has(c.id))
-            const lines = held.slice(-15).map(h => `• ${h.title}${h.clusterName ? ` (${h.clusterName})` : ''}`)
-            if (held.length > 15) lines.unshift(`… and ${held.length - 15} earlier`)
-            const ev = { type: 'digest', severity: 'info', title: `${held.length} alert${held.length > 1 ? 's' : ''} held during quiet hours`, text: lines.join('\n'), link: '/incidents' }
+                .map(ch => ({ ch, held: plan.rules ? held.filter(h => routes(ch, h)) : held })).filter(x => x.held.length)
+            const digest = (list) => {
+                const lines = list.slice(-15).map(h => `• ${h.title}${h.clusterName ? ` (${h.clusterName})` : ''}`)
+                if (list.length > 15) lines.unshift(`… and ${list.length - 15} earlier`)
+                return { type: 'digest', severity: 'info', title: `${list.length} alert${list.length > 1 ? 's' : ''} held during quiet hours`, text: lines.join('\n'), link: '/incidents' }
+            }
             const results = {}
-            await Promise.all(channels.map(async ch => {
-                try { await deliverWithin(plan, orgId, ch, ev); results[ch.id] = { ok: true } } catch (e) { results[ch.id] = { ok: false, error: String(e.message).slice(0, 300) } }
+            await Promise.all(channels.map(async ({ ch, held: list }) => {
+                try { await deliverWithin(plan, orgId, ch, digest(list)); results[ch.id] = { ok: true } } catch (e) { results[ch.id] = { ok: false, error: String(e.message).slice(0, 300) } }
             }))
             const ok = Object.values(results).filter(r => r.ok).length
-            notificationStore.record(orgId, { ...pick(ev), outcome: `quiet-hours summary: ${ok}/${channels.length} delivered` }, results)
+            notificationStore.record(orgId, { ...pick(digest(held)), outcome: channels.length ? `quiet-hours summary: ${ok}/${channels.length} delivered` : 'quiet-hours summary: no channel is set to receive these' }, results)
             sent += ok
         }
         return sent

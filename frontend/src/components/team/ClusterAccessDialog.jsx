@@ -1,4 +1,4 @@
-import { useState, useMemo } from 'react'
+import { useState, useMemo, useRef } from 'react'
 import { createPortal } from 'react-dom'
 import { X, Loader2, Plus, Trash2, Server, Tag, Layers, ArrowRight, EyeOff, Boxes } from 'lucide-react'
 import { apiFetch } from '../../context/AuthContext'
@@ -12,8 +12,11 @@ const OK = /^[a-z0-9]([a-z0-9._-]*[a-z0-9])?$/i
 
 export default function ClusterAccessDialog({ member, roleOptions, clusters, onClose, onSaved }) {
     const { toast } = useToast()
-    const backdrop = useBackdropClose(onClose)
-    const [rules, setRules] = useState(() => (member.clusterAccess || []).map((r, i) => ({ ...r, _k: i, nsText: (r.namespaces || []).join(', ') })))
+    // rules of clusters that are gone do nothing any more: left out, and dropped with the next save
+    const [stale] = useState(() => (member.clusterAccess || []).filter(r => r.type === 'cluster' && !clusters.some(c => c.id === r.clusterId)).length)
+    const [rules, setRules] = useState(() => (member.clusterAccess || []).filter(r => r.type !== 'cluster' || clusters.some(c => c.id === r.clusterId)).map((r, i) => ({ ...r, _k: i, nsText: (r.namespaces || []).join(', ') })))
+    const start = useRef(JSON.stringify(rules))
+    const backdrop = useBackdropClose(onClose, { keepOpen: () => JSON.stringify(rules) !== start.current })
     const [busy, setBusy] = useState(false)
     const [error, setError] = useState('')
     const nameOf = (key) => key === 'none' ? 'No access' : roleOptions.find(r => r.key === key)?.name || key
@@ -41,6 +44,9 @@ export default function ClusterAccessDialog({ member, roleOptions, clusters, onC
     const save = async () => {
         setError('')
         for (const r of rules) if (r.type === 'label' && (!OK.test(r.key) || !OK.test(r.value))) return setError(`Label rule "${r.key}=${r.value}": letters, numbers, ".", "_" and "-" only`)
+        // "only these namespaces" with none written would mean every namespace
+        const empty = rules.find(r => r.role !== 'none' && r.nsMode === 'some' && !r.nsText?.split(',').some(x => x.trim()))
+        if (empty) return setError('Write the namespaces, or pick “All namespaces” — an empty list would open every namespace.')
         setBusy(true)
         try {
             const nsOf = (r) => r.role !== 'none' && r.nsText?.trim() ? { namespaces: r.nsText.split(',').map(x => x.trim()).filter(Boolean) } : {}
@@ -56,7 +62,7 @@ export default function ClusterAccessDialog({ member, roleOptions, clusters, onC
     const select = 'bg-black/40 border border-white/10 rounded-xl px-3 py-2 text-sm text-white'
     return createPortal(
         <div className="fixed inset-0 z-[70] flex items-center justify-center bg-black/70 backdrop-blur-sm p-4" {...backdrop}>
-            <div onClick={e => e.stopPropagation()} className="kz-card w-full max-w-3xl max-h-[92vh] flex flex-col overflow-hidden" role="dialog" aria-label="Cluster access">
+            <div onClick={e => e.stopPropagation()} className="kz-card w-full max-w-3xl max-h-[92vh] flex flex-col overflow-hidden" role="dialog" aria-modal="true" aria-label="Cluster access">
                 <div className="flex items-center gap-3 px-7 pt-6 pb-4 border-b border-white/[0.06]">
                     <div className="p-2.5 rounded-2xl border border-white/10 bg-[#15151c]"><Layers className="w-5 h-5 text-blue-300" /></div>
                     <div className="flex-1 min-w-0">
@@ -68,6 +74,7 @@ export default function ClusterAccessDialog({ member, roleOptions, clusters, onC
 
                 <div className="overflow-y-auto px-7 py-5 space-y-5">
                     <div className="space-y-2.5">
+                        {stale > 0 && <p className="text-xs text-amber-200">{stale} rule{stale > 1 ? 's' : ''} for deleted clusters {stale > 1 ? 'are' : 'is'} removed when you save.</p>}
                         {rules.length === 0 && <p className="text-sm text-slate-500">No rules — {member.username} has <b className="text-slate-300">{member.roleName}</b> on every cluster.</p>}
                         {rules.map(r => (
                             <div key={r._k} className="flex flex-wrap items-center gap-2 rounded-2xl border border-white/[0.07] bg-black/20 p-3">

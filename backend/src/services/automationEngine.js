@@ -117,8 +117,9 @@ class AutomationEngine {
             if (ssh.api) return await this._runApiScript(ssh, scriptContent, scriptPath, args, onLog, options)
 
             // Upload script to remote node
-            remotePath = `/tmp/kubeez-${Date.now()}.sh`
-            await ssh.execCommand(`cat > ${remotePath} << 'EOFSCRIPT'\n${scriptContent}\nEOFSCRIPT`)
+            remotePath = `/tmp/kubeez-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.sh`
+            const up = await ssh.execCommand(`cat > ${remotePath} << 'EOFSCRIPT'\n${scriptContent}\nEOFSCRIPT`)
+            if (up?.code) throw new Error(`Could not copy the script to the node: ${String(up.stderr || '').trim().slice(0, 200) || 'disk full?'}`)
             await ssh.execCommand(`chmod +x ${remotePath}`)
 
             onLog('info', `Script execution started: ${scriptPath.split(/[\\/]/).pop()}`)

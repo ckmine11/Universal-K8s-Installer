@@ -3,6 +3,7 @@ import path from 'path'
 import { randomBytes } from 'crypto'
 import { DATA_DIR } from '../utils/paths.js'
 import { writeFileAtomicSync } from '../utils/atomicWrite.js'
+import { readStoreSync } from '../utils/readStore.js'
 import { ASSIGNABLE_PERMISSIONS, KUBE_LEVELS } from '../config/permissions.js'
 
 // Custom roles of each workspace (orgId → roles). A member's role is either a
@@ -15,11 +16,12 @@ export const customRoleKey = (id) => `custom:${id}`
 export const customRoleId = (key) => (typeof key === 'string' && key.startsWith('custom:') ? key.slice(7) : null)
 
 class RoleStore {
-    _read() { try { return JSON.parse(fs.readFileSync(FILE, 'utf8')) } catch { return {} } }
+    _read() { return readStoreSync(FILE) }
     _write(all) { fs.mkdirSync(DATA_DIR, { recursive: true }); writeFileAtomicSync(FILE, JSON.stringify(all, null, 2)) }
 
     list(orgId) { return (this._read()[orgId || '_'] || []).slice().sort((a, b) => a.name.localeCompare(b.name)) }
-    get(orgId, id) { return this.list(orgId).find(r => r.id === id) || null }
+    // every access check asks this: when the file cannot be read the role counts as removed (read-only)
+    get(orgId, id) { try { return this.list(orgId).find(r => r.id === id) || null } catch { return null } }
 
     _clean(orgId, input, selfId) {
         const name = String(input?.name || '').trim().replace(/\s+/g, ' ')

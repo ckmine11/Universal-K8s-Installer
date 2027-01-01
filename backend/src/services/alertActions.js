@@ -70,6 +70,12 @@ function remember(token, chat) {
     seenChats.get(token).set(String(chat.id), { id: String(chat.id), name, type: chat.type, username: chat.username || null })
 }
 
+// is this the chat the channel posts to? (saved as a number, or as @channelname)
+const isChat = (channel, chat) => { const want = String(channel?.config?.chatId || ''); return !!chat && (String(chat.id) === want || (!!chat.username && `@${chat.username}`.toLowerCase() === want.toLowerCase())) }
+const chatOf = (u) => (u.callback_query?.message || u.message || u.channel_post || u.my_chat_member)?.chat
+/** One bot can serve several channels (the team's group and a lead's chat): the one this update came from. */
+export const channelFor = (channels, u) => channels.find(c => isChat(c.channel, chatOf(u))) || channels[0] || null
+
 /** One update from a workspace's bot. Exported for tests. */
 export async function handleTelegramUpdate(orgId, channel, u) {
     const token = channel.config.botToken
@@ -77,12 +83,12 @@ export async function handleTelegramUpdate(orgId, channel, u) {
     const q = u.callback_query
     // ChatOps: a question in the channel's own chat (when an admin turned it on)
     const msg = u.message || u.channel_post
-    if (!q && msg?.text && String(msg.chat?.id) === String(channel.config.chatId)) return chatopsReply(orgId, channel, msg)
+    if (!q && msg?.text && isChat(channel, msg.chat)) return chatopsReply(orgId, channel, msg)
     if (!q) return null
     const [action, incidentId] = String(q.data || '').split(':')
     const answer = (text) => tg(token, 'answerCallbackQuery', { callback_query_id: q.id, text: text.slice(0, 190), show_alert: false }).catch(() => { })
     // only the chat this channel posts to may act, only on its own workspace
-    if (String(q.message?.chat?.id) !== String(channel.config.chatId)) { await answer('Not allowed from this chat'); return { ok: false, reason: 'chat' } }
+    if (!isChat(channel, q.message?.chat)) { await answer('Not allowed from this chat'); return { ok: false, reason: 'chat' } }
     const who = q.from?.username ? `@${q.from.username}` : [q.from?.first_name, q.from?.last_name].filter(Boolean).join(' ') || 'Telegram user'
     try {
         const r = await performAction({ incidentId, orgId, action, by: `${who} (Telegram)` })
@@ -133,7 +139,7 @@ class TelegramPoller {
         const wanted = new Map()
         for (const orgId of Object.keys(all)) {
             for (const ch of notificationStore.channels(orgId)) {
-                if (ch.type === 'telegram' && ch.enabled !== false && ch.config.botToken) wanted.set(ch.config.botToken, { orgId, channelId: ch.id })
+                if (ch.type === 'telegram' && ch.enabled !== false && ch.config.botToken) wanted.set(ch.config.botToken, [...(wanted.get(ch.config.botToken) || []), { orgId, channelId: ch.id }])
             }
         }
         this.wanted = wanted
@@ -152,9 +158,9 @@ class TelegramPoller {
                     const updates = JSON.parse(r.text || '{}').result || []
                     for (const u of updates) {
                         this.offsets.set(token, u.update_id + 1)
-                        const cur = this.wanted.get(token)
-                        const channel = cur && notificationStore.channels(cur.orgId).find(c => c.id === cur.channelId)
-                        if (channel) await handleTelegramUpdate(cur.orgId, channel, u).catch(() => { })
+                        const mine = (this.wanted.get(token) || []).map(r => ({ orgId: r.orgId, channel: notificationStore.channels(r.orgId).find(c => c.id === r.channelId) })).filter(x => x.channel)
+                        const to = channelFor(mine, u)
+                        if (to) await handleTelegramUpdate(to.orgId, to.channel, u).catch(() => { })
                     }
                     // never spin: an empty answer is normally a 25 s long-poll
                     if (!updates.length && Date.now() - t0 < 1000) await new Promise(r => setTimeout(r, 1000))

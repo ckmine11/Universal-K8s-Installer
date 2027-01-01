@@ -146,7 +146,8 @@ prune() {
     # copy of the database each time. Keep the newest 2, so the disk can't fill.
     ls -1dt /var/lib/etcd-prerestore-* 2>/dev/null | tail -n +3 | xargs -r rm -rf
     ls -1dt /var/lib/etcd-failed-restore-* 2>/dev/null | tail -n +2 | xargs -r rm -rf
-    rm -rf "$BK"/.preview-* 2>/dev/null
+    # previews left behind (a running one is younger: it must not lose its folder)
+    find "$BK" -maxdepth 1 -name '.preview-*' -mmin +30 -exec rm -rf {} + 2>/dev/null
     echo "PRUNED:$pruned (older than ${RETENTION_DAYS} days)"
 }
 

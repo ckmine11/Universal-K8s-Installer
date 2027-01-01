@@ -1,6 +1,7 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import { apiFetch, useAuth } from '../context/AuthContext'
 import { can } from '../config/permissions'
+import LoadError from './ui/LoadError'
 import OffsiteBackup from './OffsiteBackup'
 import RestoreWizard from './backups/RestoreWizard'
 import RecoverWizard from './backups/RecoverWizard'
@@ -67,12 +68,14 @@ function groupByAge(backups) {
 // onData: lets the Backups overview read what was loaded (no second request).
 export default function EtcdBackupPanel({ clusterId, clusterName, masterIp, canManage = false, view = 'snapshots', onData, explorer = false }) {
     const [data, setData] = useState(null)
+    const dataRef = useRef(null)
     const [loading, setLoading] = useState(true)
     const [error, setError] = useState(null)
     const [notice, setNotice] = useState(null)
     const [locked, setLocked] = useState(false)     // true when plan doesn't include etcd backup
     const [showInfo, setShowInfo] = useState(false)
     const [selected, setSelected] = useState('')    // filename chosen in the dropdown
+    const wanted = useRef(null)
     const [verify, setVerify] = useState({})        // filename → { busy } | { ok, ... } | { ok:false, error }
     const [wizard, setWizard] = useState(null)      // { snapshot, resumeJobId }
     const [recover, setRecover] = useState(null)    // { resumeJobId } | {}
@@ -82,10 +85,10 @@ export default function EtcdBackupPanel({ clusterId, clusterName, masterIp, canM
     const inline = useEtcdJob(clusterId, (j) => {
         if (j.status === 'succeeded') {
             const f = j.result?.filename
-            if (j.kind === 'fetch') { setNotice({ type: 'success', msg: `${f} is on the control-plane now — preview and restore it below.` }); setSelected(f) }
+            if (j.kind === 'fetch') { setNotice({ type: 'success', msg: `${f} is on the control-plane now — preview and restore it below.` }); wanted.current = f }
             else {
                 setNotice({ type: 'success', msg: `Snapshot ${f} taken and verified${j.result?.offsite ? (j.result.offsite.uploaded ? ' · encrypted copy uploaded offsite' : ` · offsite upload failed: ${j.result.offsite.error}`) : ''}.` })
-                if (f) setSelected(f)
+                if (f) wanted.current = f
             }
         } else setNotice({ type: 'error', msg: j.error || 'The operation failed' })
         fetchBackups()
@@ -101,6 +104,7 @@ export default function EtcdBackupPanel({ clusterId, clusterName, masterIp, canM
             if (res.status === 402 || json.upgradeRequired) { setLocked(true); onData?.({ locked: true }); return }
             if (!res.ok) throw new Error(json.error || 'Failed to load etcd backups')
             setLocked(false)
+            dataRef.current = json
             setData(json)
             onData?.(json)
             // Re-attach to an operation that is still running (page reload, other tab)
@@ -112,7 +116,7 @@ export default function EtcdBackupPanel({ clusterId, clusterName, masterIp, canM
             }
         } catch (err) {
             setError(err.message)
-            onData?.({ error: err.message })
+            if (!dataRef.current) onData?.({ error: err.message })   // what was loaded before stays on the page
         } finally {
             setLoading(false)
         }
@@ -136,7 +140,9 @@ export default function EtcdBackupPanel({ clusterId, clusterName, masterIp, canM
     // Keep a valid selection: default to the newest snapshot
     useEffect(() => {
         if (!all.length) { setSelected(''); return }
-        if (!all.some(b => b.filename === selected)) setSelected(all[0].filename)
+        // (one that was just taken: selected once the list has it)
+        if (wanted.current && all.some(b => b.filename === wanted.current)) { setSelected(wanted.current); wanted.current = null }
+        else if (!all.some(b => b.filename === selected)) setSelected(all[0].filename)
     }, [data])
 
     const run = async (path, body) => {
@@ -154,7 +160,8 @@ export default function EtcdBackupPanel({ clusterId, clusterName, masterIp, canM
             const r = await apiFetch(`/api/clusters/${clusterId}/etcd/verify`, { method: 'POST', body: JSON.stringify({ filename: f }) })
             const j = await r.json().catch(() => ({}))
             setVerify(v => ({ ...v, [f]: r.ok ? j : { ok: false, error: j.error } }))
-            if (r.ok && j.ok) fetchBackups()
+            // the badge, without reading everything from the cluster again
+            if (r.ok && j.ok) setData(d => d && ({ ...d, backups: (d.backups || []).map(b => b.filename === f ? { ...b, verified: true } : b) }))
         } catch (e) { setVerify(v => ({ ...v, [f]: { ok: false, error: e.message } })) }
     }
 
@@ -165,10 +172,10 @@ export default function EtcdBackupPanel({ clusterId, clusterName, masterIp, canM
                 <LifeBuoy className="w-5 h-5 text-sky-400 shrink-0 mt-0.5" />
                 <div className="text-xs">
                     <p className="text-white font-bold">Control-plane machine lost?</p>
-                    <p className="text-slate-400">Rebuild it on a fresh machine (same IP) from an encrypted offsite backup — workers and apps come back.{!offsiteConnected && data ? ' Needs offsite storage connected (below).' : ''}</p>
+                    <p className="text-slate-400">Rebuild it on a fresh machine (same IP) from an encrypted offsite backup — workers and apps come back.{!offsiteConnected && data?.offsite ? ' Needs offsite storage connected (below).' : ''}</p>
                 </div>
             </div>
-            <button onClick={() => setRecover({})} disabled={data && !offsiteConnected}
+            <button onClick={() => setRecover({})} disabled={!!data?.offsite && !offsiteConnected}
                 className="flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl border border-sky-500/30 text-sky-300 hover:bg-sky-500/10 text-xs font-black shrink-0 disabled:opacity-40">
                 <LifeBuoy className="w-3.5 h-3.5" /> Recover…
             </button>
@@ -227,7 +234,7 @@ export default function EtcdBackupPanel({ clusterId, clusterName, masterIp, canM
                         <div className="rounded-xl border border-red-500/20 bg-red-500/[0.04] p-3">
                             <div className="flex items-center gap-1.5 mb-2 text-red-300 font-black uppercase tracking-wider text-[10px]"><AlertTriangle className="w-3.5 h-3.5" /> NOT in an etcd snapshot</div>
                             <ul className="space-y-1 text-slate-400">
-                                <li>• Files inside Persistent Volumes (databases, uploads) → <span className="text-white font-bold">Volume Backups</span> below</li>
+                                <li>• Files inside Persistent Volumes (databases, uploads) → <span className="text-white font-bold">Volume Backups</span> (next tab)</li>
                                 <li>• Container images</li>
                                 <li>• The Kubernetes version (binaries stay as they are)</li>
                             </ul>
@@ -272,6 +279,8 @@ export default function EtcdBackupPanel({ clusterId, clusterName, masterIp, canM
                 </div>
             )}
 
+            {error && data && !locked && <LoadError what="Could not refresh — this is what was read before" error={error} onRetry={() => fetchBackups(true)} busy={loading} className="mb-4" />}
+
             {busyJob && (
                 <div className="mb-4 rounded-xl border border-white/10 bg-white/[0.02] p-4">
                     <JobProgress job={inline.job} runningTitle={inline.job.kind === 'fetch' ? 'Downloading from offsite…' : 'Taking a snapshot…'} />
@@ -297,12 +306,9 @@ export default function EtcdBackupPanel({ clusterId, clusterName, masterIp, canM
                     <Loader2 className="w-6 h-6 animate-spin text-emerald-400" />
                     <p className="text-sm">Reading snapshots from the control-plane...</p>
                 </div>
-            ) : error ? (
+            ) : error && !data ? (
                 <div className="space-y-4">
-                    <div className="py-6 text-center">
-                        <p className="text-red-400 text-sm mb-2">{error}</p>
-                        <button onClick={() => fetchBackups(true)} className="text-xs font-bold text-blue-400 hover:underline">Try again</button>
-                    </div>
+                    <LoadError what="Could not read the snapshots from the control-plane" error={error} onRetry={() => fetchBackups(true)} busy={loading} />
                     {recoverCard}
                 </div>
             ) : view === 'offsite' ? (

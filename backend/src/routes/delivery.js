@@ -1,4 +1,4 @@
-import express from 'express'
+import { safeRouter } from '../utils/safeRouter.js'
 import { requireFeature, features } from '../services/features.js'
 import { requirePermission } from '../middleware/authMiddleware.js'
 import { canSeeCluster, canOn, accessOn, nsMatches } from '../services/accessControl.js'
@@ -6,7 +6,7 @@ import { canAccessResource } from '../utils/access.js'
 import { clusterStore } from '../services/clusterStore.js'
 import { deliveryStore, checkFreeze } from '../services/deliveryStore.js'
 import { listCharts } from '../services/chartCatalog.js'
-import { listReleases, valuesOf, compareValues, RELEASE, cleanDeploy, deploy, jobView, findJob } from '../services/helmApps.js'
+import { listReleases, valuesOf, compareValues, maskValue, RELEASE, cleanDeploy, deploy, jobView, findJob } from '../services/helmApps.js'
 import { previewKey, previewNamespace, startPreview, removePreview, MAX_PREVIEWS } from '../services/previews.js'
 import { cleanRule } from '../services/chatDeploy.js'
 import { signGateFor, cleanPublicKey } from '../services/signGate.js'
@@ -26,7 +26,7 @@ import { cleanPromotion, openPromotionPr, PROVIDERS } from '../services/gitPromo
 //   repos         GET (no passwords) · POST/PUT/DELETE chartrepo:manage · GET /repos/:id/charts
 //   freezes       GET · POST/DELETE freeze:manage
 //   compare       POST { release, a: envId, b: envId } — values and chart of one app in two environments
-const router = express.Router()
+const router = safeRouter()
 // feature flags (services/features.js): a feature that is off answers 403 FEATURE_OFF
 router.use('/repos', requireFeature('helmApps'))
 router.use('/compare', requireFeature('helmApps'))
@@ -49,15 +49,23 @@ router.use(orgOnly)
 router.get('/environments', async (req, res) => {
     const clusters = await clustersOf(req.user)
     const seen = new Map(clusters.filter(c => canSeeCluster(req.user, c)).map(c => [c.id, c]))
+    // a member limited to some namespaces sees only the environments in them
+    const inScope = (e) => { const n = seen.has(e.clusterId) && accessOn(req.user, seen.get(e.clusterId)).namespaces; return seen.has(e.clusterId) && (!n || nsMatches(n, e.namespace)) }
+    const chat = deliveryStore.chatDeployRules(req.user.orgId)
     res.json({
-        environments: deliveryStore.environments(req.user.orgId).filter(e => seen.has(e.clusterId)).map(e => ({ ...e, clusterName: seen.get(e.clusterId).clusterName })),
+        environments: deliveryStore.environments(req.user.orgId).filter(inScope).map(e => ({ ...e, clusterName: seen.get(e.clusterId).clusterName, chatRules: chat.filter(r => r.envId === e.id).length })),
         canManage: canOn(req.user, 'env:manage')
     })
 })
 const saveEnv = async (req, res) => {
     try {
         const clusterIds = (await clustersOf(req.user)).map(c => c.id)
-        res.json(deliveryStore.saveEnvironment(req.user.orgId, { ...req.body, id: req.params.envId || undefined }, { clusterIds, by: req.user.username }))
+        const was = req.params.envId ? deliveryStore.environment(req.user.orgId, req.params.envId) : null
+        const env = deliveryStore.saveEnvironment(req.user.orgId, { ...req.body, id: req.params.envId || undefined }, { clusterIds, by: req.user.username })
+        const policy = (e) => [e?.protected ? 'protected' : 'not protected', `CVE gate ${e?.cvePolicy ? `${e.cvePolicy.mode} ${e.cvePolicy.severity}` : 'off'}`, `signatures ${e?.signPolicy?.mode || 'off'}`, `auto-rollback ${e?.autoRollback || 'off'}`]
+        const now = policy(env)
+        req.auditDetail = `environment ${env.name} (${env.namespace}): ${was ? policy(was).flatMap((x, i) => x === now[i] ? [] : [`${x} → ${now[i]}`]).join(', ') || 'saved' : now[0]}`
+        res.json(env)
     } catch (e) { fail(res, e) }
 }
 router.post('/environments', requirePermission('env:manage'), saveEnv)
@@ -65,7 +73,12 @@ router.put('/environments/:envId', requirePermission('env:manage'), saveEnv)
 router.delete('/environments/:envId', requirePermission('env:manage'), (req, res) => deliveryStore.removeEnvironment(req.user.orgId, req.params.envId) ? res.json({ success: true }) : res.status(404).json({ error: 'Environment not found' }))
 
 // ── chart repositories ──
-router.get('/repos', (req, res) => res.json({ repos: deliveryStore.repos(req.user.orgId), canManage: canOn(req.user, 'chartrepo:manage') }))
+router.get('/repos', (req, res) => {
+    const canManage = canOn(req.user, 'chartrepo:manage')
+    // what stops working when a repository is removed — said before removing it
+    const users = canManage ? [...apiTokens.list(req.user.orgId).filter(t => !t.revokedAt && !t.expired).map(t => [t.repoId, `deploy token ${t.name}`]), ...deliveryStore.chatDeployRules(req.user.orgId).map(r => [r.repoId, `chat deploy of ${r.release}`])] : []
+    res.json({ repos: deliveryStore.repos(req.user.orgId).map(r => ({ ...r, usedBy: users.filter(([id]) => id === r.id).map(([, what]) => what) })), canManage })
+})
 const saveRepo = (req, res) => { try { res.json(deliveryStore.saveRepo(req.user.orgId, { ...req.body, id: req.params.repoId || undefined }, { by: req.user.username })) } catch (e) { fail(res, e) } }
 router.post('/repos', requirePermission('chartrepo:manage'), saveRepo)
 router.put('/repos/:repoId', requirePermission('chartrepo:manage'), saveRepo)
@@ -159,7 +172,7 @@ router.post('/promote-release', requirePermission('app:deploy'), promoteTarget, 
             if (v === undefined) continue
             let o = values
             for (const p of parts.slice(0, -1)) { if (!o[p] || typeof o[p] !== 'object' || Array.isArray(o[p])) o[p] = {}; o = o[p] }
-            o[parts.at(-1)] = v; moved.push(`${k}=${typeof v === 'object' ? JSON.stringify(v).slice(0, 60) : v}`)
+            o[parts.at(-1)] = v; const shown = maskValue(k, v); moved.push(`${k}=${typeof shown === 'object' ? JSON.stringify(shown).slice(0, 60) : shown}`)
         }
         const d = cleanDeploy({ release: b.release, namespace: to.env.namespace, chart: src.chart, version: src.version }, repo)
         const policy = to.env.cvePolicy && features.usable(req.user.orgId, 'cveGate') ? to.env.cvePolicy : null
@@ -172,7 +185,8 @@ router.post('/promote-release', requirePermission('app:deploy'), promoteTarget, 
 // ── preview environments: a short-lived copy of an app per pull request / branch ──
 // Copying the base needs app:values there (its values are copied) and app:deploy;
 // a member limited to some namespaces may only make previews whose namespace is theirs.
-const previewView = (p, cluster) => ({ ...p, clusterName: cluster?.clusterName || p.clusterId, job: jobView(findJob(p.jobId)), expired: Date.parse(p.expiresAt) <= Date.now() })
+const maskSet = (set) => Object.fromEntries(Object.entries(set || {}).map(([k, v]) => [k, maskValue(k, v)]))
+const previewView = (p, cluster) => ({ ...p, set: maskSet(p.set), clusterName: cluster?.clusterName || p.clusterId, job: jobView(findJob(p.jobId)), expired: Date.parse(p.expiresAt) <= Date.now() })
 router.get('/previews', async (req, res) => {
     const clusters = await clustersOf(req.user)
     res.json({
@@ -199,7 +213,7 @@ router.post('/previews', requirePermission('app:deploy'), async (req, res) => {
         const override = checkFreeze(req.user, cluster, b)
         // the base environment's policies also guard its previews
         const r = await startPreview({ orgId: req.user.orgId, cluster, base: { namespace: env.namespace, release: b.release }, key, label, set: b.set, ttlHours: b.ttlHours, repo, by: req.user.username, gate: env.cvePolicy && features.usable(req.user.orgId, 'cveGate') ? { policy: env.cvePolicy, override: null } : null, sign: await signGateFor(req.user.orgId, env) })
-        req.auditDetail = `preview ${r.preview.namespace} of ${env.name}/${b.release} (${label}) until ${r.preview.expiresAt.slice(0, 16)}${Object.keys(r.preview.set).length ? ` set ${Object.entries(r.preview.set).map(([k, v]) => `${k}=${v}`).join(', ')}` : ''}${override ? ` — ${override}` : ''}`
+        req.auditDetail = `preview ${r.preview.namespace} of ${env.name}/${b.release} (${label}) until ${r.preview.expiresAt.slice(0, 16)}${Object.keys(r.preview.set).length ? ` set ${Object.entries(maskSet(r.preview.set)).map(([k, v]) => `${k}=${v}`).join(', ')}` : ''}${override ? ` — ${override}` : ''}`
         res.status(202).json({ preview: previewView(r.preview, cluster), job: jobView(r.job) })
     } catch (e) { fail(res, e) }
 })

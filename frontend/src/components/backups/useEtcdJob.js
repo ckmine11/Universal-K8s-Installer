@@ -17,19 +17,24 @@ export function useEtcdJob(clusterId, onDone) {
 
     const watch = useCallback((jobId) => {
         stop()
+        const again = (ms) => { timer.current = setTimeout(tick, ms) }
         const tick = async () => {
             try {
                 const r = await apiFetch(`/api/clusters/${clusterId}/etcd/jobs/${jobId}`)
                 const j = await r.json().catch(() => null)
-                if (!r.ok || !j) {
-                    setJob(prev => ({ ...(prev || {}), id: jobId, status: 'failed', error: j?.error || 'Lost track of the job' }))
+                // the server restarts, or a proxy gave up: not an answer about the job — ask again
+                if (r.status >= 500 || r.status === 429 || (r.ok && !j)) return again(4000)
+                if (!r.ok) {
+                    const lost = { id: jobId, status: 'failed', lost: true, error: `${j?.error || 'KubeEZ lost track of this operation.'} It may still have finished — refresh the list to see.` }
+                    setJob(prev => ({ ...(prev || {}), ...lost }))
+                    doneRef.current?.(lost)
                     return
                 }
                 setJob(j)
-                if (j.status === 'running') timer.current = setTimeout(tick, 2000)
+                if (j.status === 'running') again(2000)
                 else doneRef.current?.(j)
             } catch {
-                timer.current = setTimeout(tick, 4000)   // network blip — keep following
+                again(4000)   // network blip — keep following
             }
         }
         tick()

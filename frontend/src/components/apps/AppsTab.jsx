@@ -3,6 +3,8 @@ import { BayHeader, BayStats, SlotBoard, scrollToItem, domId } from '../ui/Bay'
 import { Boxes, RefreshCw, Loader2, AlertTriangle, Plus, ChevronDown, ChevronRight, Undo2, Trash2, ArrowUpCircle, Eye, Lock, Snowflake, Search, X, CheckCircle2, XCircle, Gauge, Sparkles, GitCompare } from 'lucide-react'
 import { apiFetch, useAuth } from '../../context/AuthContext'
 import { useToast } from '../ToastProvider'
+import Dialog, { useAsk } from '../ui/Dialog'
+import LoadError from '../ui/LoadError'
 import OpsPanel from './OpsPanel'
 import { useFeatures, featureUsable, featureOn as isOn, featureIncluded, featuresKnown, featureLabel } from '../../config/features'
 import ProLock from '../ui/ProLock'
@@ -30,18 +32,24 @@ const yamlOf = (v) => {
 function useJob(clusterId, onDone) {
     const [job, setJob] = useState(null)
     const timer = useRef(null)
+    const done = useRef(onDone)
+    done.current = onDone
     useEffect(() => () => clearTimeout(timer.current), [])
     const follow = useCallback((j) => {
+        clearTimeout(timer.current)
         setJob(j)
         const poll = async () => {
             try {
                 const d = await json(await apiFetch(`/api/clusters/${clusterId}/apps/jobs/${j.id}`))
                 setJob(d)
-                if (d.status === 'running') timer.current = setTimeout(poll, 2500); else onDone?.(d)
-            } catch { timer.current = setTimeout(poll, 5000) }
+                if (d.status === 'running') timer.current = setTimeout(poll, 2500); else done.current?.(d)
+            } catch (e) {
+                // gone (the server restarted): Helm may still have finished — the list shows how it ended
+                if (e.status === 404 || e.status === 403) { setJob({ ...j, status: 'lost' }); done.current?.(j) } else timer.current = setTimeout(poll, 5000)
+            }
         }
         timer.current = setTimeout(poll, 1500)
-    }, [clusterId, onDone])
+    }, [clusterId])
     return [job, follow, () => setJob(null)]
 }
 
@@ -67,14 +75,14 @@ function Diagnosis({ d }) {
 
 function JobBar({ job, onClose }) {
     if (!job) return null
-    const run = job.status === 'running', ok = job.status === 'done'
+    const run = job.status === 'running', ok = job.status === 'done', lost = job.status === 'lost'
     return (
-        <div className={`flex items-start gap-2 rounded-xl border p-3 text-xs ${run ? 'border-blue-400/25 text-blue-100' : ok ? 'border-emerald-400/25 text-emerald-100' : 'border-red-400/25 text-red-200'}`}>
-            {run ? <Loader2 className="w-4 h-4 animate-spin shrink-0" /> : ok ? <CheckCircle2 className="w-4 h-4 shrink-0" /> : <XCircle className="w-4 h-4 shrink-0" />}
-            <div className="flex-1 min-w-0 break-words">{job.action} {job.namespace}/{job.release} — {run ? 'running (Helm waits until the pods are ready)…' : ok ? (job.output?.split('\n')[0] || 'done') : job.error}
+        <div className={`flex items-start gap-2 rounded-xl border p-3 text-xs ${run ? 'border-blue-400/25 text-blue-100' : ok ? 'border-emerald-400/25 text-emerald-100' : lost ? 'border-amber-400/25 text-amber-100' : 'border-red-400/25 text-red-200'}`} role="status">
+            {run ? <Loader2 className="w-4 h-4 animate-spin shrink-0" /> : ok ? <CheckCircle2 className="w-4 h-4 shrink-0" /> : lost ? <AlertTriangle className="w-4 h-4 shrink-0" /> : <XCircle className="w-4 h-4 shrink-0" />}
+            <div className="flex-1 min-w-0 break-words">{job.action} {job.namespace}/{job.release} — {run ? 'running (Helm waits until the pods are ready)…' : ok ? (job.output?.split('\n')[0] || 'done') : lost ? 'KubeEZ restarted and no longer follows it. The list below shows how the release is now.' : job.error}
                 {(job.warnings || []).map((w, i) => <span key={i} className="block text-amber-200">⚠ {w}</span>)}
                 {ok && job.output?.includes('\n') && <details className="mt-1.5 text-[11px] text-slate-300"><summary className="cursor-pointer text-slate-400">Notes from the chart</summary><pre className="mt-1 max-h-48 overflow-auto rounded-lg bg-black/30 p-2 font-mono whitespace-pre-wrap">{job.output.split('\n').slice(1).join('\n').trim()}</pre></details>}
-                {!run && !ok && <Diagnosis d={job.diagnosis} />}
+                {!run && !ok && !lost && <Diagnosis d={job.diagnosis} />}
             </div>
             {!run && <button onClick={onClose} aria-label="Close"><X className="w-3.5 h-3.5" /></button>}
         </div>
@@ -86,34 +94,55 @@ const RISK = { low: 'border-emerald-400/25 text-emerald-100', medium: 'border-am
 function DeployDialog({ clusterId, start, environments, isAdmin, freeze, onClose, onStarted }) {
     const { toast } = useToast()
     const featureOn = useFeatures()
-    const [repos, setRepos] = useState([])
+    const upgrade = !!start?.release
+    const [repos, setRepos] = useState(null)        // null: loading
+    const [repoErr, setRepoErr] = useState(null)
+    const [noRepo, setNoRepo] = useState(false)     // none of them has this release's chart
+    // an upgrade starts from the values the release has now: 'loading' | 'ready' | 'hidden' (this role may not see them) | { error }
+    const [current, setCurrent] = useState(upgrade ? 'loading' : 'ready')
+    const [dirty, setDirty] = useState(false)
+    const asked = useRef(0)                         // an answer for a form that changed since is dropped
     const [repoId, setRepoId] = useState(start?.repoId || '')
     const [charts, setCharts] = useState(null)
     const [q, setQ] = useState('')
-    const [form, setForm] = useState({ release: start?.release || '', namespace: start?.namespace || '', chart: start?.chart || '', version: start?.version || '', values: start?.values || '', timeout: 10 })
+    const [form, setForm] = useState({ release: start?.release || '', namespace: start?.namespace || '', chart: start?.chart || '', version: '', values: '', timeout: 10 })
     const [preview, setPreview] = useState(null)
     const [busy, setBusy] = useState(false)
     const [override, setOverride] = useState('')
     const [overrideCve, setOverrideCve] = useState('')
     const [overrideSign, setOverrideSign] = useState('')
     const [assessment, setAssessment] = useState(null)
-    const set = (k) => (e) => { setForm(f => ({ ...f, [k]: e.target.value })); setPreview(null); setAssessment(null) }
-    const repo = repos.find(r => r.id === repoId)
+    const change = (patch) => { asked.current++; setDirty(true); setForm(f => ({ ...f, ...patch })); setPreview(null); setAssessment(null) }
+    const set = (k) => (e) => change({ [k]: e.target.value })
 
-    useEffect(() => {
-        apiFetch('/api/delivery/repos').then(json).then(async d => {
-            setRepos(d.repos)
-            if (repoId || !d.repos[0]) return
-            // an upgrade: the repository that has the release's chart (not just the first one)
-            if (start?.chart && d.repos.length > 1) {
-                for (const r of d.repos) {
-                    const c = await apiFetch(`/api/delivery/repos/${r.id}/charts?q=${encodeURIComponent(start.chart)}`).then(json).catch(() => null)
-                    if (c?.oci || c?.charts?.some(x => x.name === start.chart)) { setRepoId(r.id); return }
-                }
+    const loadValues = useCallback(async () => {
+        if (!upgrade) return
+        setCurrent('loading')
+        try {
+            const d = await json(await apiFetch(`/api/clusters/${clusterId}/apps/${start.namespace}/${start.release}`))
+            if (!d.values) return setCurrent('hidden')
+            setForm(f => ({ ...f, values: yamlOf(d.values) })); setCurrent('ready')
+        } catch (e) { setCurrent({ error: e.message }) }
+    }, [clusterId, upgrade, start?.namespace, start?.release])
+    useEffect(() => { loadValues() }, [loadValues])
+
+    const loadRepos = useCallback(async () => {
+        setRepoErr(null)
+        try {
+            const d = await json(await apiFetch('/api/delivery/repos'))
+            // an upgrade: the repository that has the release's chart (never just the first one)
+            let found = upgrade ? null : d.repos[0]?.id
+            if (upgrade) {
+                const has = await Promise.all(d.repos.map(r => apiFetch(`/api/delivery/repos/${r.id}/charts?q=${encodeURIComponent(start.chart)}`).then(json).catch(() => null)))
+                const at = has.findIndex(c => c?.charts?.some(x => x.name === start.chart))
+                const oci = has.flatMap((c, i) => c?.oci ? [i] : [])
+                found = d.repos[at >= 0 ? at : oci.length === 1 ? oci[0] : -1]?.id
+                setNoRepo(!found && d.repos.length > 0)
             }
-            setRepoId(d.repos[0].id)
-        }).catch(e => toast({ title: 'Repositories', message: e.message, type: 'error' }))
-    }, [])   // eslint-disable-line react-hooks/exhaustive-deps
+            setRepos(d.repos); setRepoId(found || '')
+        } catch (e) { setRepoErr(e.message) }
+    }, [upgrade, start?.chart])
+    useEffect(() => { loadRepos() }, [loadRepos])
     useEffect(() => {
         if (!repoId) return
         setCharts(null)
@@ -122,45 +151,50 @@ function DeployDialog({ clusterId, start, environments, isAdmin, freeze, onClose
     }, [repoId, q])
     const chart = charts?.charts?.find(c => c.name === form.chart)
     const env = environments.find(e => e.namespace === form.namespace)
-    const body = () => ({ ...form, repoId, version: form.version || undefined, ...(override ? { overrideFreeze: override } : {}), ...(overrideCve ? { overrideCve } : {}), ...(overrideSign ? { overrideSign } : {}) })
+    // values nobody could see are left out: the release keeps the ones it has
+    const body = () => ({ ...form, ...(current === 'hidden' && !form.values.trim() ? { values: undefined } : {}), repoId, version: form.version || undefined, ...(override ? { overrideFreeze: override } : {}), ...(overrideCve ? { overrideCve } : {}), ...(overrideSign ? { overrideSign } : {}) })
     // KubeEZ's risk score of this deploy (from the dry run) and the AI's view of it
-    const doAssess = async () => {
-        setBusy(true); setAssessment({ loading: true })
-        try { const d = await json(await apiFetch(`/api/clusters/${clusterId}/apps/risk`, { method: 'POST', body: JSON.stringify(body()) })); setAssessment(d); setPreview(d.preview) }
-        catch (e) { setAssessment({ error: e.message }) } finally { setBusy(false) }
+    const dryRun = async (path, done, failed) => {
+        const n = ++asked.current
+        setBusy(true)
+        try { const d = await json(await apiFetch(`/api/clusters/${clusterId}/apps/${path}`, { method: 'POST', body: JSON.stringify(body()) })); if (n === asked.current) done(d) }
+        catch (e) { if (n === asked.current) failed({ error: e.message }) } finally { setBusy(false) }
     }
-
-    const doPreview = async () => {
-        setBusy(true); setPreview(null)
-        try { setPreview(await json(await apiFetch(`/api/clusters/${clusterId}/apps/preview`, { method: 'POST', body: JSON.stringify(body()) }))) }
-        catch (e) { setPreview({ error: e.message }) } finally { setBusy(false) }
-    }
+    const doAssess = () => { setAssessment({ loading: true }); return dryRun('risk', d => { setAssessment(d); setPreview(d.preview) }, setAssessment) }
+    const doPreview = () => { setPreview(null); return dryRun('preview', setPreview, setPreview) }
     const doDeploy = async () => {
         setBusy(true)
         try { onStarted(await json(await apiFetch(`/api/clusters/${clusterId}/apps`, { method: 'POST', body: JSON.stringify(body()) }))); onClose() }
         catch (e) { toast({ title: 'Not deployed', message: e.message, type: 'error' }) } finally { setBusy(false) }
     }
 
+    const known = current === 'ready' || current === 'hidden'
+    const incomplete = busy || !known || !repoId || !form.chart || !form.release || !form.namespace
     return (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm" role="dialog" aria-modal="true" aria-label={start?.release ? `Upgrade ${start.release}` : 'Install an app'}>
-            <div className="bg-[#16161b] border border-white/10 rounded-2xl w-full max-w-3xl p-6 shadow-2xl max-h-[92vh] overflow-y-auto space-y-4">
-                <div className="flex items-center justify-between">
-                    <h2 className="text-lg font-bold text-white">{start?.release ? `Upgrade ${start.namespace}/${start.release}` : 'Install an app'}</h2>
-                    <button onClick={onClose} className="text-slate-400 hover:text-white" aria-label="Close"><X className="w-5 h-5" /></button>
-                </div>
-                {!repos.length && <p className="text-sm text-amber-200">No chart repositories yet — an admin adds them in Delivery settings.</p>}
+        <Dialog title={upgrade ? `Upgrade ${start.namespace}/${start.release}` : 'Install an app'} subtitle={upgrade ? `Runs now: ${start.chart}${start.version ? ` ${start.version}` : ''}` : null} icon={Boxes} width="max-w-3xl" onClose={onClose} keepOpen={() => dirty}
+            footer={<>
+                {featureOn('deployRisk') && <button onClick={doAssess} disabled={incomplete} className="kz-btn-ghost !py-2 !text-xs" title="KubeEZ's risk score from the dry run, the history and open problems — explained by the AI"><Gauge className="w-3.5 h-3.5" /> Assess risk</button>}
+                <button onClick={doPreview} disabled={incomplete} className="kz-btn-ghost !py-2 !text-xs">{busy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Eye className="w-3.5 h-3.5" />} Preview changes</button>
+                <button onClick={doDeploy} disabled={incomplete || (freeze && !override)} className="kz-btn-primary !py-2 !text-xs"><ArrowUpCircle className="w-3.5 h-3.5" /> {upgrade ? 'Upgrade' : 'Install'}</button>
+            </>}>
+                {repoErr && <LoadError what="Could not load the chart repositories" error={repoErr} onRetry={loadRepos} />}
+                {!repos && !repoErr && <p className="flex items-center gap-1.5 text-xs text-slate-400"><Loader2 className="w-3.5 h-3.5 animate-spin" />Loading the chart repositories…</p>}
+                {repos && !repos.length && <p className="text-sm text-amber-200">No chart repositories yet — an admin adds them in Delivery settings.</p>}
+                {noRepo && !repoId && <p className="flex gap-2 rounded-xl border border-amber-400/25 bg-amber-500/[0.06] p-3 text-xs text-amber-100"><AlertTriangle className="w-4 h-4 shrink-0" />None of your repositories lists the chart {start.chart}. Pick the one it came from — a chart with the same name from elsewhere can be a different app.</p>}
                 <div className="grid sm:grid-cols-2 gap-3">
                     <label className="text-xs text-slate-400 space-y-1">Repository
-                        <select className="kz-input" value={repoId} onChange={e => { setRepoId(e.target.value); setForm(f => ({ ...f, chart: '', version: '' })); setPreview(null) }}>{repos.map(r => <option key={r.id} value={r.id}>{r.name} — {r.url}</option>)}</select>
+                        <select className="kz-input" value={repoId} onChange={e => { setRepoId(e.target.value); change({ version: '', ...(upgrade ? {} : { chart: '' }) }) }}>{!repoId && <option value="">Pick a repository</option>}{(repos || []).map(r => <option key={r.id} value={r.id}>{r.name} — {r.url}</option>)}</select>
                     </label>
                     <label className="text-xs text-slate-400 space-y-1">Chart
-                        {charts?.oci || !charts ? (
-                            <input className="kz-input" value={form.chart} onChange={set('chart')} placeholder={charts?.oci ? 'chart name in the registry' : 'loading…'} />
-                        ) : (
+                        {charts?.oci || !charts || charts.error ? (<>
+                            <input className="kz-input" value={form.chart} onChange={set('chart')} placeholder={charts?.oci || charts?.error ? 'chart name in the repository' : repoId ? 'loading…' : 'pick a repository first'} />
+                            {charts?.error && <span className="block text-red-300 break-words">The charts could not be listed: {charts.error}. You can type the name.</span>}
+                        </>) : (
                             <div className="space-y-1">
                                 <div className="relative"><Search className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-500" /><input className="kz-input !pl-8" value={q} onChange={e => setQ(e.target.value)} placeholder="Search charts" aria-label="Search charts" /></div>
-                                <select className="kz-input" value={form.chart} onChange={e => { setForm(f => ({ ...f, chart: e.target.value, version: '' })); setPreview(null) }}>
-                                    <option value="">{charts.error ? charts.error : `Pick a chart (${charts.charts.length}${charts.total > charts.charts.length ? ` of ${charts.total}` : ''})`}</option>
+                                <select className="kz-input" value={form.chart} onChange={e => change({ chart: e.target.value, version: '' })} aria-label="Chart name">
+                                    <option value="">{`Pick a chart (${charts.charts.length}${charts.total > charts.charts.length ? ` of ${charts.total} — search to narrow` : ''})`}</option>
+                                    {form.chart && !chart && <option value={form.chart}>{form.chart}</option>}
                                     {charts.charts.map(c => <option key={c.name} value={c.name}>{c.name}{c.description ? ` — ${c.description.slice(0, 60)}` : ''}</option>)}
                                 </select>
                             </div>
@@ -168,7 +202,7 @@ function DeployDialog({ clusterId, start, environments, isAdmin, freeze, onClose
                     </label>
                     <label className="text-xs text-slate-400 space-y-1">Version
                         {chart ? (
-                            <select className="kz-input" value={form.version} onChange={set('version')}><option value="">Newest ({chart.versions[0]?.version})</option>{chart.versions.map(v => <option key={v.version} value={v.version}>{v.version}{v.appVersion ? ` (app ${v.appVersion})` : ''}</option>)}</select>
+                            <select className="kz-input" value={form.version} onChange={set('version')}><option value="">Newest ({chart.versions[0]?.version})</option>{chart.versions.map(v => <option key={v.version} value={v.version}>{v.version}{v.appVersion ? ` (app ${v.appVersion})` : ''}{upgrade && v.version === start.version ? ' — runs now' : ''}</option>)}</select>
                         ) : <input className="kz-input" value={form.version} onChange={set('version')} placeholder="newest" />}
                     </label>
                     <label className="text-xs text-slate-400 space-y-1">Release name
@@ -177,15 +211,20 @@ function DeployDialog({ clusterId, start, environments, isAdmin, freeze, onClose
                     <label className="text-xs text-slate-400 space-y-1 sm:col-span-2">Namespace{env && <span className={`ml-2 ${env.protected ? 'text-amber-200' : 'text-slate-500'}`}>environment {env.name}{env.protected ? ' — protected: a second person approves the deploy' : ''}</span>}
                         <div className="flex gap-2">
                             <input className="kz-input" value={form.namespace} onChange={set('namespace')} disabled={!!start?.release} placeholder="shop" />
-                            {!start?.release && environments.length > 0 && <select className="kz-input !w-auto" value="" onChange={e => { setForm(f => ({ ...f, namespace: e.target.value })); setPreview(null) }} aria-label="Environment"><option value="">Environment…</option>{environments.map(e => <option key={e.id} value={e.namespace}>{e.name} ({e.namespace})</option>)}</select>}
+                            {!start?.release && environments.length > 0 && <select className="kz-input !w-auto" value="" onChange={e => change({ namespace: e.target.value })} aria-label="Environment"><option value="">Environment…</option>{environments.map(e => <option key={e.id} value={e.namespace}>{e.name} ({e.namespace})</option>)}</select>}
                         </div>
                     </label>
                 </div>
-                <label className="block text-xs text-slate-400 space-y-1">Values (YAML) <span className="text-slate-500">— secrets show as ••••••; leave them so to keep the current value</span>
-                    <textarea className="kz-input font-mono !text-xs min-h-[160px]" value={form.values} onChange={set('values')} spellCheck={false} placeholder="replicaCount: 2" />
-                </label>
+                {current === 'loading' ? <p className="flex items-center gap-1.5 text-xs text-slate-400"><Loader2 className="w-3.5 h-3.5 animate-spin" />Reading the values this release has now…</p>
+                    : current.error ? <LoadError what="The current values could not be read, so the upgrade is stopped — without them every setting would go back to the chart's defaults" error={current.error} onRetry={loadValues} />
+                        : (
+                            <label className="block text-xs text-slate-400 space-y-1">Values (YAML) <span className="text-slate-500">{current === 'hidden' ? '— your role may not see them; left empty, the release keeps its own' : '— secrets show as ••••••; leave them so to keep the current value'}</span>
+                                <textarea className="kz-input font-mono !text-xs min-h-[200px]" value={form.values} onChange={set('values')} spellCheck={false} placeholder="replicaCount: 2" />
+                                {upgrade && current === 'ready' && dirty && !form.values.trim() && <span className="block text-amber-200">Empty: every setting goes back to the chart's defaults.</span>}
+                            </label>
+                        )}
                 <label className="flex flex-wrap items-center gap-2 text-xs text-slate-400">Wait up to
-                    <input type="number" min={1} max={30} className="kz-input !w-20 !py-1" value={form.timeout} onChange={e => setForm(f => ({ ...f, timeout: e.target.value === '' ? '' : Number(e.target.value) }))} aria-label="Minutes to wait for the pods" />
+                    <input type="number" min={1} max={30} className="kz-input !w-20 !py-1" value={form.timeout} onChange={e => { setDirty(true); setForm(f => ({ ...f, timeout: e.target.value === '' ? '' : Number(e.target.value) })) }} aria-label="Minutes to wait for the pods" />
                     minutes for the pods to get ready <span className="text-slate-500">— if they do not, KubeEZ shows what the pods said and puts the previous revision back (a new install is removed)</span>
                 </label>
                 {freeze && (
@@ -246,13 +285,7 @@ function DeployDialog({ clusterId, start, environments, isAdmin, freeze, onClose
                             {assessment.ai?.unavailable && <p className="text-[11px] text-slate-400">{assessment.ai.unavailable}</p>}
                         </div>
                     ))}
-                <div className="flex justify-end gap-2">
-                    {featureOn('deployRisk') && <button onClick={doAssess} disabled={busy || !repoId || !form.chart || !form.release || !form.namespace} className="kz-btn-ghost !py-2 !text-xs" title="KubeEZ's risk score from the dry run, the history and open problems — explained by the AI"><Gauge className="w-3.5 h-3.5" /> Assess risk</button>}
-                    <button onClick={doPreview} disabled={busy || !repoId || !form.chart || !form.release || !form.namespace} className="kz-btn-ghost !py-2 !text-xs">{busy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Eye className="w-3.5 h-3.5" />} Preview changes</button>
-                    <button onClick={doDeploy} disabled={busy || !repoId || !form.chart || !form.release || !form.namespace || (freeze && !override)} className="kz-btn-primary !py-2 !text-xs"><ArrowUpCircle className="w-3.5 h-3.5" /> {start?.release ? 'Upgrade' : 'Install'}</button>
-                </div>
-            </div>
-        </div>
+        </Dialog>
     )
 }
 
@@ -266,13 +299,21 @@ function ReleaseRow({ clusterId, r, can: canAll, isAdmin, freeze, drift, onJob, 
     const [detail, setDetail] = useState(null)
     const [busy, setBusy] = useState(null)
     const load = async () => { try { setDetail(await json(await apiFetch(`/api/clusters/${clusterId}/apps/${r.namespace}/${r.name}`))) } catch (e) { setDetail({ error: e.message }) } }
-    const toggle = () => { setOpen(o => !o); if (!detail) load() }
-    const askOverride = () => freeze ? (isAdmin ? window.prompt(`Change freeze: ${freeze.reason}. Override as admin — why?`) : null) : undefined
+    const toggle = () => setOpen(o => !o)
+    // read when it is opened, and again after a deploy made a new revision
+    useEffect(() => { setDetail(null); if (open) load() }, [open, r.revision, r.status, r.updated])   // eslint-disable-line react-hooks/exhaustive-deps
+    const [ask, question] = useAsk()
     const act = async (kind, revision) => {
-        const ov = askOverride()
-        if (freeze && !ov) return toast({ title: 'Change freeze', message: `${freeze.reason} — until ${new Date(freeze.until).toLocaleString()}`, type: 'error' })
-        if (kind === 'uninstall' && !window.confirm(`Uninstall ${r.namespace}/${r.name}? Its resources are deleted.`)) return
-        if (kind === 'restore' && !window.confirm(`Restore ${r.namespace}/${r.name} to what Helm deployed (revision ${r.revision})? Changes made by hand are undone.`)) return
+        const name = `${r.namespace}/${r.name}`
+        if (freeze && !isAdmin) return toast({ title: 'Change freeze', message: `${freeze.reason} — until ${new Date(freeze.until).toLocaleString()}`, type: 'error' })
+        const q = {
+            uninstall: { title: `Uninstall ${name}?`, text: 'Everything Helm installed for it is deleted from the cluster. Volumes the chart keeps (and data in them) may stay.', confirm: 'Uninstall', danger: true },
+            restore: { title: `Restore ${name}?`, text: `Back to what Helm deployed in revision ${r.revision}. Changes made by hand are undone.`, confirm: 'Restore' },
+            rollback: { title: `Roll ${name} back to revision ${revision}?`, text: `The chart version and values of revision ${revision} are deployed again, as a new revision. Data in databases does not go back.`, confirm: 'Roll back' }
+        }[kind]
+        const a = await ask({ ...q, ...(freeze ? { text: `${q.text}\n\nChange freeze until ${new Date(freeze.until).toLocaleString()}: ${freeze.reason}`, reason: { label: 'Override the freeze as admin — why?', placeholder: 'Goes into the audit trail' } } : {}) })
+        if (!a) return
+        const ov = a.reason
         setBusy(kind)
         try {
             const url = kind === 'uninstall' ? `/api/clusters/${clusterId}/apps/${r.namespace}/${r.name}` : `/api/clusters/${clusterId}/apps/${r.namespace}/${r.name}/rollback`
@@ -281,6 +322,7 @@ function ReleaseRow({ clusterId, r, can: canAll, isAdmin, freeze, drift, onJob, 
     }
     return (
         <li id={domId('rel', r.namespace, r.name)} className="scroll-mt-24 rounded-xl border border-white/[0.07] bg-white/[0.02] p-3">
+            {question}
             <div className="flex flex-wrap items-center gap-3">
                 <button onClick={toggle} className="text-slate-500" aria-expanded={open} aria-label={open ? 'Hide details' : 'Show details'}>{open ? <ChevronDown className="w-4 h-4" /> : <ChevronRight className="w-4 h-4" />}</button>
                 <div className="flex-1 min-w-[200px]">
@@ -293,7 +335,7 @@ function ReleaseRow({ clusterId, r, can: canAll, isAdmin, freeze, drift, onJob, 
                 {drift?.drifted && <button onClick={() => setOpen(true)} className="rounded-md border border-amber-400/30 px-1.5 py-0.5 text-[10px] text-amber-200" title="Changed by hand since Helm deployed it"><GitCompare className="inline w-2.5 h-2.5 mr-0.5" />drift: {drift.resources.length} resource{drift.resources.length === 1 ? '' : 's'}</button>}
                 {drift?.error && <span className="text-[10px] text-slate-500" title={drift.error}>drift not checked</span>}
                 <span className={`text-[11px] font-semibold ${STATUS[r.status] || 'text-slate-300'}`}>{r.status}</span>
-                {can.deploy && <button onClick={() => onUpgrade(r, detail)} className="kz-btn-ghost !py-1 !px-2 !text-[11px]"><ArrowUpCircle className="w-3 h-3" /> Upgrade</button>}
+                {can.deploy && <button onClick={() => onUpgrade(r)} className="kz-btn-ghost !py-1 !px-2 !text-[11px]"><ArrowUpCircle className="w-3 h-3" /> Upgrade</button>}
                 {can.delete && <button onClick={() => act('uninstall')} disabled={!!busy} className="kz-btn-ghost !py-1 !px-2 !text-[11px] text-red-300"><Trash2 className="w-3 h-3" /> Uninstall</button>}
             </div>
             {r.addon && <p className="mt-1.5 ml-7 text-[11px] text-slate-500">Installed by KubeEZ as an add-on — change it under <b className="text-slate-300">Add-ons → Manage & logs</b> (Settings, Update, Repair, Uninstall), so its settings, logins and updates stay right.</p>}
@@ -317,7 +359,7 @@ function ReleaseRow({ clusterId, r, can: canAll, isAdmin, freeze, drift, onJob, 
                         </div>
                     )}
                     {!detail && <Loader2 className="w-4 h-4 animate-spin text-blue-400" />}
-                    {detail?.error && <p className="text-xs text-red-300">{detail.error}</p>}
+                    {detail?.error && <LoadError what="Could not read the history and values" error={detail.error} onRetry={load} />}
                     {detail?.history && (
                         <div>
                             <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 mb-1">History</p>
@@ -354,13 +396,33 @@ export default function AppsTab({ clusterId }) {
         try { setData(await json(await apiFetch(`/api/clusters/${clusterId}/apps`))) } catch (e) { setError(e.message) } finally { setLoading(false) }
     }, [clusterId])
     useEffect(() => { load() }, [load])
-    const [job, follow, clearJob] = useJob(clusterId, load)
+    const [job, follow, clearJob] = useJob(clusterId, (j) => {
+        load()
+        // what was compared with the revision before no longer holds for this release
+        setDrift(d => d?.releases ? { ...d, releases: d.releases.filter(x => !(x.namespace === j.namespace && x.release === j.release)) } : d)
+    })
+    // an operation that still runs (the page was reloaded, or a colleague started it)
+    useEffect(() => { const j = data?.running?.[0]; if (j && job?.status !== 'running') follow(j) }, [data])   // eslint-disable-line react-hooks/exhaustive-deps
     // Helm drift: what was changed by hand since Helm deployed it (a dry-run diff of every release)
     const [drift, setDrift] = useState(null)
+    const driftRun = useRef(0)
     const checkDrift = async () => {
+        const n = ++driftRun.current
         setDrift({ loading: true })
-        try { setDrift(await json(await apiFetch(`/api/clusters/${clusterId}/apps/drift`))) } catch (e) { setDrift({ error: e.message }) }
+        try {
+            // many releases: the server goes on and is asked again until it is done
+            for (let i = 0; i < 20; i++) {
+                const d = await json(await apiFetch(`/api/clusters/${clusterId}/apps/drift`))
+                if (n !== driftRun.current) return
+                if (!d.running) return setDrift(d)
+                await new Promise(r => setTimeout(r, 1000))
+            }
+            throw new Error('The check did not finish — try again later')
+        } catch (e) { if (n === driftRun.current) setDrift({ error: e.message }) }
     }
+    useEffect(() => () => { driftRun.current++ }, [])
+    const drifted = (drift?.releases || []).filter(x => x.drifted).length
+    const driftFailed = (drift?.releases || []).filter(x => x.error).length, driftChecked = (drift?.releases || []).length - driftFailed
     const driftOf = (r) => drift?.releases?.find(x => x.namespace === r.namespace && x.release === r.name) || null
 
     const needle = q.trim().toLowerCase()
@@ -385,12 +447,12 @@ export default function AppsTab({ clusterId }) {
                 { label: 'Releases deployed', value: ok, total: items.length, pct: 100 * ok / items.length, tone: ok === items.length ? 'ok' : 'warn' },
                 { label: 'Failed', value: broken, tone: broken ? 'bad' : undefined },
                 { label: 'In progress / stuck', value: working, tone: working ? 'warn' : undefined },
-                { label: drift?.releases ? 'Changed by hand' : 'Drift — not checked yet', value: drift?.releases ? drift.drifted : '—', tone: drift?.drifted ? 'warn' : undefined },
+                { label: drift?.releases ? 'Changed by hand' : 'Drift — not checked yet', value: drift?.releases ? drifted : '—', tone: drifted ? 'warn' : undefined },
                 { label: 'Add-on releases', value: items.filter(i => i.addon).length }
             ]
         }
     })() : null
-    const upgrade = (r, detail) => setDialog({ release: r.name, namespace: r.namespace, chart: r.chart, version: '', values: detail?.values ? yamlOf(detail.values) : '' })
+    const upgrade = (r) => setDialog({ release: r.name, namespace: r.namespace, chart: r.chart, version: r.version })
 
     return (
         <div className="space-y-5">
@@ -406,19 +468,20 @@ export default function AppsTab({ clusterId }) {
                 {bay && <SlotBoard items={bay.items} picked={picked} onPick={(i) => { setPicked(i.id); scrollToItem(i.dom) }} placeholder="Find a release" empty="No releases yet."
                     extraFilters={[['addons', 'Add-ons', i => i.addon], ['mine', 'Your apps', i => !i.addon]]} />}
                 {drift?.error && <p className="flex items-center gap-1.5 text-xs text-red-300"><AlertTriangle className="w-3.5 h-3.5" />Drift: {drift.error}</p>}
-                {drift?.releases && <p className={`flex items-center gap-1.5 rounded-xl border p-2.5 text-xs ${drift.drifted ? 'border-amber-400/25 text-amber-100' : 'border-emerald-400/25 text-emerald-100'}`}><GitCompare className="w-3.5 h-3.5" />{drift.drifted ? `${drift.drifted} of ${drift.checked} release${drift.checked === 1 ? '' : 's'} changed by hand — open one to see what and restore it.` : `No drift: all ${drift.checked} release${drift.checked === 1 ? ' is' : 's are'} as Helm deployed them.`}{drift.skipped ? ` (${drift.skipped} not checked — up to 40 at a time)` : ''}</p>}
+                {drift?.releases && <p className={`flex items-start gap-1.5 rounded-xl border p-2.5 text-xs ${drifted || driftFailed ? 'border-amber-400/25 text-amber-100' : 'border-emerald-400/25 text-emerald-100'}`}><GitCompare className="w-3.5 h-3.5 mt-px shrink-0" /><span>{drifted ? `${drifted} of ${driftChecked} release${driftChecked === 1 ? '' : 's'} changed by hand — open one to see what and restore it.` : driftChecked ? `No drift: ${driftChecked} release${driftChecked === 1 ? ' is' : 's are'} as Helm deployed ${driftChecked === 1 ? 'it' : 'them'}.` : 'No release could be checked.'}{driftFailed ? ` ${driftFailed} could not be checked.` : ''}{drift.skipped ? ` ${drift.skipped} not checked — up to 40 at a time.` : ''}</span></p>}
                 {data?.freeze && <p className="flex items-center gap-1.5 rounded-xl border border-sky-400/25 bg-sky-500/[0.05] p-2.5 text-xs text-sky-100"><Snowflake className="w-3.5 h-3.5" />Change freeze until {new Date(data.freeze.until).toLocaleString()}: {data.freeze.reason}{isAdmin ? ' — admins may override with a reason.' : ''}</p>}
                 {data?.readOnlyReason && <p className="flex items-center gap-1.5 text-[11px] text-slate-400"><Lock className="w-3.5 h-3.5" />{data.readOnlyReason}</p>}
                 {data?.hidden > 0 && <p className="text-[11px] text-slate-500">{data.hidden} release{data.hidden === 1 ? '' : 's'} in namespaces you do not have.</p>}
-                {error && <p className="flex items-center gap-1.5 text-xs text-red-300"><AlertTriangle className="w-3.5 h-3.5" />{error}</p>}
+                {error && <LoadError what={data ? 'Could not refresh — this is what was read before' : 'Could not read the apps'} error={error} onRetry={load} busy={loading} />}
                 {loading && !data && <div className="flex justify-center py-8"><Loader2 className="w-5 h-5 animate-spin text-blue-400" /></div>}
                 {data && (data.releases.length ? (
                     <>
                         <p className="pt-2 text-[10px] font-bold uppercase tracking-[0.2em] text-slate-500 border-t border-white/[0.06]">Releases — details, history, values and actions</p>
                         <div className="relative w-64 max-w-full"><Search className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-500" /><input value={q} onChange={e => setQ(e.target.value)} placeholder="Search releases" className="kz-input !py-1.5 !pl-8 !text-xs" aria-label="Search releases" /></div>
+                        {!releases.length && <p className="text-sm text-slate-500">No release matches "{q}".</p>}
                         <ul className="space-y-2">{releases.map(r => <ReleaseRow key={`${r.namespace}/${r.name}`} clusterId={clusterId} r={r} can={data.can} isAdmin={isAdmin} freeze={data.freeze} drift={driftOf(r)} onJob={follow} onUpgrade={upgrade} />)}</ul>
                     </>
-                ) : <p className="text-sm text-slate-500 py-2">No Helm releases{data.hidden ? ' you can see' : ''} on this cluster yet.</p>)}
+                ) : <p className="text-sm text-slate-500 py-2">No Helm releases{data.hidden ? ' you can see' : ''} on this cluster yet.{data.can?.deploy ? ' "Install an app" puts the first one on it.' : ''}</p>)}
             </div>
             {(featureUsable('rollouts') || featureUsable('autoscale')) && <ProgressivePanel clusterId={clusterId} rollouts={featureUsable('rollouts')} autoscale={featureUsable('autoscale')} />}
             {featureOn('appMetrics') && <MetricsPanel clusterId={clusterId} />}

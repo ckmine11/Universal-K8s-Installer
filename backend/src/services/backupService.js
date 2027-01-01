@@ -4,6 +4,10 @@ import { fileURLToPath } from 'url';
 import { encrypt, decrypt } from '../utils/cryptoUtils.js';
 import { clusterStore } from './clusterStore.js';
 import { DATA_DIR } from '../utils/paths.js';
+import { writeFileAtomicSync, writeFileAtomic } from '../utils/atomicWrite.js';
+
+// add-ons are kept as { monitoring: true } (older records: a list) → their names
+const addonNames = (a) => (Array.isArray(a) ? a.map(String) : Object.keys(a || {}).filter(k => a[k])).sort();
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -78,6 +82,9 @@ export class BackupService {
             const allClusters = JSON.parse(fs.readFileSync(this.DATA_PATH, 'utf-8'));
             const userClusters = allClusters.filter(c => c.ownerId === userId);
 
+            // an empty file looks like a backup and saves nothing
+            if (!userClusters.length && reason === 'manual') return { success: false, status: 400, error: 'Nothing to back up: a backup holds the clusters you added yourself, and there are none.' };
+
             // Encrypt node credentials (password/sshKey) at rest in the backup file
             const securedClusters = this.mapCredentials(userClusters, encrypt);
 
@@ -87,7 +94,7 @@ export class BackupService {
             const backupPath = path.join(this.BACKUP_DIR, backupFilename);
 
             // Write only this user's clusters (credentials encrypted) to the backup file
-            fs.writeFileSync(backupPath, JSON.stringify(securedClusters, null, 2));
+            writeFileAtomicSync(backupPath, JSON.stringify(securedClusters, null, 2));
 
             // Get file stats
             const stats = fs.statSync(backupPath);
@@ -171,9 +178,6 @@ export class BackupService {
                 };
             }
 
-            // Create a backup of current state before restoring
-            const currentBackup = this.createBackup('pre-restore', userId);
-
             // Read the backup clusters and decrypt credentials back to usable form
             const rawBackup = JSON.parse(fs.readFileSync(backupPath, 'utf-8'));
             const restoredClusters = this.mapCredentials(rawBackup, decrypt);
@@ -181,6 +185,12 @@ export class BackupService {
             // Validate that the restored clusters belong to the user
             if (restoredClusters.some(c => c.ownerId !== userId)) {
                 return { success: false, error: 'Backup contains data belonging to another user' };
+            }
+
+            // The way back: without a copy of what is there now, nothing is replaced
+            const currentBackup = fs.existsSync(this.DATA_PATH) ? this.createBackup('pre-restore', userId) : null;
+            if (currentBackup && !currentBackup.success) {
+                return { success: false, error: `Could not save the current state first (${currentBackup.error}) — nothing was changed.` };
             }
 
             // Read-modify-write under the cluster store's lock so a concurrent
@@ -193,9 +203,11 @@ export class BackupService {
 
                 // Remove existing clusters for this user and append the restored ones
                 allClusters = allClusters.filter(c => c.ownerId !== userId);
-                allClusters.push(...restoredClusters);
+                // (a cluster that belongs to someone else by now stays theirs)
+                const taken = new Set(allClusters.map(c => c.id));
+                allClusters.push(...restoredClusters.filter(c => !taken.has(c.id)));
 
-                fs.writeFileSync(this.DATA_PATH, JSON.stringify(allClusters, null, 2));
+                await writeFileAtomic(this.DATA_PATH, JSON.stringify(allClusters, null, 2));
             });
 
             console.log(`✓ Restored from backup: ${backupFilename} for user ${userId}`);
@@ -223,7 +235,8 @@ export class BackupService {
     static cleanupOldBackups(userId, keepCount = 10) {
         try {
             if (!userId) return { success: false, error: 'User ID is required for cleanup' };
-            const backups = this.listBackups(userId);
+            // only the daily ones: a manual backup or the copy made before a restore is not pushed out by them
+            const backups = this.listBackups(userId).filter(b => /-auto\.json$/.test(b.filename));
 
             if (backups.length <= keepCount) {
                 return {
@@ -306,13 +319,13 @@ export class BackupService {
                 clusterName: c.clusterName,
                 k8sVersion: c.k8sVersion,
                 nodeCount: (c.masterNodes?.length || 0) + (c.workerNodes?.length || 0),
-                addons: c.addons || [],
+                addons: addonNames(c.addons),
                 status: c.status
             });
             const fingerprint = (c) => JSON.stringify([
                 c.clusterName, c.k8sVersion, c.networkPlugin,
                 (c.masterNodes?.length || 0) + (c.workerNodes?.length || 0),
-                [...(c.addons || [])].sort()
+                addonNames(c.addons)
             ]);
 
             const curById = new Map(currentClusters.map(c => [c.id, c]));

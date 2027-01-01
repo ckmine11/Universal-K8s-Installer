@@ -7,7 +7,7 @@ import { clusterStore } from '../services/clusterStore.js'
 import { requireApproval, protectedTarget } from '../services/approvals.js'
 import { capabilities } from '../services/clusterAccess.js'
 import { deliveryStore, checkFreeze } from '../services/deliveryStore.js'
-import { listReleases, listNamespaces, releaseDetail, cleanDeploy, previewDeploy, deploy, rollback, uninstall, findJob, jobView, RELEASE, NAMESPACE } from '../services/helmApps.js'
+import { listReleases, listNamespaces, releaseDetail, cleanDeploy, previewDeploy, deploy, rollback, uninstall, findJob, jobView, runningJobs, splitChart, RELEASE, NAMESPACE } from '../services/helmApps.js'
 import { signGateFor } from '../services/signGate.js'
 import { scoreRisk, riskFacts, explainRisk } from '../services/deployRisk.js'
 import { checkDrift } from '../services/helmDrift.js'
@@ -84,6 +84,7 @@ router.get('/:id/apps', requirePermission('app:view'), async (req, res) => {
             releases, hidden: all.length - releases.length,
             environments: envs.filter(e => !nss || nsMatches(nss, e.namespace)),
             freeze: deliveryStore.activeFreeze(cluster.orgId, cluster.id),
+            running: runningJobs(cluster.id).filter(j => inScope(req.user, cluster, j.namespace)).map(jobView),
             can: { values: canOn(req.user, 'app:values', cluster), deploy: canOn(req.user, 'app:deploy', cluster) && write?.ok !== false, delete: canOn(req.user, 'app:delete', cluster) && write?.ok !== false },
             readOnlyReason: write?.ok === false ? write.why : null
         })
@@ -158,7 +159,7 @@ router.post('/:id/apps/risk', requireFeature('deployRisk'), requirePermission('a
         const current = releases.find(r => r.namespace === d.namespace && r.name === d.release) || null
         const history = current ? (await releaseDetail(cluster, d.namespace, d.release).catch(() => ({ history: [] }))).history : []
         const incidents = incidentDetector.getIncidents().filter(i => i.clusterId === cluster.id && i.namespace === d.namespace && !['resolved', 'cleared'].includes(i.status))
-        const toVersion = d.version || /-(v?\d[\w.+-]*)$/.exec(preview.chart || '')?.[1] || null
+        const toVersion = d.version || splitChart(preview.chart)?.[2] || null
         const risk = scoreRisk({ preview, current, toVersion, env, history, incidents })
         let ai = null
         if (!canOn(req.user, 'ai:use')) ai = { unavailable: 'Your role may not ask KubeEZ AI — the score above is KubeEZ\'s own.' }
@@ -172,14 +173,36 @@ router.post('/:id/apps/risk', requireFeature('deployRisk'), requirePermission('a
 })
 
 // Helm drift: what was changed by hand since Helm deployed it (a dry-run diff; nothing changes)
+// A check of many releases takes minutes, longer than a proxy waits: it goes on by
+// itself, { running: true } is answered meanwhile and the page asks again.
+const DRIFT_ANSWER_MS = 60e3
+const driftRuns = new Map()   // cluster + what the member may see → { promise, done, at }
 router.get('/:id/apps/drift', requireFeature('helmDrift'), requirePermission('app:view'), async (req, res) => {
     const cluster = await visibleCluster(req, res)
     if (!cluster) return
     try {
-        const all = await withTimeout(listReleases(cluster), 90e3, 'The cluster did not answer in time')
-        const mine = all.filter(r => inScope(req.user, cluster, r.namespace))
-        const results = await withTimeout(checkDrift(cluster, mine), 600e3, 'The drift check did not finish in time')
-        res.json({ releases: results, drifted: results.filter(r => r.drifted).length, checked: results.length, skipped: Math.max(0, mine.length - results.length), at: new Date().toISOString() })
+        const key = `${cluster.id}|${JSON.stringify(accessOn(req.user, cluster).namespaces || null)}`
+        for (const [k, r] of driftRuns) if (r.at && Date.now() - r.at > 2 * 60e3) driftRuns.delete(k)
+        let run = driftRuns.get(key)
+        if (!run) {
+            run = { at: null }
+            run.promise = (async () => {
+                const all = await withTimeout(listReleases(cluster), 90e3, 'The cluster did not answer in time')
+                const mine = all.filter(r => inScope(req.user, cluster, r.namespace))
+                const results = await withTimeout(checkDrift(cluster, mine), 600e3, 'The drift check did not finish in time')
+                return { releases: results, drifted: results.filter(r => r.drifted).length, checked: results.filter(r => !r.error).length, failed: results.filter(r => r.error).length, skipped: Math.max(0, mine.length - results.length), at: new Date().toISOString() }
+            })()
+            run.promise.catch(() => { }).finally(() => { run.at = Date.now() })
+            driftRuns.set(key, run)
+        }
+        let timer
+        const late = new Promise(r => { timer = setTimeout(() => r(null), DRIFT_ANSWER_MS) })
+        let out
+        // an answer is handed out once: the next "Check drift" looks again
+        try { out = await Promise.race([run.promise, late]) } catch (e) { driftRuns.delete(key); throw e } finally { clearTimeout(timer) }
+        if (!out) return res.status(202).json({ running: true })
+        driftRuns.delete(key)
+        res.json(out)
     } catch (e) { fail(res, e) }
 })
 router.get('/:id/apps/:ns/:name/drift', requireFeature('helmDrift'), requirePermission('app:view'), async (req, res) => {
@@ -209,7 +232,10 @@ router.post('/:id/apps', requirePermission('app:deploy'), validDeploy, requireAp
     } catch (e) { fail(res, e) }
 })
 
-router.post('/:id/apps/:ns/:name/rollback', requirePermission('app:deploy'), requireApproval('app:deploy', { always: always('app:deploy') }), async (req, res) => {
+// a request that cannot work is 400 before a second person is asked to approve it
+const validRelease = (req, res, next) => NAMESPACE.test(req.params.ns) && RELEASE.test(req.params.name) ? next() : res.status(400).json({ error: 'Not a valid release' })
+const validRevision = (req, res, next) => { const n = Number(req.body?.revision); return Number.isInteger(n) && n > 0 ? next() : res.status(400).json({ error: 'Pick the revision to roll back to' }) }
+router.post('/:id/apps/:ns/:name/rollback', requirePermission('app:deploy'), validRelease, validRevision, requireApproval('app:deploy', { always: always('app:deploy') }), async (req, res) => {
     const cluster = await visibleCluster(req, res)
     if (!cluster) return
     const { ns, name } = req.params
@@ -225,7 +251,7 @@ router.post('/:id/apps/:ns/:name/rollback', requirePermission('app:deploy'), req
     } catch (e) { fail(res, e) }
 })
 
-router.delete('/:id/apps/:ns/:name', requirePermission('app:delete'), requireApproval('app:uninstall', { always: always('app:uninstall') }), async (req, res) => {
+router.delete('/:id/apps/:ns/:name', requirePermission('app:delete'), validRelease, requireApproval('app:uninstall', { always: always('app:uninstall') }), async (req, res) => {
     const cluster = await visibleCluster(req, res)
     if (!cluster) return
     const { ns, name } = req.params

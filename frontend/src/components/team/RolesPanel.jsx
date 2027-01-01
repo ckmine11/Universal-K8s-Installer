@@ -4,27 +4,30 @@ import { Link } from 'react-router-dom'
 import { apiFetch } from '../../context/AuthContext'
 import { useToast } from '../ToastProvider'
 import SpotlightCard from '../ui/Spotlight'
+import { useAsk } from '../ui/Dialog'
 import RoleEditor, { KUBE_INFO } from './RoleEditor'
 
 // Roles tab of Team & Roles: how it works, the built-in roles, the custom ones.
 export default function RolesPanel({ meta, onChanged }) {
     const { toast } = useToast()
+    const [ask, question] = useAsk()
     const [editing, setEditing] = useState(null)   // null | 'new' | role | { copyOf }
     const [deleting, setDeleting] = useState(null)
 
     const del = async (r) => {
-        if (!window.confirm(`Delete the role "${r.name}"?`)) return
+        if (!await ask({ title: `Delete the role ${r.name}?`, text: 'This cannot be undone.', confirm: 'Delete role', danger: true })) return
         setDeleting(r.id)
         try {
             const res = await apiFetch(`/api/roles/${r.id}`, { method: 'DELETE' })
             const d = await res.json().catch(() => ({}))
             if (!res.ok) throw new Error(d.error || 'Could not delete the role')
             toast({ title: 'Role deleted', message: d.message, type: 'success' }); onChanged()
-        } catch (e) { toast({ title: 'Role still in use', message: e.message, type: 'error' }) } finally { setDeleting(null) }
+        } catch (e) { toast({ title: 'Role not deleted', message: e.message, type: 'error' }) } finally { setDeleting(null) }
     }
 
     return (
         <div className="space-y-6">
+            {question}
             {/* how it works */}
             <div className="grid md:grid-cols-3 gap-3">
                 {[

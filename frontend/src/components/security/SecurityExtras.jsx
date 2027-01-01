@@ -352,7 +352,7 @@ export function SecurityAutomation({ clusterId, canInstall, limited }) {
             const d = await getJson(url, { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
             if (d.policy) take(d)
             if (key === 'send') getJson(`/api/clusters/${clusterId}/security/automation`).then(take, () => { })
-            setMsg(m => ({ ...m, [key]: { ok: true, text: key === 'send' ? 'Sent to the alert channels (Settings → Alerts).' : 'Saved.' } }))
+            setMsg(m => ({ ...m, [key]: { ok: true, text: key === 'send' ? 'Sent to the alert channels (Workspace → Alerts).' : 'Saved.' } }))
         } catch (e) {
             if (e.data?.policy) take(e.data)
             setMsg(m => ({ ...m, [key]: { ok: false, text: e.message } }))
@@ -412,9 +412,9 @@ export function SecurityAutomation({ clusterId, canInstall, limited }) {
             {featuresKnown() && !featureIncluded('securityWeekly') ? <ProLock feature="securityWeekly">A weekly security summary of this cluster in Slack, Teams, email or Telegram: totals, the change since last week, what to fix first, compliance scores and the scanner's health.</ProLock> : (
                 <div className="kz-bay rounded-2xl p-4 sm:p-5 space-y-3 text-xs">
                     <div className="flex items-center gap-2"><Mail className="w-5 h-5 text-blue-300" /><h3 className="text-base font-semibold text-white">Weekly security report</h3></div>
-                    <p className="text-slate-400">Sent to your alert channels (Settings → Alerts: Slack, Teams, email, Telegram, webhook): critical / high / fixable totals, the change in 7 days, the 5 images to fix first, compliance scores, the image policy and any scanner problem — with a link to this page for the PDF.</p>
+                    <p className="text-slate-400">Sent to your alert channels (Workspace → Alerts: Slack, Teams, email, Telegram, webhook): critical / high / fixable totals, the change in 7 days, the 5 images to fix first, compliance scores, the image policy and any scanner problem — with a link to this page for the PDF.</p>
                     <HowTo id="weekly" steps={[
-                        <>Add an alert channel first: <Link to="/settings" className="text-blue-300 hover:underline">Settings → Alerts</Link> (Slack, Teams, email, Telegram or webhook). Keep the event "Weekly security report" on.</>,
+                        <>Add an alert channel first: <Link to="/alerts" className="text-blue-300 hover:underline">Workspace → Alerts</Link> (Slack, Teams, email, Telegram or webhook). Keep the event "Weekly security report" on.</>,
                         <>Tick <b>Send every week</b>, pick the day and hour (server time), click <b>Save</b>.</>,
                         <>Click <b>Send one now</b> to check that it arrives — the "Last sent" line updates.</>,
                         'Every week the report then arrives by itself; to stop it, untick and Save.'

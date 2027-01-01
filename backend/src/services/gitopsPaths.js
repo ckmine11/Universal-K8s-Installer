@@ -69,7 +69,7 @@ async function listFiles(h, revision) {
         const ref = revision === 'HEAD' ? (await getJson(base, `The repository ${h.label}`)).default_branch : revision
         const t = await getJson(`${base}/git/trees/${encodeURIComponent(ref)}?recursive=1`, `${ref} of ${h.label}`)
         return { ref, truncated: !!t.truncated, files: (t.tree || []).filter(x => x.type === 'blob').map(x => x.path),
-            raw: (p) => `https://raw.githubusercontent.com/${h.owner}/${h.repo}/${encodeURIComponent(ref)}/${p.split('/').map(encodeURIComponent).join('/')}` }
+            raw: (p) => `https://raw.githubusercontent.com/${h.owner}/${h.repo}/${ref.split('/').map(encodeURIComponent).join('/')}/${p.split('/').map(encodeURIComponent).join('/')}` }
     }
     const base = `https://gitlab.com/api/v4/projects/${encodeURIComponent(h.project)}`
     const ref = revision === 'HEAD' ? (await getJson(base, `The repository ${h.label}`)).default_branch : revision

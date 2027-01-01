@@ -4,6 +4,8 @@ import { BackupService } from '../services/backupService.js';
 import { requireAuth } from '../middleware/authMiddleware.js';
 import { authService } from '../services/authService.js';
 import { canUseBackups } from '../config/planFeatures.js';
+import { clusterStore } from '../services/clusterStore.js';
+import { approvalStore } from '../services/approvalStore.js';
 
 export const healthRouter = express.Router();
 
@@ -99,16 +101,22 @@ healthRouter.get('/detailed', requireAuth, (req, res) => {
  * Backup system health
  * GET /api/health/backups
  */
-healthRouter.get('/backups', requireAuth, (req, res) => {
+healthRouter.get('/backups', requireAuth, async (req, res) => {
     try {
         if (!ensureBackupAccess(req, res)) return;
         const stats = BackupService.getStats(req.user.id);
         const backups = BackupService.listBackups(req.user.id);
 
+        // a backup holds the clusters this person added — say which ones are in someone else's
+        const all = (await clusterStore.getClusters()).filter(c => c.ownerId === req.user.id || (c.orgId && c.orgId === req.user.orgId));
+        const others = {};
+        for (const c of all) if (c.ownerId !== req.user.id) { const who = authService.getUserById(c.ownerId)?.username || 'a removed member'; (others[who] ||= []).push(c.clusterName || c.id); }
+
         res.json({
             status: 'healthy',
             backupSystem: {
                 enabled: true,
+                covers: { mine: all.filter(c => c.ownerId === req.user.id).map(c => c.clusterName || c.id), others: Object.entries(others).map(([username, clusters]) => ({ username, clusters })) },
                 stats,
                 recentBackups: backups.map(b => ({
                     filename: b.filename,
@@ -133,10 +141,11 @@ healthRouter.post('/backups', requireAuth, (req, res) => {
     try {
         if (!ensureBackupAccess(req, res)) return;
         const result = BackupService.createBackup('manual', req.user.id);
+        const { path: _path, ...out } = result;   // the server's own path stays here
         if (result.success) {
-            res.json(result);
+            res.json(out);
         } else {
-            res.status(500).json(result);
+            res.status(result.status || 500).json(out);
         }
     } catch (error) {
         res.status(500).json({ success: false, error: error.message });
@@ -153,6 +162,11 @@ healthRouter.post('/backups/restore', requireAuth, async (req, res) => {
         const { filename } = req.body;
         if (!filename) return res.status(400).json({ success: false, error: 'Missing backup filename' });
 
+        // a restore may not be the way around "removing a cluster needs a second person"
+        if (approvalStore.settings(req.user.orgId).actions?.['cluster:delete']) {
+            const p = BackupService.previewRestore(filename, req.user.id);
+            if (p.removed?.length) return res.status(409).json({ success: false, error: `This restore would remove ${p.removed.map(c => c.clusterName).join(', ')}, and removing a cluster needs a second admin's approval in this workspace. Remove ${p.removed.length > 1 ? 'them' : 'it'} on the Clusters page first, then restore.` });
+        }
         const result = await BackupService.restoreBackup(filename, req.user.id);
         if (result.success) {
             res.json(result);

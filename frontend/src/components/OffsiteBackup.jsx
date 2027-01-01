@@ -1,9 +1,12 @@
 import { useState, useEffect } from 'react'
 import { createPortal } from 'react-dom'
 import { apiFetch } from '../context/AuthContext'
+import CopyButton from './ui/CopyButton'
+import LoadError from './ui/LoadError'
+import { useAsk } from './ui/Dialog'
 import {
     Cloud, Server, Boxes, Loader2, CheckCircle2, AlertTriangle, KeyRound,
-    RefreshCw, Unplug, Pencil, Download, Copy, X, HardDrive, ShieldCheck
+    RefreshCw, Unplug, Pencil, Download, X, HardDrive, ShieldCheck
 } from 'lucide-react'
 
 // Offsite (S3 / MinIO) target for etcd backups — one per workspace.
@@ -17,9 +20,13 @@ const PROVIDERS = {
 
 const AWS_REGIONS = [
     ['ap-south-1', 'Asia Pacific (Mumbai)'], ['ap-south-2', 'Asia Pacific (Hyderabad)'],
-    ['ap-southeast-1', 'Asia Pacific (Singapore)'], ['me-central-1', 'Middle East (UAE)'],
-    ['eu-west-1', 'Europe (Ireland)'], ['eu-central-1', 'Europe (Frankfurt)'],
-    ['us-east-1', 'US East (N. Virginia)'], ['us-west-2', 'US West (Oregon)']
+    ['ap-southeast-1', 'Asia Pacific (Singapore)'], ['ap-southeast-2', 'Asia Pacific (Sydney)'], ['ap-southeast-3', 'Asia Pacific (Jakarta)'],
+    ['ap-northeast-1', 'Asia Pacific (Tokyo)'], ['ap-northeast-2', 'Asia Pacific (Seoul)'], ['ap-northeast-3', 'Asia Pacific (Osaka)'], ['ap-east-1', 'Asia Pacific (Hong Kong)'],
+    ['me-central-1', 'Middle East (UAE)'], ['me-south-1', 'Middle East (Bahrain)'], ['il-central-1', 'Israel (Tel Aviv)'], ['af-south-1', 'Africa (Cape Town)'],
+    ['eu-west-1', 'Europe (Ireland)'], ['eu-west-2', 'Europe (London)'], ['eu-west-3', 'Europe (Paris)'], ['eu-central-1', 'Europe (Frankfurt)'],
+    ['eu-central-2', 'Europe (Zurich)'], ['eu-north-1', 'Europe (Stockholm)'], ['eu-south-1', 'Europe (Milan)'], ['eu-south-2', 'Europe (Spain)'],
+    ['us-east-1', 'US East (N. Virginia)'], ['us-east-2', 'US East (Ohio)'], ['us-west-1', 'US West (N. California)'], ['us-west-2', 'US West (Oregon)'],
+    ['ca-central-1', 'Canada (Central)'], ['sa-east-1', 'South America (São Paulo)']
 ]
 
 const EMPTY = { endpoint: '', region: 'ap-south-1', bucket: '', prefix: 'kubeez', accessKey: '', secretKey: '', insecureTls: false }
@@ -51,6 +58,8 @@ function recoveryFile(key) {
 
 export default function OffsiteBackup({ clusterId, offsite, canConfigure, canSync, onChanged }) {
     const [cfg, setCfg] = useState(null)          // GET /api/offsite (no secrets)
+    const [loadErr, setLoadErr] = useState(null)
+    const [ask, question] = useAsk()
     const [editing, setEditing] = useState(null)  // provider key while the form is open
     const [form, setForm] = useState(EMPTY)
     const [busy, setBusy] = useState(null)        // 'test' | 'save' | 'sync' | 'disconnect'
@@ -59,12 +68,16 @@ export default function OffsiteBackup({ clusterId, offsite, canConfigure, canSyn
     const [keyPanel, setKeyPanel] = useState(false)
     const [ownKey, setOwnKey] = useState('')
     const [savedKey, setSavedKey] = useState(false)
+    const [viewing, setViewing] = useState(false)   // looked up again, not a new key
 
     const load = async () => {
+        setLoadErr(null)
         try {
             const r = await apiFetch('/api/offsite')
-            if (r.ok) setCfg(await r.json())
-        } catch { /* panel still works without it */ }
+            const j = await r.json().catch(() => ({}))
+            if (!r.ok) throw new Error(j.error || `HTTP ${r.status}`)
+            setCfg(j)
+        } catch (e) { setLoadErr(e.message) }
     }
     useEffect(() => { load() }, [])
 
@@ -80,9 +93,11 @@ export default function OffsiteBackup({ clusterId, offsite, canConfigure, canSyn
     const set = (k) => (e) => setForm(f => ({ ...f, [k]: e.target.type === 'checkbox' ? e.target.checked : e.target.value }))
 
     const call = async (method, path, payload) => {
-        const r = await apiFetch(path, { method, body: payload ? JSON.stringify(payload) : undefined })
-        const data = await r.json().catch(() => ({}))
-        return { ok: r.ok && data.ok !== false, data }
+        try {
+            const r = await apiFetch(path, { method, body: payload ? JSON.stringify(payload) : undefined })
+            const data = await r.json().catch(() => ({}))
+            return { ok: r.ok && data.ok !== false, data }
+        } catch { return { ok: false, data: { error: 'The KubeEZ server could not be reached — check your connection and try again.' } } }
     }
 
     const test = async () => {
@@ -99,7 +114,7 @@ export default function OffsiteBackup({ clusterId, offsite, canConfigure, canSyn
         if (!ok) { setResult({ ok: false, msg: data.error || 'Could not connect' }); return }
         setEditing(null)
         setCfg(data)
-        if (data.recoveryKey) { setRecoveryKey(data.recoveryKey); setSavedKey(false) }
+        if (data.recoveryKey) { setRecoveryKey(data.recoveryKey); setSavedKey(false); setViewing(false) }
         onChanged?.()
     }
 
@@ -114,28 +129,32 @@ export default function OffsiteBackup({ clusterId, offsite, canConfigure, canSyn
     }
 
     const disconnect = async () => {
-        if (!window.confirm('Disconnect offsite storage? New snapshots will stay on the node only. Backups already in the bucket are NOT deleted.')) return
+        if (!await ask({ title: 'Disconnect the offsite storage?', text: 'For the whole workspace: new snapshots stay on each cluster\'s own control-plane only. Backups already in the bucket are not deleted, and the recovery key is kept.', confirm: 'Disconnect', danger: true })) return
         setBusy('disconnect')
-        const { data } = await call('DELETE', '/api/offsite')
-        setBusy(null); setCfg(data); setResult(null); onChanged?.()
+        const { ok, data } = await call('DELETE', '/api/offsite')
+        setBusy(null)
+        if (!ok) return setResult({ ok: false, msg: data.error || 'Not disconnected' })
+        setCfg(data); setResult(null); onChanged?.()
     }
 
     const showRecoveryKey = async () => {
         const { ok, data } = await call('GET', '/api/offsite/recovery-key')
-        if (ok) { setRecoveryKey(data.recoveryKey); setSavedKey(true) }
+        if (ok) { setRecoveryKey(data.recoveryKey); setSavedKey(true); setViewing(true) }
         else setResult({ ok: false, msg: data.error || 'Could not load the recovery key' })
     }
 
     // Bring your own key / rotate: new bundles use the new key, older ones keep theirs
     const changeKey = async (own) => {
-        if (!window.confirm(own ? 'Use your own key for new offsite backups? Keep it safe — KubeEZ shows it only now. Older backups stay readable with their earlier key.' : 'Generate a new key for new offsite backups? Older backups stay readable with their earlier key.')) return
+        if (!await ask(own
+            ? { title: 'Use your own key for new backups?', text: 'Keep a copy of it outside KubeEZ. Older backups stay readable with their earlier key, which KubeEZ keeps.', confirm: 'Use my key' }
+            : { title: 'Make a new encryption key?', text: 'New backups use it. Older backups stay readable with their earlier key, which KubeEZ keeps — keep your old recovery file for them too.', confirm: 'Make a new key' })) return
         setBusy('key')
         const { ok, data } = await call('PUT', '/api/offsite/key', own ? { key: ownKey } : {})
         setBusy(null)
         if (!ok) return setResult({ ok: false, msg: data.error || 'Key not changed' })
         setCfg(data); setOwnKey(''); setKeyPanel(false)
         setResult({ ok: true, msg: own ? 'Your own key is in use for new backups. Keep a copy offline.' : 'New key in use for new backups — save it now.' })
-        if (data.recoveryKey) { setRecoveryKey(data.recoveryKey); setSavedKey(false) }
+        if (data.recoveryKey) { setRecoveryKey(data.recoveryKey); setSavedKey(false); setViewing(false) }
     }
 
     const download = () => {
@@ -158,6 +177,8 @@ export default function OffsiteBackup({ clusterId, offsite, canConfigure, canSyn
                 Keep an encrypted copy of every snapshot outside this cluster — it survives losing the control-plane disk.
             </p>
 
+            {question}
+            {loadErr && <LoadError what="Could not load the offsite settings" error={loadErr} onRetry={load} className="mb-3" />}
             {result && (
                 <div className={`mb-3 flex items-start gap-2 rounded-xl p-3 text-xs ${result.ok ? 'bg-emerald-500/10 border border-emerald-500/20 text-emerald-300' : 'bg-red-500/10 border border-red-500/20 text-red-300'}`}>
                     {result.ok ? <CheckCircle2 className="w-4 h-4 mt-0.5 shrink-0" /> : <AlertTriangle className="w-4 h-4 mt-0.5 shrink-0" />}
@@ -219,7 +240,7 @@ export default function OffsiteBackup({ clusterId, offsite, canConfigure, canSyn
             )}
 
             {/* ── Not connected: choose a target ─────────────────────────── */}
-            {!connected && !editing && (
+            {cfg && !connected && !editing && (
                 <div>
                     <p className={label}>Where should backups be stored?</p>
                     <div className="flex items-center gap-2 mb-3 text-xs text-slate-300 rounded-xl border border-white/10 bg-white/[0.03] px-3 py-2">
@@ -250,46 +271,46 @@ export default function OffsiteBackup({ clusterId, offsite, canConfigure, canSyn
                 <div className="rounded-xl border border-white/10 bg-white/[0.02] p-4">
                     <div className="flex items-center justify-between mb-3">
                         <p className="text-sm font-bold text-white">Connect {PROVIDERS[editing].name}</p>
-                        <button onClick={() => { setEditing(null); setResult(null) }} className="text-slate-400 hover:text-white"><X className="w-4 h-4" /></button>
+                        <button onClick={() => { setEditing(null); setResult(null) }} aria-label="Close the form" className="text-slate-400 hover:text-white"><X className="w-4 h-4" /></button>
                     </div>
                     <div className="grid sm:grid-cols-2 gap-3">
                         {editing === 'aws' ? (
                             <div>
-                                <label className={label}>Region</label>
-                                <select value={form.region} onChange={set('region')} className={input}>
-                                    {AWS_REGIONS.map(([v, n]) => <option key={v} value={v}>{n} — {v}</option>)}
+                                <label className={label} htmlFor="off-region">Region</label>
+                                <select id="off-region" value={form.region} onChange={set('region')} className={input}>
+                                    {(AWS_REGIONS.some(([v]) => v === form.region) ? AWS_REGIONS : [[form.region, 'Current'], ...AWS_REGIONS]).map(([v, n]) => <option key={v} value={v}>{n} — {v}</option>)}
                                 </select>
                             </div>
                         ) : (
                             <div>
-                                <label className={label}>Endpoint URL</label>
-                                <input value={form.endpoint} onChange={set('endpoint')} className={input}
+                                <label className={label} htmlFor="off-endpoint">Endpoint URL</label>
+                                <input id="off-endpoint" value={form.endpoint} onChange={set('endpoint')} className={input}
                                     placeholder={editing === 'minio' ? 'https://minio.mycompany.local:9000' : 'https://<account>.r2.cloudflarestorage.com'} />
                             </div>
                         )}
                         <div>
-                            <label className={label}>Bucket</label>
-                            <input value={form.bucket} onChange={set('bucket')} className={input} placeholder="kubeez-backups" />
+                            <label className={label} htmlFor="off-bucket">Bucket</label>
+                            <input id="off-bucket" value={form.bucket} onChange={set('bucket')} className={input} placeholder="kubeez-backups" />
                         </div>
                         <div>
-                            <label className={label}>Access key</label>
-                            <input value={form.accessKey} onChange={set('accessKey')} className={input} autoComplete="off"
+                            <label className={label} htmlFor="off-accessKey">Access key</label>
+                            <input id="off-accessKey" value={form.accessKey} onChange={set('accessKey')} className={input} autoComplete="off"
                                 placeholder={cfg?.connected ? `keep current (${cfg.accessKeyHint})` : 'AKIA… / minio user'} />
                         </div>
                         <div>
-                            <label className={label}>Secret key</label>
-                            <input type="password" value={form.secretKey} onChange={set('secretKey')} className={input} autoComplete="new-password"
+                            <label className={label} htmlFor="off-secretKey">Secret key</label>
+                            <input id="off-secretKey" type="password" value={form.secretKey} onChange={set('secretKey')} className={input} autoComplete="new-password"
                                 placeholder={cfg?.connected ? 'keep current' : '••••••••'} />
                         </div>
                         <div>
-                            <label className={label}>Folder in bucket</label>
-                            <input value={form.prefix} onChange={set('prefix')} className={input} placeholder="kubeez" />
+                            <label className={label} htmlFor="off-prefix">Folder in bucket</label>
+                            <input id="off-prefix" value={form.prefix} onChange={set('prefix')} className={input} placeholder="kubeez" />
                             <p className="text-[10px] text-slate-600 mt-1">Each cluster gets its own sub-folder.</p>
                         </div>
                         {editing !== 'aws' && (
                             <div>
-                                <label className={label}>Region <span className="normal-case font-normal text-slate-600">(optional)</span></label>
-                                <input value={form.region} onChange={set('region')} className={input} placeholder="us-east-1" />
+                                <label className={label} htmlFor="off-region2">Region <span className="normal-case font-normal text-slate-600">(optional)</span></label>
+                                <input id="off-region2" value={form.region} onChange={set('region')} className={input} placeholder="us-east-1" />
                                 <p className="text-[10px] text-slate-600 mt-1">MinIO: us-east-1 (default) · Cloudflare R2: auto</p>
                             </div>
                         )}
@@ -317,11 +338,11 @@ export default function OffsiteBackup({ clusterId, offsite, canConfigure, canSyn
 
             {/* ── Recovery key ───────────────────────────────────────────── */}
             {recoveryKey && createPortal(
-                <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm">
+                <div role="dialog" aria-modal="true" aria-label="Recovery key" className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm">
                     <div className="glass border border-amber-500/30 rounded-3xl max-w-lg w-full p-7 shadow-2xl">
                         <div className="flex items-center gap-3 mb-3">
                             <KeyRound className="w-6 h-6 text-amber-400" />
-                            <h2 className="text-lg font-black text-white">Save your recovery key</h2>
+                            <h2 className="text-lg font-black text-white">{viewing ? 'Your recovery key' : 'Save your recovery key'}</h2>
                         </div>
                         <p className="text-sm text-slate-300 mb-3">
                             Your offsite backups are encrypted with this key. If KubeEZ itself is ever lost, you need it to open
@@ -330,11 +351,12 @@ export default function OffsiteBackup({ clusterId, offsite, canConfigure, canSyn
                         <code className="block break-all text-xs bg-black/50 border border-white/10 rounded-xl p-3 text-emerald-300 mb-4 select-all">{recoveryKey}</code>
                         <div className="flex flex-wrap gap-2 mb-4">
                             <button onClick={download} className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-black text-xs font-black"><Download className="w-3.5 h-3.5" /> Download key file</button>
-                            <button onClick={() => { navigator.clipboard?.writeText(recoveryKey); setSavedKey(true) }} className="flex items-center gap-1.5 px-4 py-2 rounded-xl border border-white/10 bg-white/5 hover:bg-white/10 text-white text-xs font-bold"><Copy className="w-3.5 h-3.5" /> Copy</button>
+                            <CopyButton text={recoveryKey} />
                         </div>
+                        {!viewing && <label className="flex items-center gap-2 mb-3 text-xs text-slate-300 cursor-pointer"><input type="checkbox" checked={savedKey} onChange={e => setSavedKey(e.target.checked)} /> I stored the key outside this cluster</label>}
                         <button onClick={() => setRecoveryKey(null)} disabled={!savedKey}
                             className="w-full px-4 py-3 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-white font-bold text-xs uppercase tracking-wider disabled:opacity-40">
-                            {savedKey ? 'I have saved it — close' : 'Download or copy the key first'}
+                            {savedKey ? 'Close' : 'Save the key first'}
                         </button>
                     </div>
                 </div>, document.body

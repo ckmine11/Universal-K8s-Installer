@@ -57,6 +57,7 @@ export async function purgeClusters(isGone, { addonSettings = false } = {}) {
     await step('compliance', async () => (await import('./complianceService.js')).complianceStore.purgeClusters(gone))
     await step('cveAlerts', async () => (await import('./cveAlerts.js')).purgeCveAlerts(gone))
     await step('badgesSeen', async () => (await import('./badgeSeen.js')).badgeSeen.purgeClusters(gone))
+    await step('memberRules', async () => (await import('./authService.js')).authService.purgeClusterRules(gone))
     await step('namespaceAccess', async () => (await import('./namespaceAccess.js')).purgeSyncStatus(gone))
     await step('files', async () => purgeFiles(gone))
     if (addonSettings) await step('addonSettings', async () => {

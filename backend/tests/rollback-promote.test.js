@@ -118,7 +118,7 @@ describe('promotion pipeline', () => {
         assert.equal((await call('operator', { release: 'web', from: envs.staging, to: envs.dev, repoId: 'nope' })).status, 400)
         assert.equal((await call('operator', { release: 'web', from: envs.staging, to: envs.dev, repoId, keys: ['__proto__.x'] })).status, 400)
         const p = await call('operator', { release: 'web', from: envs.staging, to: envs.prod, repoId })
-        assert.equal(p.status, 428, JSON.stringify(p.data)); assert.equal(p.data.clusterId, 'r1'); assert.match(p.data.summary, /Promote web into another environment \(main\)/)
+        assert.equal(p.status, 428, JSON.stringify(p.data)); assert.equal(p.data.clusterId, 'r1'); assert.match(p.data.summary, /Promote web from staging to prod \(main\)/)
         const fr = deliveryStore.saveFreeze('org-r', { from: new Date(Date.now() - 1000).toISOString(), until: new Date(Date.now() + 3600e3).toISOString(), reason: 'Sale' }, { clusterIds: ['r1'] })
         try { assert.equal((await call('operator', { release: 'web', from: envs.staging, to: envs.dev, repoId })).status, 423) } finally { deliveryStore.removeFreeze('org-r', fr.id) }
         assert.equal((await call('operator', { release: 'ghost', from: envs.staging, to: envs.dev, repoId })).status, 404)

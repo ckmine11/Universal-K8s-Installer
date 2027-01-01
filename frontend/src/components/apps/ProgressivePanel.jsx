@@ -3,6 +3,8 @@ import { GitMerge, Zap, Loader2, Lock, Plus, Trash2, X } from 'lucide-react'
 import { apiFetch, useAuth } from '../../context/AuthContext'
 import { can } from '../../config/permissions'
 import { useToast } from '../ToastProvider'
+import LoadError from '../ui/LoadError'
+import { useAsk, freezeQuestion } from '../ui/Dialog'
 
 // Canary / blue-green rollouts (Argo Rollouts) and autoscaling (KEDA) of a
 // cluster. Hidden when neither add-on is installed. The server checks every
@@ -13,15 +15,16 @@ const PHASE = { Healthy: 'text-emerald-300', Progressing: 'text-blue-300', Pause
 function Rollouts({ clusterId, isAdmin, canAct }) {
     const { toast } = useToast()
     const [data, setData] = useState(null)
+    const [ask, question] = useAsk()
     const [busy, setBusy] = useState(null)
     const load = useCallback(() => apiFetch(`/api/clusters/${clusterId}/rollouts`).then(json).then(setData).catch(e => setData({ error: e.message })), [clusterId])
     useEffect(() => { load() }, [load])
     const act = async (r, action, overrideFreeze) => {
-        if (action === 'abort' && !window.confirm(`Abort ${r.namespace}/${r.name}? Traffic goes back to the stable version.`)) return
+        if (action === 'abort' && !await ask({ title: `Abort ${r.namespace}/${r.name}?`, text: 'All traffic goes back to the stable version.', confirm: 'Abort', danger: true })) return
         setBusy(`${r.namespace}/${r.name}`)
         try {
             const res = await apiFetch(`/api/clusters/${clusterId}/rollouts/action`, { method: 'POST', body: JSON.stringify({ namespace: r.namespace, name: r.name, action, ...(overrideFreeze ? { overrideFreeze } : {}) }) })
-            if (res.status === 423 && isAdmin && !overrideFreeze) { const d = await res.json().catch(() => ({})); const why = window.prompt(`${d.error}\n\nOverride as admin — why?`); setBusy(null); return why ? act(r, action, why) : undefined }
+            if (res.status === 423 && isAdmin && !overrideFreeze) { const d = await res.json().catch(() => ({})); setBusy(null); const why = (await ask(freezeQuestion(d.error)))?.reason; return why ? act(r, action, why) : undefined }
             const d = await json(res)
             toast({ title: 'Done', message: d.message, type: 'success' }); setTimeout(load, 2000)
         } catch (e) { toast({ title: 'Not done', message: e.message, type: 'error' }) } finally { setBusy(null) }
@@ -30,7 +33,8 @@ function Rollouts({ clusterId, isAdmin, canAct }) {
     return (
         <div className="kz-bay rounded-2xl p-4 sm:p-5 space-y-3">
             <h3 className="flex items-center gap-2 text-sm font-semibold text-white"><GitMerge className="w-4 h-4 text-blue-300" /> Rollouts (canary / blue-green)</h3>
-            {data.error && <p className="text-xs text-amber-200">{data.error}</p>}
+            {question}
+            {data.error && <LoadError what="Could not be read from the cluster" error={data.error} onRetry={load} />}
             {data.rollouts?.length ? <ul className="space-y-2">{data.rollouts.map(r => {
                 const key = `${r.namespace}/${r.name}`
                 return (
@@ -68,24 +72,27 @@ function Rollouts({ clusterId, isAdmin, canAct }) {
 
 const TRIGGER_DEFAULT = { cron: { type: 'cron', timezone: 'Asia/Kolkata', start: '0 9 * * 1-5', end: '0 19 * * 1-5', desiredReplicas: 3 }, cpu: { type: 'cpu', value: 70 }, memory: { type: 'memory', value: 80 }, prometheus: { type: 'prometheus', serverAddress: 'http://prometheus-operated.monitoring.svc:9090', query: '', threshold: 100 } }
 
-function Autoscale({ clusterId, canManage }) {
+function Autoscale({ clusterId, isAdmin, canManage }) {
     const { toast } = useToast()
     const [data, setData] = useState(null)
+    const [ask, question] = useAsk()
     const [open, setOpen] = useState(false)
     const [f, setF] = useState({ namespace: '', kind: 'Deployment', name: '', min: 1, max: 5, triggers: [TRIGGER_DEFAULT.cpu] })
     const [busy, setBusy] = useState(false)
     const load = useCallback(() => apiFetch(`/api/clusters/${clusterId}/autoscale`).then(json).then(setData).catch(e => setData({ error: e.message })), [clusterId])
     useEffect(() => { load() }, [load])
     const setT = (i, k, v) => setF(x => ({ ...x, triggers: x.triggers.map((t, j) => j === i ? { ...t, [k]: v } : t) }))
-    const save = async () => {
+    const save = async (overrideFreeze) => {
         setBusy(true)
         try {
-            const d = await json(await apiFetch(`/api/clusters/${clusterId}/autoscale`, { method: 'POST', body: JSON.stringify({ namespace: f.namespace, target: { kind: f.kind, name: f.name }, min: Number(f.min), max: Number(f.max), triggers: f.triggers }) }))
+            const res = await apiFetch(`/api/clusters/${clusterId}/autoscale`, { method: 'POST', body: JSON.stringify({ namespace: f.namespace, target: { kind: f.kind, name: f.name }, min: Number(f.min), max: Number(f.max), triggers: f.triggers, ...(overrideFreeze ? { overrideFreeze } : {}) }) })
+            if (res.status === 423 && isAdmin && !overrideFreeze) { const d = await res.json().catch(() => ({})); setBusy(false); const why = (await ask(freezeQuestion(d.error)))?.reason; return why ? save(why) : undefined }
+            const d = await json(res)
             toast({ title: 'Autoscaling on', message: d.message, type: 'success' }); setOpen(false); load()
         } catch (e) { toast({ title: 'Not saved', message: e.message, type: 'error' }) } finally { setBusy(false) }
     }
     const remove = async (s) => {
-        if (!window.confirm(`Remove ${s.namespace}/${s.name}? The workload keeps its current replicas.`)) return
+        if (!await ask({ title: `Stop autoscaling ${s.namespace}/${s.target}?`, text: 'The workload keeps the replicas it has now.', confirm: 'Stop autoscaling' })) return
         try { const d = await json(await apiFetch(`/api/clusters/${clusterId}/autoscale/${s.namespace}/${s.name}`, { method: 'DELETE' })); toast({ title: 'Removed', message: d.message, type: 'success' }); load() }
         catch (e) { toast({ title: 'Not removed', message: e.message, type: 'error' }) }
     }
@@ -96,7 +103,8 @@ function Autoscale({ clusterId, canManage }) {
                 <Zap className="w-4 h-4 text-blue-300" /><h3 className="flex-1 text-sm font-semibold text-white">Autoscaling (KEDA)</h3>
                 {canManage && !open && <button onClick={() => setOpen(true)} className="kz-btn-primary !py-1 !px-2 !text-[11px]"><Plus className="w-3 h-3" /> Scale a workload</button>}
             </div>
-            {data.error && <p className="text-xs text-amber-200">{data.error}</p>}
+            {question}
+            {data.error && <LoadError what="Could not be read from the cluster" error={data.error} onRetry={load} />}
             {data.scaledObjects?.length > 0 && <ul className="space-y-1.5">{data.scaledObjects.map(s => (
                 <li key={`${s.namespace}/${s.name}`} className="flex flex-wrap items-center gap-2 rounded-lg border border-white/[0.07] bg-white/[0.02] p-2 text-[11px]">
                     <span className="font-semibold text-white">{s.namespace}/{s.target}</span>
@@ -137,7 +145,7 @@ function Autoscale({ clusterId, canManage }) {
                         {f.triggers.length < 5 && <button onClick={() => setF(x => ({ ...x, triggers: [...x.triggers, TRIGGER_DEFAULT.cron] }))} className="kz-btn-ghost !py-1 !px-2 !text-[11px]"><Plus className="w-3 h-3" /> Trigger</button>}
                         <span className="flex-1" />
                         <button onClick={() => setOpen(false)} className="kz-btn-ghost !py-1 !px-2 !text-[11px]">Cancel</button>
-                        <button onClick={save} disabled={busy || !f.namespace || !f.name} className="kz-btn-primary !py-1 !px-2 !text-[11px]">{busy && <Loader2 className="w-3 h-3 animate-spin" />} Save</button>
+                        <button onClick={() => save()} disabled={busy || !f.namespace || !f.name} className="kz-btn-primary !py-1 !px-2 !text-[11px]">{busy && <Loader2 className="w-3 h-3 animate-spin" />} Save</button>
                     </div>
                 </div>
             )}
@@ -151,7 +159,7 @@ export default function ProgressivePanel({ clusterId, rollouts = true, autoscale
     return (
         <div className="grid lg:grid-cols-2 gap-4 items-start">
             {rollouts && <Rollouts clusterId={clusterId} isAdmin={isAdmin} canAct={can(user?.role, 'app:deploy', clusterId)} />}
-            {autoscale && <Autoscale clusterId={clusterId} canManage={can(user?.role, 'autoscale:manage', clusterId)} />}
+            {autoscale && <Autoscale clusterId={clusterId} isAdmin={isAdmin} canManage={can(user?.role, 'autoscale:manage', clusterId)} />}
         </div>
     )
 }

@@ -383,7 +383,7 @@ app.post('/api/auth/logout', (req, res) => {
 app.get('/api/auth/me', requireAuth, (req, res) => {
     // weakPassword: the password does not meet the current rules — the console asks to change it
     // vendor: may open the Vendor Portal (KUBEEZ_VENDOR_ACCOUNTS)
-    res.json({ id: req.user.id, username: req.user.username, email: req.user.email, role: req.user.role, orgId: req.user.orgId, weakPassword: !!authService.getUserById(req.user.id)?.weakPassword, vendor: licenseService.isVendor(authService.getUserById(req.user.id)) })
+    res.json({ id: req.user.id, username: req.user.username, email: req.user.email, role: req.user.role, orgId: req.user.orgId, weakPassword: !!authService.getUserById(req.user.id)?.weakPassword, passwordSet: authService.getUserById(req.user.id)?.passwordSet !== false, vendor: licenseService.isVendor(authService.getUserById(req.user.id)) })
 })
 
 // Protected Routes
@@ -642,7 +642,7 @@ app.use((err, req, res, next) => {
     // an unexpected failure: the details go to the server log, not to the
     // browser (paths, library internals) — in production
     if (status >= 500) console.error(`[${req.method} ${req.originalUrl.split('?')[0]}]`, err)
-    const hide = status >= 500 && process.env.NODE_ENV === 'production'
+    const hide = status >= 500 && err.code !== 'STORE_UNREADABLE' && process.env.NODE_ENV === 'production'
     res.status(status).json({ error: hide ? 'Internal server error' : (err.message || 'Internal server error') })
 })
 

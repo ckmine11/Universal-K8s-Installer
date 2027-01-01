@@ -71,6 +71,7 @@ export default function RestoreWizard({ clusterId, clusterName, snapshot, contro
     const [phase, setPhase] = useState(resumeJobId ? 'running' : 'preview')
     const [preview, setPreview] = useState(null)
     const [previewErr, setPreviewErr] = useState(null)
+    const [tryNo, setTryNo] = useState(0)
     const [typed, setTyped] = useState('')
     const [startErr, setStartErr] = useState(null)
     const [refreshing, setRefreshing] = useState(false)
@@ -82,6 +83,7 @@ export default function RestoreWizard({ clusterId, clusterName, snapshot, contro
     useEffect(() => {
         if (phase !== 'preview' || !snapshot) return
         let gone = false
+        setPreviewErr(null)
         ;(async () => {
             try {
                 const r = await apiFetch(`/api/clusters/${clusterId}/etcd/preview?filename=${encodeURIComponent(snapshot.filename)}`)
@@ -95,7 +97,7 @@ export default function RestoreWizard({ clusterId, clusterName, snapshot, contro
             }
         })()
         return () => { gone = true }
-    }, [snapshot?.filename])
+    }, [snapshot?.filename, tryNo])
 
     const start = async () => {
         setStartErr(null)
@@ -122,7 +124,7 @@ export default function RestoreWizard({ clusterId, clusterName, snapshot, contro
 
     // Portal: the panels use backdrop-filter, which would trap position:fixed inside them
     return createPortal(
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-in fade-in">
+        <div role="dialog" aria-modal="true" aria-label="Restore an etcd snapshot" className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-in fade-in">
             <div className="glass border border-amber-500/30 rounded-3xl max-w-2xl w-full p-6 sm:p-8 shadow-2xl relative max-h-[92vh] overflow-y-auto">
                 {!running && <button onClick={onClose} aria-label="Close" className="absolute top-5 right-5 text-slate-400 hover:text-white"><X className="w-5 h-5" /></button>}
 
@@ -144,6 +146,7 @@ export default function RestoreWizard({ clusterId, clusterName, snapshot, contro
                         {previewErr && (
                             <div className="rounded-xl border border-amber-500/20 bg-amber-500/[0.05] p-3 text-xs text-amber-300 mb-4">
                                 Could not compute the preview: {previewErr}. You can still restore — everything changed after the snapshot will be lost.
+                                <button onClick={() => setTryNo(n => n + 1)} className="block mt-2 font-bold text-blue-300 hover:underline">Try the preview again</button>
                             </div>
                         )}
                         {preview && (

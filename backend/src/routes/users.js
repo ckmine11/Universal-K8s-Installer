@@ -1,4 +1,5 @@
-import express from 'express'
+import { safeRouter } from '../utils/safeRouter.js'
+import { approvalStore } from '../services/approvalStore.js'
 import { authService } from '../services/authService.js'
 import { requireAuth } from '../middleware/authMiddleware.js'
 import { ROLES, PERMISSION_GROUPS, PERMISSIONS, permissionsForRole, CLUSTER_PERMISSIONS, ADMIN_ONLY_PERMISSIONS, KUBE_LEVELS, BUILTIN_KUBE_LEVEL, ROLE_TEMPLATES, AI_ACCESS } from '../config/permissions.js'
@@ -14,7 +15,7 @@ import { memberAddedEmail, sendAccountEmailLater } from '../utils/accountEmails.
 import { sessionTokenBody } from '../utils/sessionToken.js'
 import { SESSION_MS } from '../utils/sessionTtl.js'
 
-const router = express.Router()
+const router = safeRouter()
 
 const ASSIGNABLE_ROLES = ['admin', 'operator', 'viewer']
 // a built-in role, or a custom role of this workspace
@@ -77,6 +78,8 @@ router.post('/auth/change-password', requireAuth, async (req, res) => {
         const userIdx = users.findIndex(u => u.id === req.user.id)
         if (userIdx < 0) return res.status(404).json({ error: 'User not found' })
 
+        // signs in with Google / GitHub / SSO only: there is no current password to enter
+        if (users[userIdx].passwordSet === false) return res.status(400).json({ error: 'Your account has no password yet — you sign in with a provider. To add one, sign out and use "Forgot password".' })
         // Verify current password
         const isMatch = await bcrypt.compare(currentPassword, users[userIdx].password)
         if (!isMatch) {
@@ -116,7 +119,9 @@ router.get('/admin/users', requireAuth, requireAdmin, async (req, res) => {
             aiAccess: u.aiAccess || 'none',
             ai: (() => { const p = accessOn({ ...u, clusterAccess: [] }).permissions; return p.has('ai:apply') ? 'apply' : p.has('ai:use') ? 'ask' : 'none' })(),
             isOwner: u.id === ownerId,   // holds the plan — other admins cannot change this account
-            createdAt: u.createdAt
+            createdAt: u.createdAt,
+            lastLoginAt: u.lastLoginAt || null,
+            suspended: !!u.isSuspended
         }))
         // Seat usage so the UI can show "3 / 5 seats used"
         // max null = no limit (a self-hosted license without a seat count)
@@ -163,8 +168,9 @@ router.put('/admin/users/:id/role', requireAuth, requireAdmin, async (req, res) 
 
         const targetId = req.params.id
 
-        // Cannot demote yourself out of admin (prevents locking yourself out)
-        if (targetId === req.user.id && role !== 'admin') {
+        // Not your own role: nobody locks themselves out — and a platform
+        // super admin does not turn into a workspace admin by accident
+        if (targetId === req.user.id && role !== req.user.role) {
             return res.status(400).json({ error: 'You cannot change your own admin role — ask another admin.' })
         }
 
@@ -291,6 +297,8 @@ router.delete('/roles/:id', requireAuth, requireAdmin, (req, res) => {
     const v = roleView(req.user.orgId, role)
     const using = [...new Set([...v.members, ...v.inClusterRules])]
     if (using.length) return res.status(409).json({ error: `Still used by ${using.join(', ')} — give them another role first.`, members: using })
+    const asked = approvalStore.list(req.user.orgId).filter(r => r.kind === 'elevation' && r.role === customRoleKey(role.id) && ['pending', 'active'].includes(r.status)).map(r => r.requestedBy.username)
+    if (asked.length) return res.status(409).json({ error: `${[...new Set(asked)].join(', ')} ${asked.length > 1 ? 'have or asked' : 'has or asked'} for this role as temporary access — end or deny that first (Approvals).` })
     roleStore.remove(req.user.orgId, req.params.id)
     res.json({ success: true, message: `Role "${role.name}" deleted` })
 })
@@ -303,9 +311,13 @@ router.put('/admin/users/:id/cluster-access', requireAuth, requireAdmin, async (
         const blocked = protectedTarget(req.user, target)
         if (blocked) return res.status(403).json({ error: blocked })
         if (target.role === 'admin') return res.status(400).json({ error: 'Admins have full access to every cluster — change the role first to limit it.' })
-        const rules = req.body?.rules || []
-        if (rules.length && !customRolesAllowed(req)) return res.status(402).json(PLAN_ERROR)
+        const asked = req.body?.rules || []
+        if (!Array.isArray(asked)) return res.status(400).json({ error: 'Cluster rules must be a list' })
+        if (asked.length && !customRolesAllowed(req)) return res.status(402).json(PLAN_ERROR)
         const clusters = (await clusterStore.getClusters()).filter(c => c.orgId === req.user.orgId)
+        // a rule for a cluster that was deleted meanwhile is dropped (it used to block every save)
+        const had = new Set((target.clusterAccess || []).filter(r => r.type === 'cluster').map(r => r.clusterId))
+        const rules = (Array.isArray(asked) ? asked : []).filter(r => !(r?.type === 'cluster' && had.has(r.clusterId) && !clusters.some(c => c.id === r.clusterId)))
         target.clusterAccess = cleanClusterRules(req.user.orgId, rules, clusters.map(c => c.id))
         if (!target.clusterAccess.length) delete target.clusterAccess
         authService.saveUsers()

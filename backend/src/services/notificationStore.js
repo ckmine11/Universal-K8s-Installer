@@ -4,6 +4,7 @@ import crypto from 'crypto'
 import { encrypt, decrypt } from '../utils/cryptoUtils.js'
 import { DATA_DIR } from '../utils/paths.js'
 import { writeFileAtomicSync } from '../utils/atomicWrite.js'
+import { readStoreSync } from '../utils/readStore.js'
 
 // Alert channels + rules, one record per workspace (orgId). Secrets inside a
 // channel (bot tokens, webhook URLs, auth tokens) are stored encrypted and are
@@ -35,6 +36,12 @@ export const EVENTS = {
     security_report: { label: 'Weekly security report of a cluster (when switched on in its Security tab)', default: true },
     compliance_regression: { label: 'Compliance: a control got worse (after a scan)', default: true },
     access_request: { label: 'Terminal access requested (needs an admin)', default: true },
+    auto_rollback: { label: 'A broken deploy was rolled back, or a rollback is suggested', default: true },
+    helm_drift: { label: 'Helm apps changed by hand on the cluster (drift)', default: true },
+    hibernate_schedule: { label: 'Hibernate schedule: a namespace could not be put to sleep or woken', default: true },
+    cert_alert: { label: 'TLS certificate about to expire or not renewed', default: true },
+    cve_alert: { label: 'New critical vulnerabilities in running images', default: true },
+    ai_budget: { label: 'KubeEZ AI budget almost or fully used', default: true },
     approval_request: { label: 'Approval or temporary access requested (needs a second admin)', default: true }
 }
 
@@ -60,7 +67,7 @@ function cleanRouting(r = {}) {
 }
 
 class NotificationStore {
-    _read() { try { return JSON.parse(fs.readFileSync(FILE, 'utf8')) } catch { return {} } }
+    _read() { return readStoreSync(FILE) }
     _write(all) { fs.mkdirSync(DATA_DIR, { recursive: true }); writeFileAtomicSync(FILE, JSON.stringify(all, null, 2)) }
     _org(all, orgId) {
         if (!all[orgId]) all[orgId] = { channels: [], rules: structuredClone(DEFAULT_RULES), history: [] }
@@ -133,8 +140,11 @@ class NotificationStore {
     deleteChannel(orgId, id) {
         const all = this._read()
         const o = this._org(all, orgId)
+        if (!o.channels.some(c => c.id === id)) throw Object.assign(new Error('Channel not found'), { status: 404 })
         o.channels = o.channels.filter(c => c.id !== id)
         if (o.rules?.escalation?.channelIds) o.rules.escalation.channelIds = o.rules.escalation.channelIds.filter(c => c !== id)
+        // nobody left to escalate to: off (on with no channel, the rules could not be saved any more)
+        if (o.rules?.escalation?.enabled && !o.rules.escalation.channelIds?.length) o.rules.escalation.enabled = false
         this._write(all)
     }
 

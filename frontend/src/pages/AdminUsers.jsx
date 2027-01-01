@@ -1,16 +1,20 @@
 import { useState, useEffect, useCallback, Fragment } from 'react'
-import { createPortal } from 'react-dom'
+import { Link } from 'react-router-dom'
 import { useAuth, apiFetch } from '../context/AuthContext'
 import { useToast } from '../components/ToastProvider'
 import { PageTitle } from '../components/ui/PageHeader'
 import {
     Users, Shield, User, Trash2, Crown, RefreshCw, Loader2,
     Lock, AlertTriangle, Check, Clock, Eye, Wrench,
-    KeyRound, Search, UserCheck, UserX, MoreVertical, X, Layers, Download, ShieldCheck, Sparkles, EyeOff
+    KeyRound, Search, UserX, X, Layers, Download, ShieldCheck, Sparkles, EyeOff
 } from 'lucide-react'
 import RolesPanel from '../components/team/RolesPanel'
 import ClusterAccessDialog from '../components/team/ClusterAccessDialog'
-import useBackdropClose from '../components/ui/useBackdropClose'
+import Dialog, { useAsk } from '../components/ui/Dialog'
+import FormDialog, { Field } from '../components/ui/FormDialog'
+import LoadError from '../components/ui/LoadError'
+import { passwordProblem } from '../components/settings/PasswordPanel'
+import { json } from '../utils/useList'
 
 // Role metadata — single source for labels/colors/descriptions on the client
 const ROLE_META = {
@@ -19,7 +23,6 @@ const ROLE_META = {
     operator: { label: 'Operator',  icon: Wrench, color: 'text-blue-400 bg-blue-500/10 border-blue-500/20',      desc: 'Create & manage clusters/add-ons. No team or billing.' },
     viewer:   { label: 'Viewer',    icon: Eye,    color: 'text-slate-300 bg-white/5 border-white/10',            desc: 'Read-only access to clusters & health.' }
 }
-const ASSIGNABLE_ROLES = ['admin', 'operator', 'viewer']
 
 // ─── Role Badge ───────────────────────────────────────────────────
 const CUSTOM_META = { icon: ShieldCheck, color: 'text-sky-200 bg-sky-500/10 border-sky-400/25' }
@@ -41,166 +44,47 @@ function RoleBadge({ role, name }) {
     )
 }
 
-// ─── Reset Password Modal ─────────────────────────────────────────
-function ResetPasswordModal({ user, onClose, onSuccess }) {
-    const { toast } = useToast()
-    const [password, setPassword] = useState('')
-    // a typed password is not lost to an Escape (meant for a browser popup) or a stray click
-    const backdrop = useBackdropClose(onClose, { keepOpen: () => !!password })
-    const [loading, setLoading] = useState(false)
+// ─── Reset a member's password ────────────────────────────────────
+// neither dialog is a login form: password managers are asked not to fill in your own saved login
+const noFill = { autoComplete: 'off', spellCheck: false, 'data-lpignore': 'true', 'data-1p-ignore': 'true', 'data-bwignore': 'true', 'data-form-type': 'other' }
+const post = async (url, method, body) => json(await apiFetch(url, { method, body: body ? JSON.stringify(body) : undefined }))
 
-    const handleReset = async () => {
-        if (password.length < 8) {
-            toast({ title: 'Error', message: 'Password must be at least 8 characters', type: 'error' })
-            return
-        }
-        setLoading(true)
-        try {
-            const res = await apiFetch(`/api/admin/users/${user.id}/reset-password`, {
-                method: 'POST',
-                body: JSON.stringify({ newPassword: password })
-            })
-            const data = await res.json()
-            if (!res.ok) throw new Error(data.error)
-            toast({ title: 'Password Reset', message: data.message, type: 'success' })
-            onSuccess()
-        } catch (err) {
-            toast({ title: 'Error', message: err.message, type: 'error' })
-        } finally {
-            setLoading(false)
-        }
-    }
-
-    // a portal: the page's animated / blurred containers must not move or clip the dialog
-    return createPortal(
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm" {...backdrop}>
-            <div className="glass rounded-3xl border border-white/10 p-8 w-full max-w-sm mx-4" onClick={e => e.stopPropagation()}>
-                <div className="flex items-center gap-3 mb-6">
-                    <div className="p-2.5 bg-amber-500/15 rounded-2xl border border-amber-500/20">
-                        <KeyRound className="w-5 h-5 text-amber-400" />
-                    </div>
-                    <div>
-                        <h3 className="font-black text-white">Reset Password</h3>
-                        <p className="text-xs text-slate-500">For: <span className="text-slate-300 font-bold">{user.username}</span></p>
-                    </div>
-                </div>
-                <div className="space-y-4">
-                    <input type="text" name="username" autoComplete="username" value={user.username} readOnly hidden aria-hidden="true" tabIndex={-1} />
-                    <input
-                        type="password"
-                        name="new-password"
-                        autoComplete="new-password"
-                        placeholder="New password (min 8 characters)"
-                        value={password}
-                        onChange={e => setPassword(e.target.value)}
-                        onKeyDown={e => e.key === 'Enter' && handleReset()}
-                        className="w-full bg-black/35 border border-white/5 focus:border-amber-500/50 rounded-xl px-4 py-3 text-sm text-white placeholder-slate-600 outline-none transition-colors"
-                        autoFocus
-                    />
-                    <div className="flex gap-3">
-                        <button onClick={onClose} className="flex-1 py-3 bg-white/5 hover:bg-white/10 border border-white/5 rounded-xl text-xs font-black uppercase tracking-wider text-slate-400 transition-all">
-                            Cancel
-                        </button>
-                        <button
-                            onClick={handleReset}
-                            disabled={loading}
-                            className="flex-1 py-3 bg-amber-600 hover:bg-amber-500 disabled:opacity-50 rounded-xl text-xs font-black uppercase tracking-wider text-white transition-all flex items-center justify-center gap-2"
-                        >
-                            {loading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <KeyRound className="w-3.5 h-3.5" />}
-                            Reset
-                        </button>
-                    </div>
-                </div>
-            </div>
+function Password({ id, value, onChange, name }) {
+    const [show, setShow] = useState(false)
+    return (
+        <div className="relative">
+            <input id={id} type={show ? 'text' : 'password'} name={name} {...noFill} autoComplete="new-password" className="kz-input !pr-11" value={value} onChange={onChange} />
+            <button type="button" onClick={() => setShow(s => !s)} aria-label={show ? 'Hide password' : 'Show password'} className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-500 hover:text-white">{show ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}</button>
         </div>
-    , document.body)
+    )
 }
 
-// ─── Create User Modal ─────────────────────────────────────────────
+function ResetPasswordModal({ user, onClose }) {
+    const { toast } = useToast()
+    return (
+        <FormDialog title={`Set a new password for ${user.username}`} icon={KeyRound} label="Set password" onClose={onClose} initial={{ password: '' }} ready={f => !passwordProblem(f.password)}
+            submit={async f => { const d = await post(`/api/admin/users/${user.id}/reset-password`, 'POST', { newPassword: f.password }); toast({ title: 'Password set', message: d.message, type: 'success' }) }}>
+            {(f, set) => <Field label="New password" wide hint={f.password && passwordProblem(f.password) ? passwordProblem(f.password) : `At least 8 characters. Give it to ${user.username} in person; they are signed out everywhere.`}>{id => <Password id={id} name="new-password" value={f.password} onChange={e => set({ password: e.target.value })} />}</Field>}
+        </FormDialog>
+    )
+}
+
+// ─── Add a member ─────────────────────────────────────────────────
 function CreateUserModal({ onClose, onSuccess, roleOptions }) {
     const { toast } = useToast()
-    const [formData, setFormData] = useState({ username: '', email: '', password: '', role: 'viewer', aiAccess: 'none' })
-    const [loading, setLoading] = useState(false)
-    const [showPwd, setShowPwd] = useState(false)
-    // once something is typed, only Cancel closes it (not Escape, not a click outside)
-    const backdrop = useBackdropClose(onClose, { keepOpen: () => !!(formData.username || formData.email || formData.password) })
-    // each field updates only itself — a password manager filling one field at the same moment cannot wipe another
-    const field = (k) => (e) => { const v = e.target.value; setFormData(f => ({ ...f, [k]: v })) }
-
-    const handleCreate = async (e) => {
-        e?.preventDefault?.()
-        if (formData.password.length < 8) {
-            toast({ title: 'Error', message: 'Password must be at least 8 characters', type: 'error' })
-            return
-        }
-        if (!formData.username || !formData.email) {
-            toast({ title: 'Error', message: 'Username and Email are required', type: 'error' })
-            return
-        }
-        setLoading(true)
-        try {
-            const res = await apiFetch('/api/admin/users', {
-                method: 'POST',
-                body: JSON.stringify(formData)
-            })
-            const data = await res.json()
-            if (!res.ok) throw new Error(data.error)
-            toast({ title: 'Success', message: 'Team member created successfully', type: 'success' })
-            onSuccess()
-        } catch (err) {
-            toast({ title: 'Error', message: err.message, type: 'error' })
-        } finally {
-            setLoading(false)
-        }
-    }
-
     return (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm" {...backdrop}>
-            <div className="glass rounded-3xl border border-white/10 p-8 w-full max-w-sm mx-4" onClick={e => e.stopPropagation()}>
-                <div className="flex items-center gap-3 mb-6">
-                    <div className="p-2.5 bg-blue-500/15 rounded-2xl border border-blue-500/20">
-                        <User className="w-5 h-5 text-blue-400" />
-                    </div>
-                    <div>
-                        <h3 className="font-black text-white">Add Team Member</h3>
-                        <p className="text-xs text-slate-500">Create a new user in your workspace</p>
-                    </div>
-                </div>
-                {/* not a login form: password managers are asked not to fill it with your own saved login */}
-                <form className="space-y-3" autoComplete="off" onSubmit={handleCreate} data-lpignore="true" data-1p-ignore="true" data-bwignore="true" data-form-type="other">
-                    <input type="text" name="new-member-username" aria-label="Username" autoComplete="off" spellCheck={false} placeholder="Username" value={formData.username} onChange={field('username')} data-lpignore="true" data-1p-ignore="true" data-bwignore="true" data-form-type="other" className="w-full bg-black/35 border border-white/5 focus:border-blue-500/50 rounded-xl px-4 py-3 text-sm text-white placeholder-slate-600 outline-none transition-colors" />
-                    <input type="email" name="new-member-email" aria-label="Email" autoComplete="off" placeholder="Email" value={formData.email} onChange={field('email')} data-lpignore="true" data-1p-ignore="true" data-bwignore="true" data-form-type="other" className="w-full bg-black/35 border border-white/5 focus:border-blue-500/50 rounded-xl px-4 py-3 text-sm text-white placeholder-slate-600 outline-none transition-colors" />
-                    <div className="relative">
-                        <input type={showPwd ? 'text' : 'password'} name="new-member-password" aria-label="Password" autoComplete="new-password" placeholder="Password (min 8 characters)" value={formData.password} onChange={field('password')} data-lpignore="true" data-1p-ignore="true" data-bwignore="true" data-form-type="other" className="w-full bg-black/35 border border-white/5 focus:border-blue-500/50 rounded-xl pl-4 pr-11 py-3 text-sm text-white placeholder-slate-600 outline-none transition-colors" />
-                        <button type="button" onClick={() => setShowPwd(s => !s)} aria-label={showPwd ? 'Hide password' : 'Show password'} title={showPwd ? 'Hide password' : 'Show password'} className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-500 hover:text-white">{showPwd ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}</button>
-                    </div>
-                    <div>
-                        <select value={formData.role} onChange={field('role')} className="w-full bg-black/35 border border-white/5 focus:border-blue-500/50 rounded-xl px-4 py-3 text-sm text-white outline-none transition-colors appearance-none">
-                            {roleOptions.map(r => (
-                                <option key={r.key} value={r.key}>{r.name}{r.custom ? ' (custom)' : ''}</option>
-                            ))}
-                        </select>
-                        <p className="text-[11px] text-slate-500 mt-1.5 px-1">{roleOptions.find(r => r.key === formData.role)?.description}</p>
-                    </div>
-                    {formData.role !== 'admin' && (
-                        <div>
-                            <label htmlFor="new-ai" className="flex items-center gap-1.5 text-[10px] font-black uppercase tracking-widest text-slate-400 mb-2 px-1"><Sparkles className="w-3 h-3 text-violet-300" /> KubeEZ AI</label>
-                            <select id="new-ai" value={formData.aiAccess} onChange={field('aiAccess')} className="w-full bg-black/35 border border-white/5 focus:border-blue-500/50 rounded-xl px-4 py-3 text-sm text-white outline-none transition-colors appearance-none">
-                                {AI_LEVELS.map(l => <option key={l.key} value={l.key}>{l.name}</option>)}
-                            </select>
-                            <p className="text-[11px] text-slate-500 mt-1.5 px-1">{AI_LEVELS.find(l => l.key === formData.aiAccess)?.hint}</p>
-                        </div>
-                    )}
-
-                    <div className="flex gap-3 pt-2">
-                        <button type="button" onClick={onClose} className="flex-1 py-3 bg-white/5 hover:bg-white/10 border border-white/5 rounded-xl text-xs font-black uppercase tracking-wider text-slate-400 transition-all">Cancel</button>
-                        <button type="submit" disabled={loading} className="flex-1 py-3 bg-blue-600 hover:bg-blue-500 disabled:opacity-50 rounded-xl text-xs font-black uppercase tracking-wider text-white transition-all flex items-center justify-center gap-2">
-                            {loading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : 'Create'}
-                        </button>
-                    </div>
-                </form>
-            </div>
-        </div>
+        <FormDialog title="Add a team member" subtitle="They sign in with this username and password" icon={User} label="Add member" onClose={onClose}
+            initial={{ username: '', email: '', password: '', role: 'viewer', aiAccess: 'none' }}
+            ready={f => f.username.trim() && /\S+@\S+\.\S+/.test(f.email) && !passwordProblem(f.password)}
+            submit={async f => { await post('/api/admin/users', 'POST', { ...f, username: f.username.trim(), email: f.email.trim(), aiAccess: f.role === 'admin' ? 'none' : f.aiAccess }); toast({ title: 'Member added', message: `${f.username.trim()} can sign in now.`, type: 'success' }); onSuccess() }}>
+            {(f, set) => <>
+                <Field label="Username" hint="3–32 letters, numbers, dot, dash or underscore.">{id => <input id={id} name="new-member-username" {...noFill} className="kz-input" value={f.username} onChange={e => set({ username: e.target.value })} />}</Field>
+                <Field label="Email">{id => <input id={id} type="email" name="new-member-email" {...noFill} className="kz-input" value={f.email} onChange={e => set({ email: e.target.value })} />}</Field>
+                <Field label="Password" wide hint={f.password && passwordProblem(f.password) ? passwordProblem(f.password) : 'At least 8 characters — they can change it under Settings.'}>{id => <Password id={id} name="new-member-password" value={f.password} onChange={e => set({ password: e.target.value })} />}</Field>
+                <Field label="Role" hint={roleOptions.find(r => r.key === f.role)?.description}>{id => <select id={id} className="kz-input" value={f.role} onChange={e => set({ role: e.target.value })}>{roleOptions.map(r => <option key={r.key} value={r.key}>{r.name}{r.custom ? ' (custom)' : ''}</option>)}</select>}</Field>
+                {f.role !== 'admin' && <Field label="KubeEZ AI" hint={AI_LEVELS.find(l => l.key === f.aiAccess)?.hint}>{id => <select id={id} className="kz-input" value={f.aiAccess} onChange={e => set({ aiAccess: e.target.value })}>{AI_LEVELS.map(l => <option key={l.key} value={l.key}>{l.name}</option>)}</select>}</Field>}
+            </>}
+        </FormDialog>
     )
 }
 
@@ -237,13 +121,16 @@ function AiAccess({ userItem, onRefresh }) {
 
 function UserCard({ userItem, currentUser, onRefresh, roleOptions, onClusterAccess }) {
     const { toast } = useToast()
-    const [menu, setMenu] = useState(false)
-    const [deletingConfirm, setDeletingConfirm] = useState(false)
+    const [ask, question] = useAsk()
     const [deleting, setDeleting] = useState(false)
     const [changingRole, setChangingRole] = useState(false)
     const [showResetPwd, setShowResetPwd] = useState(false)
 
     const isSelf = userItem.id === currentUser?.id
+    const isRoot = userItem.role === 'superadmin'
+    // the owner's and the platform super admin's accounts are not changed from here (the server refuses too)
+    const isBoss = currentUser?.role === 'superadmin'
+    const fixed = !isSelf && !isBoss && (isRoot ? 'Runs the whole KubeEZ server. This account cannot be changed from a workspace.' : userItem.isOwner ? 'Workspace owner — holds the plan and billing. Only the owner can change this account.' : null)
 
     const timeSince = (isoDate) => {
         if (!isoDate) return 'Unknown'
@@ -255,6 +142,11 @@ function UserCard({ userItem, currentUser, onRefresh, roleOptions, onClusterAcce
 
     const handleRoleChange = async (newRole) => {
         if (newRole === userItem.role) return
+        const name = roleOptions.find(r => r.key === newRole)?.name || newRole
+        if (!await ask({
+            title: `Make ${userItem.username} ${name}?`, confirm: 'Change role', danger: newRole === 'admin',
+            text: [newRole === 'admin' ? 'An admin may do everything: every cluster, the team, alerts and the plan.' : roleOptions.find(r => r.key === newRole)?.description, newRole === 'admin' && userItem.clusterAccess?.length ? 'The rules for single clusters no longer limit them.' : 'It applies right away.'].filter(Boolean).join('\n')
+        })) return
         setChangingRole(true)
         try {
             const res = await apiFetch(`/api/admin/users/${userItem.id}/role`, {
@@ -273,6 +165,7 @@ function UserCard({ userItem, currentUser, onRefresh, roleOptions, onClusterAcce
     }
 
     const handleDelete = async () => {
+        if (!await ask({ title: `Remove ${userItem.username}?`, text: 'They are signed out and can no longer use this workspace. Clusters stay. This cannot be undone.', confirm: 'Remove member', danger: true })) return
         setDeleting(true)
         try {
             const res = await apiFetch(`/api/admin/users/${userItem.id}`, {
@@ -280,25 +173,19 @@ function UserCard({ userItem, currentUser, onRefresh, roleOptions, onClusterAcce
             })
             const data = await res.json()
             if (!res.ok) throw new Error(data.error)
-            toast({ title: 'User Deleted', message: data.message, type: 'success' })
+            toast({ title: 'Member removed', message: data.message, type: 'success' })
             onRefresh()
         } catch (err) {
             toast({ title: 'Error', message: err.message, type: 'error' })
         } finally {
             setDeleting(false)
-            setDeletingConfirm(false)
         }
     }
 
     return (
         <>
-            {showResetPwd && (
-                <ResetPasswordModal
-                    user={userItem}
-                    onClose={() => setShowResetPwd(false)}
-                    onSuccess={() => setShowResetPwd(false)}
-                />
-            )}
+            {question}
+            {showResetPwd && <ResetPasswordModal user={userItem} onClose={() => setShowResetPwd(false)} />}
             <div className={`glass rounded-3xl border p-6 transition-all duration-300 relative ${
                 isSelf ? 'border-blue-500/20 bg-blue-500/5' : 'border-white/5'
             }`}>
@@ -320,7 +207,7 @@ function UserCard({ userItem, currentUser, onRefresh, roleOptions, onClusterAcce
 
                     <div className="flex-1 min-w-0">
                         <div className="flex items-center gap-2 mb-1.5 flex-wrap">
-                            <span className="font-black text-white">{userItem.username}</span>
+                            <span className="font-black text-white break-all">{userItem.username}</span>
                             <RoleBadge role={userItem.role} name={userItem.roleName} />
                             {!!userItem.clusterAccess?.length && (
                                 <span title="Has a different role on some clusters" className="inline-flex items-center gap-1 text-[10px] font-semibold text-sky-200 bg-sky-500/10 border border-sky-400/20 px-2 py-0.5 rounded-full">
@@ -337,21 +224,19 @@ function UserCard({ userItem, currentUser, onRefresh, roleOptions, onClusterAcce
                                     className="text-[9px] font-black uppercase tracking-widest text-slate-300 bg-white/5 border border-white/10 px-2 py-0.5 rounded-full">Owner</span>
                             )}
                         </div>
-                        <div className="flex items-center gap-1.5 text-[10px] text-slate-500 font-bold">
+                        {userItem.email && <p className="text-xs text-slate-400 break-all">{userItem.email}</p>}
+                        <div className="mt-0.5 flex items-center gap-1.5 text-[11px] text-slate-500">
                             <Clock className="w-3 h-3" />
-                            Joined {timeSince(userItem.createdAt)}
+                            Joined {timeSince(userItem.createdAt)} · {userItem.lastLoginAt ? `signed in ${timeSince(userItem.lastLoginAt)}` : 'has not signed in yet'}
                         </div>
-                        <div className="text-[10px] font-mono text-slate-600 mt-0.5">ID: {userItem.id.slice(0, 16)}...</div>
+                        {userItem.suspended && <p className="mt-1 text-[11px] font-semibold text-red-300">Suspended — cannot sign in</p>}
+                        {userItem.roleMissing && <p className="mt-1 flex items-center gap-1 text-[11px] text-amber-200"><AlertTriangle className="w-3 h-3 shrink-0" />Their role was deleted: read-only until you pick another one</p>}
                     </div>
                 </div>
 
                 {/* Actions — the workspace owner's account can only be changed by the owner */}
-                {!isSelf && userItem.isOwner && (
-                    <p className="mt-5 pt-5 border-t border-white/5 text-[11px] text-slate-500">
-                        Workspace owner — holds the plan and billing. Only the owner can change this account.
-                    </p>
-                )}
-                {!isSelf && !userItem.isOwner && (
+                {fixed && <p className="mt-5 pt-5 border-t border-white/5 text-[11px] text-slate-500">{fixed}</p>}
+                {!isSelf && !fixed && (
                     <div className="flex items-center gap-2 mt-5 pt-5 border-t border-white/5">
                         {/* Role selector */}
                         <div className="flex-1 relative">
@@ -360,8 +245,9 @@ function UserCard({ userItem, currentUser, onRefresh, roleOptions, onClusterAcce
                                 onChange={e => handleRoleChange(e.target.value)}
                                 disabled={changingRole}
                                 className="w-full py-2.5 pl-3 pr-8 rounded-xl text-xs font-semibold bg-white/5 hover:bg-white/10 border border-white/10 text-slate-200 outline-none transition-all appearance-none cursor-pointer disabled:opacity-50"
-                                aria-label="Role"
+                                aria-label={`Role of ${userItem.username}`}
                             >
+                                {!roleOptions.some(r => r.key === userItem.role) && <option value={userItem.role} disabled>{userItem.roleMissing ? 'Deleted role — pick another' : userItem.roleName || userItem.role}</option>}
                                 {roleOptions.map(r => (
                                     <option key={r.key} value={r.key}>{r.name}{r.custom ? ' (custom)' : ''}</option>
                                 ))}
@@ -373,7 +259,7 @@ function UserCard({ userItem, currentUser, onRefresh, roleOptions, onClusterAcce
                         {userItem.role !== 'admin' && (
                             <button onClick={() => onClusterAccess(userItem)}
                                 className="py-2.5 px-3 rounded-xl bg-white/5 hover:bg-white/10 border border-white/5 text-slate-400 hover:text-white transition-all"
-                                title="Cluster access — a different role on some clusters">
+                                title="Cluster access — a different role on some clusters" aria-label={`Cluster access of ${userItem.username}`}>
                                 <Layers className="w-3.5 h-3.5" />
                             </button>
                         )}
@@ -382,38 +268,19 @@ function UserCard({ userItem, currentUser, onRefresh, roleOptions, onClusterAcce
                         <button
                             onClick={() => setShowResetPwd(true)}
                             className="py-2.5 px-3 rounded-xl bg-white/5 hover:bg-white/10 border border-white/5 text-slate-400 hover:text-white transition-all"
-                            title="Reset Password"
+                            title="Set a new password" aria-label={`Set a new password for ${userItem.username}`}
                         >
                             <KeyRound className="w-3.5 h-3.5" />
                         </button>
 
                         {/* Delete */}
-                        {!deletingConfirm ? (
-                            <button
-                                onClick={() => setDeletingConfirm(true)}
-                                className="py-2.5 px-3 rounded-xl text-slate-600 hover:text-rose-400 hover:bg-rose-500/10 border border-transparent hover:border-rose-500/20 transition-all"
-                                title="Delete user"
-                            >
-                                <Trash2 className="w-3.5 h-3.5" />
-                            </button>
-                        ) : (
-                            <div className="flex items-center gap-2">
-                                <button onClick={() => setDeletingConfirm(false)} className="text-[10px] text-slate-500 hover:text-white font-bold uppercase tracking-wider px-2">
-                                    Cancel
-                                </button>
-                                <button
-                                    onClick={handleDelete}
-                                    disabled={deleting}
-                                    className="px-3 py-2 bg-rose-600 hover:bg-rose-700 text-white rounded-xl text-[10px] font-black uppercase tracking-wider flex items-center gap-1"
-                                >
-                                    {deleting ? <Loader2 className="w-3 h-3 animate-spin" /> : <Trash2 className="w-3 h-3" />}
-                                    Confirm
-                                </button>
-                            </div>
-                        )}
+                        <button onClick={handleDelete} disabled={deleting} title="Remove member" aria-label={`Remove ${userItem.username}`}
+                            className="py-2.5 px-3 rounded-xl text-slate-500 hover:text-rose-400 hover:bg-rose-500/10 border border-transparent hover:border-rose-500/20 transition-all">
+                            {deleting ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Trash2 className="w-3.5 h-3.5" />}
+                        </button>
                     </div>
                 )}
-                {!isSelf && !userItem.isOwner && userItem.role !== 'admin' && <AiAccess userItem={userItem} onRefresh={onRefresh} />}
+                {!isSelf && !fixed && !isRoot && userItem.role !== 'admin' && <AiAccess userItem={userItem} onRefresh={onRefresh} />}
             </div>
         </>
     )
@@ -423,13 +290,14 @@ function UserCard({ userItem, currentUser, onRefresh, roleOptions, onClusterAcce
 export default function AdminUsers() {
     const { user: currentUser } = useAuth()
     const { toast } = useToast()
-    const [users, setUsers] = useState([])
+    const [users, setUsers] = useState(null)
+    const [error, setError] = useState(null)
+    const [rolesError, setRolesError] = useState(null)
     const [seats, setSeats] = useState({ used: 0, max: 1 })
     const [rbac, setRbac] = useState(null)
     const [rolesMeta, setRolesMeta] = useState(null)
-    const [clusters, setClusters] = useState([])
+    const [clusters, setClusters] = useState(null)   // null: not known — no access dialog then, it would drop the rules
     const [showMatrix, setShowMatrix] = useState(false)
-    const [loading, setLoading] = useState(true)
     const [refreshing, setRefreshing] = useState(false)
     const [search, setSearch] = useState('')
     const [filterRole, setFilterRole] = useState('all')
@@ -441,25 +309,23 @@ export default function AdminUsers() {
     const fetchUsers = useCallback(async (isRefresh = false) => {
         if (isRefresh) setRefreshing(true)
         try {
-            const res = await apiFetch('/api/admin/users')
-            if (!res.ok) throw new Error('Failed to load users')
-            const data = await res.json()
+            const data = await json(await apiFetch('/api/admin/users'))
+            setError(null)
             setUsers(Array.isArray(data) ? data : (data.users || []))
             if (data.seats) setSeats(data.seats)
         } catch (err) {
-            toast({ title: 'Error', message: err.message, type: 'error' })
+            setError(err.message)
         } finally {
-            setLoading(false)
             setRefreshing(false)
         }
     }, [])
     const fetchRoles = useCallback(async () => {
-        try {
-            const [r, b, c] = await Promise.all([apiFetch('/api/roles'), apiFetch('/api/rbac'), apiFetch('/api/clusters/list')])
-            if (r.ok) setRolesMeta(await r.json())
-            if (b.ok) setRbac(await b.json())
-            if (c.ok) { const list = await c.json(); setClusters(Array.isArray(list) ? list.map(x => ({ id: x.id, clusterName: x.clusterName || x.id, labels: x.labels || {} })) : []) }
-        } catch { /* non-critical */ }
+        // each on its own: one that fails does not take the others with it
+        const [r, b, c] = await Promise.allSettled(['/api/roles', '/api/rbac', '/api/clusters/list'].map(async u => json(await apiFetch(u))))
+        if (r.status === 'fulfilled') setRolesMeta(r.value)
+        setRolesError(r.status === 'rejected' ? r.reason.message : null)
+        if (b.status === 'fulfilled') setRbac(b.value)
+        setClusters(c.status === 'fulfilled' && Array.isArray(c.value) ? c.value.map(x => ({ id: x.id, clusterName: x.clusterName || x.id, labels: x.labels || {} })) : null)
     }, [])
     const refreshAll = () => { fetchUsers(true); fetchRoles() }
 
@@ -489,7 +355,7 @@ export default function AdminUsers() {
 
     const exportReview = async () => {
         try {
-            const r = await fetch('/api/admin/access-review?format=csv', { credentials: 'include' })
+            const r = await apiFetch('/api/admin/access-review?format=csv')
             if (!r.ok) throw new Error('Could not build the access review')
             const url = URL.createObjectURL(await r.blob())
             const a = document.createElement('a'); a.href = url; a.download = `kubeez-access-review-${new Date().toISOString().slice(0, 10)}.csv`; a.click()
@@ -500,15 +366,16 @@ export default function AdminUsers() {
 
     // max null = no seat limit (a self-hosted license)
     const seatsFull = seats.max != null && seats.used >= seats.max
-    const filtered = users.filter(u => {
-        const matchSearch = u.username.toLowerCase().includes(search.toLowerCase())
+    const all = users || [], q = search.trim().toLowerCase()
+    const filtered = all.filter(u => {
+        const matchSearch = `${u.username} ${u.email || ''}`.toLowerCase().includes(q)
         const matchRole = filterRole === 'all' || (filterRole === 'custom' ? u.role.startsWith('custom:') : u.role === filterRole)
         return matchSearch && matchRole
     })
-    const adminCount = users.filter(u => u.role === 'admin').length
-    const builtinOthers = users.filter(u => u.role === 'operator' || u.role === 'viewer').length
-    const customCount = users.filter(u => u.role.startsWith('custom:')).length
-    const withRules = users.filter(u => u.clusterAccess?.length).length
+    const adminCount = all.filter(u => u.role === 'admin').length
+    const builtinOthers = all.filter(u => u.role === 'operator' || u.role === 'viewer').length
+    const customCount = all.filter(u => u.role.startsWith('custom:')).length
+    const withRules = all.filter(u => u.clusterAccess?.length).length
 
     return (
         <div className="max-w-7xl mx-auto">
@@ -517,13 +384,10 @@ export default function AdminUsers() {
                 <PageTitle icon={Users} eyebrow="Workspace" title="Team & Roles"
                     description={<>Who is in the workspace, what each role may do, and where</>} />
                 <div className="flex flex-wrap items-center gap-2">
-                    <button onClick={() => setShowMatrix(true)} className="kz-btn-ghost !py-2"><Shield className="w-4 h-4" /> Who can do what?</button>
+                    <button onClick={() => setShowMatrix(true)} disabled={!rbac} className="kz-btn-ghost !py-2"><Shield className="w-4 h-4" /> Who can do what?</button>
                     <button onClick={exportReview} className="kz-btn-ghost !py-2" title="CSV: every member, every cluster, what they may do"><Download className="w-4 h-4" /> Access review</button>
-                    <button
-                        onClick={() => seatsFull ? toast({ title: 'Seat limit reached', message: `Your plan allows ${seats.max} member(s). Upgrade to add more.`, type: 'error' }) : setShowCreateModal(true)}
-                        className={seatsFull ? 'kz-btn-ghost !py-2 opacity-60' : 'kz-btn-primary !py-2'}
-                        title={seatsFull ? 'Seat limit reached — upgrade your plan' : 'Invite a team member'}
-                    >+ Invite user</button>
+                    {seatsFull ? <Link to="/pricing" className="kz-btn-ghost !py-2" title={`Your plan allows ${seats.max} member${seats.max === 1 ? '' : 's'}`}>All {seats.max} seat{seats.max === 1 ? '' : 's'} used — see plans</Link>
+                        : <button onClick={() => setShowCreateModal(true)} disabled={!users} className="kz-btn-primary !py-2">+ Add member</button>}
                     <button onClick={refreshAll} disabled={refreshing} className="p-2.5 bg-white/5 hover:bg-white/10 border border-white/5 rounded-xl transition-all active:scale-95 text-slate-300" aria-label="Refresh">
                         <RefreshCw className={`w-4 h-4 ${refreshing ? 'animate-spin' : ''}`} />
                     </button>
@@ -542,8 +406,10 @@ export default function AdminUsers() {
             </div>
 
             {tab === 'roles' ? (
-                rolesMeta ? <RolesPanel meta={rolesMeta} onChanged={refreshAll} /> : <div className="flex justify-center py-20"><Loader2 className="w-7 h-7 text-slate-500 animate-spin" /></div>
+                rolesMeta ? <RolesPanel meta={rolesMeta} onChanged={refreshAll} /> : rolesError ? <LoadError what="Could not load the roles" error={rolesError} onRetry={fetchRoles} /> : <div className="flex justify-center py-20"><Loader2 className="w-7 h-7 text-slate-500 animate-spin" /></div>
             ) : (<>
+            {error && <LoadError className="mb-5" what="Could not load the members" error={error} onRetry={() => fetchUsers(true)} busy={refreshing} />}
+            {users && (<>
             {/* Stats */}
             <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-8">
                 {[
@@ -568,7 +434,7 @@ export default function AdminUsers() {
                         name="team-search"
                         autoComplete="off"
                         spellCheck={false}
-                        placeholder="Search by username..."
+                        placeholder="Search by name or email" aria-label="Search members"
                         value={search}
                         onChange={e => setSearch(e.target.value)}
                         className="w-full pl-11 pr-4 py-3 bg-black/35 border border-white/5 focus:border-blue-500/40 rounded-2xl text-sm text-white placeholder-slate-600 outline-none transition-colors"
@@ -576,7 +442,7 @@ export default function AdminUsers() {
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
                     {['all', 'admin', 'operator', 'viewer', 'custom'].map(role => (
-                        <button key={role} onClick={() => setFilterRole(role)}
+                        <button key={role} aria-pressed={filterRole === role} onClick={() => setFilterRole(role)}
                             className={`px-4 py-2.5 rounded-2xl text-xs font-semibold capitalize transition-all ${filterRole === role ? 'bg-blue-600 text-white shadow-lg shadow-blue-600/20' : 'bg-white/5 text-slate-400 hover:bg-white/10 border border-white/5'}`}>
                             {role}
                         </button>
@@ -585,7 +451,8 @@ export default function AdminUsers() {
             </div>
 
             {/* Users Grid */}
-            {loading ? (
+            </>)}
+            {!users ? !error && (
                 <div className="flex flex-col items-center justify-center py-20 gap-4">
                     <Loader2 className="w-8 h-8 text-blue-400 animate-spin" />
                     <p className="text-xs text-slate-500">Loading members…</p>
@@ -604,7 +471,7 @@ export default function AdminUsers() {
                         <UserCard key={u.id} userItem={u} currentUser={currentUser} roleOptions={roleOptions}
                             onClusterAccess={(m) => rolesMeta && !rolesMeta.allowed
                                 ? toast({ title: 'Pro feature', message: 'Per-cluster access is part of Pro. On Free, everyone has their role on every cluster.', type: 'info' })
-                                : setAccessFor(m)}
+                                : clusters ? setAccessFor(m) : toast({ title: 'The clusters could not be loaded', message: 'Refresh the page and try again.', type: 'error' })}
                             onRefresh={() => fetchUsers(true)} />
                     ))}
                 </div>
@@ -631,26 +498,12 @@ export default function AdminUsers() {
 
 // ─── Permissions Matrix (transparency) ────────────────────────────
 function PermissionsMatrixModal({ rbac, onClose }) {
-    const backdrop = useBackdropClose(onClose)
     const builtin = ['admin', 'operator', 'viewer'].map(r => ({ key: r, name: ROLE_META[r].label, has: (k, item) => item.roles.includes(r) }))
     const custom = (rbac.customRoles || []).map(c => ({ key: c.key, name: c.name, has: (k) => c.permissions.includes(k), custom: true }))
     const cols = [...builtin, ...custom]
     return (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4" {...backdrop}>
-            <div className="glass rounded-3xl border border-white/10 w-full max-w-5xl max-h-[85vh] overflow-hidden flex flex-col" onClick={e => e.stopPropagation()}>
-                <div className="flex items-center justify-between px-7 pt-7 pb-4 border-b border-white/5">
-                    <div className="flex items-center gap-3">
-                        <Shield className="w-5 h-5 text-blue-400" />
-                        <div>
-                            <h3 className="text-lg font-black text-white">Who Can Do What</h3>
-                            <p className="text-xs text-slate-500 mt-0.5">What each role may do in your workspace. Cluster rules can change it on some clusters (see Members → Cluster access).</p>
-                        </div>
-                    </div>
-                    <button onClick={onClose} className="p-2 hover:bg-white/10 rounded-xl transition-colors" aria-label="Close">
-                        <X className="w-5 h-5 text-slate-400" />
-                    </button>
-                </div>
-                <div className="overflow-auto px-7 py-4">
+        <Dialog title="Who can do what?" subtitle="Rules for single clusters can change it there (Members → Cluster access)." icon={Shield} width="max-w-5xl" onClose={onClose}>
+                <div className="overflow-x-auto">
                     <table className="w-full text-sm">
                         <thead>
                             <tr className="text-slate-500 text-[10px] uppercase tracking-widest">
@@ -670,8 +523,8 @@ function PermissionsMatrixModal({ rbac, onClose }) {
                                             {cols.map(c => (
                                                 <td key={c.key} className="text-center">
                                                     {c.has(item.key, item)
-                                                        ? <Check className="w-4 h-4 text-emerald-400 mx-auto" />
-                                                        : <X className="w-3.5 h-3.5 text-slate-700 mx-auto" />}
+                                                        ? <Check className="w-4 h-4 text-emerald-400 mx-auto" aria-label="yes" />
+                                                        : <X className="w-3.5 h-3.5 text-slate-700 mx-auto" aria-label="no" />}
                                                 </td>
                                             ))}
                                         </tr>
@@ -681,7 +534,6 @@ function PermissionsMatrixModal({ rbac, onClose }) {
                         </tbody>
                     </table>
                 </div>
-            </div>
-        </div>
+        </Dialog>
     )
 }

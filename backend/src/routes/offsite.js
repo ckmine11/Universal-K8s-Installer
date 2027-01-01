@@ -55,8 +55,9 @@ router.put('/', requirePermission('backup:manage'), async (req, res) => {
     // First upload right away (don't make the user wait for it)
     const target = offsiteStore.getConnected(req.user.orgId)
     offsiteService.sync(cluster, target)
+        .catch(e => ({ ok: false, error: e.message }))
         .then(r => offsiteStore.recordSync(req.user.orgId, cluster.id, r))
-        .catch(() => {})
+        .catch(e => console.error('[offsite] first upload not recorded:', e.message))
     res.json({ ok: true, ...offsiteStore.publicView(req.user.orgId), recoveryKey })
 })
 
@@ -76,9 +77,12 @@ router.put('/key', requirePermission('backup:manage'), async (req, res) => {
     } catch (e) { res.status(e.status || 500).json({ error: e.message }) }
 })
 
-router.get('/recovery-key', requirePermission('backup:manage'), (req, res) => {
+router.get('/recovery-key', requirePermission('backup:manage'), async (req, res) => {
     const r = offsiteStore.get(req.user.orgId)
     if (!r?.encKey) return res.status(404).json({ error: 'No recovery key yet — connect offsite storage first.' })
+    // the key opens every offsite backup: who looked at it is recorded
+    const { auditLog } = await import('../services/auditLog.js')
+    auditLog.record({ orgId: req.user.orgId, actor: req.user, ip: req.ip, action: 'offsite.key_viewed' })
     res.json({ recoveryKey: r.encKey })
 })
 

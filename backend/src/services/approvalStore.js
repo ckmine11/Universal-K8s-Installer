@@ -3,6 +3,7 @@ import path from 'path'
 import { randomBytes } from 'crypto'
 import { DATA_DIR } from '../utils/paths.js'
 import { writeFileAtomicSync } from '../utils/atomicWrite.js'
+import { readStoreSync } from '../utils/readStore.js'
 
 // Approvals of each workspace — pure data (no access logic here, so the
 // access layer can read active elevations without an import cycle).
@@ -20,7 +21,7 @@ const APPROVED_VALID_MS = 60 * 60 * 1000   // an approved action must run within
 let cache = null
 function load() {
     if (cache) return cache
-    try { cache = JSON.parse(fs.readFileSync(FILE, 'utf8')) } catch { cache = {} }
+    cache = readStoreSync(FILE)   // damaged: an error, never "nothing needs a second person"
     cache.requests ||= []; cache.settings ||= {}
     return cache
 }
@@ -38,14 +39,23 @@ function sweep(now = Date.now()) {
     for (const r of load().requests) {
         if (r.status === 'pending' && now - new Date(r.createdAt).getTime() > 24 * 3600e3) { r.status = 'expired'; changed.push(r) }
         else if (r.kind === 'action' && r.status === 'approved' && now - new Date(r.decidedAt).getTime() > APPROVED_VALID_MS) { r.status = 'expired'; changed.push(r) }
-        else if (r.kind === 'elevation' && r.status === 'active' && new Date(r.until).getTime() <= now) { r.status = 'expired'; r.endedAt = new Date(r.until).toISOString(); changed.push(r) }
+        else if (r.kind === 'elevation' && r.status === 'active' && new Date(r.until).getTime() <= now) { r.status = 'expired'; r.endedAt = new Date(r.until).toISOString(); r.unsynced = true; changed.push(r) }
     }
     if (changed.length) save()
     return changed
 }
 
+/** Temporary roles that ran out and whose Kubernetes access is not taken back yet — whoever noticed it first. */
+function takeExpired() {
+    const list = load().requests.filter(r => r.unsynced)
+    if (!list.length) return []
+    for (const r of list) delete r.unsynced
+    save()
+    return list
+}
+
 export const approvalStore = {
-    sweep,
+    sweep, takeExpired,
     APPROVED_VALID_MS,
     settings(orgId) { return { actions: {}, ...(load().settings[orgId || '_'] || {}) } },
     saveSettings(orgId, s) { load().settings[orgId || '_'] = s; save(); return this.settings(orgId) },
@@ -64,7 +74,9 @@ export const approvalStore = {
 
     /** Active temporary roles of a member (used by the access layer on every check). */
     activeElevations(userId, now = Date.now()) {
-        return load().requests.filter(r => r.kind === 'elevation' && r.status === 'active' && r.requestedBy?.id === userId && new Date(r.until).getTime() > now)
+        let all
+        try { all = load().requests } catch { return [] }   // unreadable: nobody has more than their role
+        return all.filter(r => r.kind === 'elevation' && r.status === 'active' && r.requestedBy?.id === userId && new Date(r.until).getTime() > now)
     },
     _reset() { cache = null }
 }

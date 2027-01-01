@@ -73,7 +73,9 @@ class DisasterRecovery {
             const info = await etcdBackupService._member(master, ['info'], onLog)
             const [name, peer] = (info.info || '').split('|')
             const joined = [{ name, peer }]
-            for (const n of others) {
+            const ready = info.ok && name && peer
+            if (!ready) warnings.push(`The other control-planes (${others.map(n => n.ip).join(', ')}) were not re-joined: the etcd member of ${master.ip} could not be read (${info.error || 'no answer'}). Re-add them with "Add node".`)
+            for (const n of ready ? others : []) {
                 const i = await etcdBackupService._member(n, ['info'], onLog)
                 const [mn, mp] = (i.info || '').split('|')
                 if (!i.ok || !mn) { warnings.push(`${n.ip} is unreachable or has no control plane — re-add it with "Add node".`); continue }

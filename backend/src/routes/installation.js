@@ -841,7 +841,8 @@ router.get('/:id/etcd/backups', onlyWith('etcdBackup'), requireAuth, async (req,
     try {
         const cluster = await etcdCluster(req, res)
         if (!cluster) return
-        const result = await etcdBackupService.listBackups(cluster)
+        // while an operation runs, old snapshots are not cleaned up (one may be the one in use)
+        const result = await etcdBackupService.listBackups(cluster, { prune: !etcdJobs.activeFor(cluster.id) })
         // Which snapshots also exist offsite (S3 / MinIO)? A quick check, remembered
         // a few minutes (offsiteService.list): an unreachable storage costs seconds
         // once, not 45 s on every visit. One after the other: both may install the
@@ -911,11 +912,22 @@ router.post('/:id/etcd/backups', onlyWith('etcdBackup'), requireAuth, requirePer
     }
 })
 
+// The control-plane is being replaced: nothing else reads or restarts it meanwhile
+function restoreRuns(res, cluster) {
+    const j = etcdJobs.activeFor(cluster.id)
+    if (!['restore', 'recover'].includes(j?.kind)) return false
+    res.status(409).json({ error: `An etcd ${j.kind} is running on this cluster — wait for it to finish.`, jobId: j.id })
+    return true
+}
+// a request that cannot work is 400 before a second person is asked to approve it
+const validSnapshot = (message) => (req, res, next) => SNAPSHOT_RE.test(String(req.body?.filename || '')) ? next() : res.status(400).json({ error: message })
+
 // Checksum + integrity check of one snapshot (read-only)
 router.post('/:id/etcd/verify', onlyWith('etcdBackup'), requireAuth, async (req, res) => {
     try {
         const cluster = await etcdCluster(req, res)
         if (!cluster) return
+        if (restoreRuns(res, cluster)) return
         const v = await etcdBackupService.verifyBackup(cluster, req.body?.filename)
         // a verified snapshot is backup evidence (compliance report)
         auditLog.record({ orgId: cluster.orgId || null, actor: req.user, ip: req.ip, action: 'etcd.verify', target: { clusterId: cluster.id, clusterName: cluster.clusterName }, ok: !!v?.ok, detail: [req.body?.filename, v?.ok ? `revision ${v.revision}, ${v.keys} keys` : v?.error].filter(Boolean).join(' — ') })
@@ -930,6 +942,7 @@ router.get('/:id/etcd/preview', onlyWith('etcdBackup'), requireAuth, async (req,
     try {
         const cluster = await etcdCluster(req, res)
         if (!cluster) return
+        if (restoreRuns(res, cluster)) return
         res.json(await etcdBackupService.previewRestore(cluster, String(req.query.filename || '')))
     } catch (error) {
         console.error('etcd preview error:', error)
@@ -939,7 +952,7 @@ router.get('/:id/etcd/preview', onlyWith('etcdBackup'), requireAuth, async (req,
 
 // Restore etcd from a snapshot (DESTRUCTIVE → operator/admin). Works for HA
 // clusters too. source=offsite fetches the encrypted bundle first.
-router.post('/:id/etcd/restore', onlyWith('etcdBackup'), requireAuth, requirePermission('cluster:upgrade'), requireApproval('etcd:restore'), async (req, res) => {
+router.post('/:id/etcd/restore', onlyWith('etcdBackup'), requireAuth, requirePermission('cluster:upgrade'), validSnapshot('Invalid or missing snapshot filename'), requireApproval('etcd:restore'), async (req, res) => {
     try {
         const cluster = await etcdCluster(req, res)
         if (!cluster) return
@@ -1002,7 +1015,7 @@ router.post('/:id/etcd/offsite/fetch', onlyWith('etcdBackup'), requireAuth, requ
 })
 
 // Rebuild a LOST control-plane machine from an offsite backup (disaster recovery)
-router.post('/:id/etcd/recover', onlyWith('etcdBackup'), requireAuth, requirePermission('cluster:upgrade'), requireApproval('etcd:recover'), async (req, res) => {
+router.post('/:id/etcd/recover', onlyWith('etcdBackup'), requireAuth, requirePermission('cluster:upgrade'), validSnapshot('Choose an offsite backup to recover from.'), requireApproval('etcd:recover'), async (req, res) => {
     try {
         const cluster = await etcdCluster(req, res)
         if (!cluster) return
@@ -1024,6 +1037,7 @@ router.post('/:id/etcd/refresh-workers', onlyWith('etcdBackup'), requireAuth, re
     try {
         const cluster = await etcdCluster(req, res)
         if (!cluster) return
+        if (restoreRuns(res, cluster)) return
         const logs = []
         const results = await etcdBackupService.refreshWorkerKubelets(cluster, (level, msg) => logs.push({ level, msg }))
         res.json({ success: results.every(r => r.ok), results, logs })
@@ -1259,11 +1273,14 @@ router.put('/:id/volume-backups/config', onlyWith('backup'), requireAuth, requir
         if (!cluster) return
         const body = req.body || {}
         let cfg
-        if (body.useOffsite) {
+        const saved = body.useSaved ? volumeBackupStore.get(cluster.id) : null
+        if (body.useSaved && !saved) return res.status(400).json({ error: 'No storage is saved for this cluster yet — enter it first.' })
+        if (body.useOffsite || (saved?.source === 'offsite' && offsiteStore.getConnected(req.user.orgId))) {
             const t = offsiteStore.getConnected(req.user.orgId)
             if (!t) return res.status(400).json({ error: 'The workspace has no offsite storage connected — enter the storage details instead.' })
             cfg = { ...t, source: 'offsite', prefix: [t.prefix, cluster.id, 'velero'].filter(Boolean).join('/') }
-        } else {
+        } else if (saved) cfg = saved   // install again with the storage chosen before
+        else {
             const existing = volumeBackupStore.get(cluster.id)
             try {
                 cfg = normaliseConfig({ ...body, prefix: body.prefix || `kubeez-velero/${cluster.id}` }, existing?.source === 'custom' ? existing : null)
@@ -1277,11 +1294,11 @@ router.put('/:id/volume-backups/config', onlyWith('backup'), requireAuth, requir
         }
         const busy = clusterBusy(cluster.id)
         if (busy) return res.status(409).json({ error: busy.message, runningJobId: busy.jobId })
+        const addonCheck = checkAddonPlan({ velero: true }, authService.getOrgPlan(req.user.orgId))
+        if (!addonCheck.allowed) return res.status(402).json({ error: addonCheck.error, limitExceeded: true })
         volumeBackupStore.save(cluster.id, cfg)
 
         // Install (or re-apply the settings to) Velero as an add-on job
-        const addonCheck = checkAddonPlan({ velero: true }, authService.getOrgPlan(req.user.orgId))
-        if (!addonCheck.allowed) return res.status(402).json({ error: addonCheck.error, limitExceeded: true })
         const newInstallationId = uuidv4()
         installationManager.startInstallation({
             ...cluster,
@@ -1334,13 +1351,30 @@ router.delete('/:id/volume-backups/backups/:name', onlyWith('backup'), requireAu
 
 // Restore (missing only / side-by-side copy / replace). Replace deletes the
 // namespaces first → typed cluster-name confirmation.
-router.post('/:id/volume-backups/restores', onlyWith('backup'), requireAuth, requirePermission('cluster:upgrade'), requireApproval('volume:restore'), async (req, res) => {
+const validVolumeRestore = (req, res, next) => {
+    try { volumeBackupService.checkRestore(req.body?.backup, req.body || {}); next() } catch (e) { res.status(e.status || 500).json({ error: e.message }) }
+}
+// "Replace" waits for the namespaces to be gone — up to minutes, longer than a
+// proxy keeps a request open: after this long the answer is "still working"
+const VOLUME_RESTORE_ANSWER_MS = 75e3
+router.post('/:id/volume-backups/restores', onlyWith('backup'), requireAuth, requirePermission('cluster:upgrade'), validVolumeRestore, requireApproval('volume:restore'), async (req, res) => {
     try {
         const cluster = await etcdCluster(req, res)
         if (!cluster) return
         const { backup, namespaces = [], mode = 'missing' } = req.body || {}
         if (mode === 'replace' && !confirmedByName(req, res, cluster)) return
-        res.json({ success: true, ...(await volumeBackupService.restore(cluster, backup, { namespaces, mode })) })
+        req.auditDetail = `restore volume backup ${backup} (${mode}${namespaces.length ? `: ${namespaces.join(', ')}` : ''})`
+        const work = volumeBackupService.restore(cluster, backup, { namespaces, mode })
+        let timer
+        const late = new Promise(r => { timer = setTimeout(() => r('late'), VOLUME_RESTORE_ANSWER_MS) })
+        const out = await Promise.race([work, late]).finally(() => clearTimeout(timer))
+        if (out !== 'late') return res.json({ success: true, ...out })
+        // it goes on without the request: a failure is an alert and in the audit trail
+        work.catch(e => {
+            auditLog.record({ orgId: cluster.orgId || null, actor: req.user, action: 'volume.restore', target: { clusterId: cluster.id, clusterName: cluster.clusterName }, ok: false, detail: `${backup}: ${e.message}` })
+            notifier.emit(cluster.orgId, { clusterId: cluster.id, clusterName: cluster.clusterName, link: `/cluster/${cluster.id}?tab=backups&section=volumes`, type: 'restore_done', severity: 'critical', title: 'Volume restore failed', text: e.message })
+        })
+        res.status(202).json({ success: true, pending: true })
     } catch (error) {
         res.status(error.status || 500).json({ error: error.message })
     }

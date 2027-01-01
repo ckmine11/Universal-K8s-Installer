@@ -1,13 +1,15 @@
-import express from 'express'
+import { safeRouter } from '../utils/safeRouter.js'
 import { requirePermission } from '../middleware/authMiddleware.js'
 import { notificationStore, CHANNEL_TYPES, EVENTS } from '../services/notificationStore.js'
 import { notifier, validateChannel, telegramChats } from '../services/notifier.js'
 import { alertPlanFor, lockedChannelIds } from '../config/alertPlans.js'
 import { clusterStore } from '../services/clusterStore.js'
+import { deliveryStore } from '../services/deliveryStore.js'
+import { mailConfigured } from '../utils/mailer.js'
 
 // Alert channels + rules of the caller's workspace (admins only: channels
 // hold bot tokens and webhook URLs)
-const router = express.Router()
+const router = safeRouter()
 router.use(requirePermission('alerts:manage'))
 
 const org = (req) => {
@@ -28,11 +30,11 @@ router.get('/', async (req, res) => {
         const locked = lockedChannelIds(notificationStore.channels(org(req)), plan)
         res.json({
             ...view,
-            channels: view.channels.map(c => ({ ...c, locked: locked.has(c.id) })),
+            channels: view.channels.map(c => ({ ...c, locked: locked.has(c.id), chatDeploys: deliveryStore.chatDeployRules(org(req), c.id).length })),
             plan: { ...plan, emailsToday: notificationStore.emailsToday(org(req)) },
             types: Object.fromEntries(Object.entries(CHANNEL_TYPES).map(([k, v]) => [k, { label: v.label, fields: [...v.plain, ...v.secret], secret: v.secret }])),
             events: Object.fromEntries(Object.entries(EVENTS).map(([k, v]) => [k, v.label])),
-            emailConfigured: !!(process.env.SMTP_USER && process.env.SMTP_PASS),
+            emailConfigured: mailConfigured(),
             linksConfigured: /^https?:\/\/[^/]/.test(process.env.KUBEEZ_PUBLIC_URL || process.env.FRONTEND_URL || ''),
             // for routing: which clusters a channel receives
             clusters: (await clusterStore.getClusters())
@@ -61,7 +63,9 @@ router.put('/channels/:id', async (req, res) => {
     try {
         const existing = notificationStore.channels(org(req)).find(c => c.id === req.params.id)
         if (!existing) return res.status(404).json({ error: 'Channel not found' })
-        const { name, config = {}, enabled, routing } = req.body || {}
+        const { name, enabled, routing } = req.body || {}
+        // what the edit does not name stays (pausing sends only { enabled }); an empty secret keeps the saved one
+        const config = { ...Object.fromEntries(CHANNEL_TYPES[existing.type].plain.map(k => [k, existing.config[k] ?? ''])), ...(req.body?.config || {}) }
         const plan = await alertPlanFor(org(req))
         if (routing && !plan.rules && !isDefaultRouting(routing)) throw planError(routingPro)
         validateChannel(existing.type, config, true)
@@ -71,7 +75,7 @@ router.put('/channels/:id', async (req, res) => {
 })
 
 router.delete('/channels/:id', (req, res) => {
-    try { notificationStore.deleteChannel(org(req), req.params.id); res.json({ success: true }) } catch (e) { fail(res, e) }
+    try { notificationStore.deleteChannel(org(req), req.params.id); deliveryStore.removeChatDeployChannel(org(req), req.params.id); res.json({ success: true }) } catch (e) { fail(res, e) }
 })
 
 router.post('/channels/:id/test', async (req, res) => {

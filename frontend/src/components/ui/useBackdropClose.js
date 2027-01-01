@@ -10,6 +10,9 @@ import { useEffect, useRef } from 'react'
 // keepOpen: () => true while the dialog holds typed input — then only its own
 // Cancel closes it (an Escape meant for a browser's password / autofill popup,
 // or a stray click, must not throw away what was typed)
+// dialogs that are open now, the last one on top: Escape closes only that one
+const open = []
+
 export default function useBackdropClose(onClose, { guardMs = 450, escape = true, keepOpen = null } = {}) {
     const openedAt = useRef(Date.now())
     const pressedOnBackdrop = useRef(false)
@@ -19,8 +22,12 @@ export default function useBackdropClose(onClose, { guardMs = 450, escape = true
     keep.current = keepOpen
 
     useEffect(() => {
+        open.push(close)
+        return () => { open.splice(open.indexOf(close), 1) }
+    }, [])
+    useEffect(() => {
         if (!escape) return
-        const onKey = (e) => { if (e.key === 'Escape' && !e.defaultPrevented && !keep.current?.()) close.current?.() }
+        const onKey = (e) => { if (e.key === 'Escape' && open.at(-1) === close && !e.defaultPrevented && !keep.current?.()) close.current?.() }
         window.addEventListener('keydown', onKey)
         return () => window.removeEventListener('keydown', onKey)
     }, [escape])

@@ -35,7 +35,7 @@ export default function RecoverWizard({ clusterId, clusterName, masterIp, contro
             if (!r.ok) throw new Error(j.error || 'Could not list the offsite backups')
             if (!j.connected) throw new Error('No offsite storage is connected — recovery needs the offsite backups.')
             if (!j.ok) throw new Error(j.error || 'Could not list the offsite backups')
-            const names = [...(j.remote || [])].sort().reverse()
+            const names = [...(j.remote || [])].sort((a, b) => (snapshotTime(b) || 0) - (snapshotTime(a) || 0))   // newest first, whatever its kind
             setList(names)
             setSelected(names[0] || '')
         } catch (e) { setListErr(e.message) }
@@ -54,7 +54,7 @@ export default function RecoverWizard({ clusterId, clusterName, masterIp, contro
 
     // Portal: the panels use backdrop-filter, which would trap position:fixed inside them
     return createPortal(
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-in fade-in">
+        <div role="dialog" aria-modal="true" aria-label="Recover a lost control-plane" className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-in fade-in">
             <div className="glass border border-sky-500/30 rounded-3xl max-w-xl w-full p-6 sm:p-8 shadow-2xl relative max-h-[92vh] overflow-y-auto">
                 {!running && <button onClick={onClose} aria-label="Close" className="absolute top-5 right-5 text-slate-400 hover:text-white"><X className="w-5 h-5" /></button>}
 
@@ -92,7 +92,7 @@ export default function RecoverWizard({ clusterId, clusterName, masterIp, contro
                         {!list && !listErr && <div className="py-8 flex flex-col items-center gap-2 text-sm text-slate-500"><Loader2 className="w-6 h-6 animate-spin text-sky-400" /> Connecting to {masterIp}…</div>}
                         {listErr && (
                             <div className="rounded-xl border border-red-500/20 bg-red-500/[0.06] p-3 text-xs text-red-300 mb-4">
-                                {listErr}
+                                <span className="break-words">{listErr}</span>
                                 <button onClick={loadList} className="block mt-2 text-blue-300 font-bold hover:underline">Try again</button>
                             </div>
                         )}

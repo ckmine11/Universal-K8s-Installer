@@ -1,8 +1,11 @@
 import { useState, useEffect, useCallback } from 'react'
-import { Moon, Sun, Bug, Loader2, Copy } from 'lucide-react'
+import { Moon, Sun, Bug, Loader2 } from 'lucide-react'
 import { apiFetch, useAuth } from '../../context/AuthContext'
 import { can } from '../../config/permissions'
 import { useToast } from '../ToastProvider'
+import CopyButton from '../ui/CopyButton'
+import LoadError from '../ui/LoadError'
+import { useAsk, freezeQuestion } from '../ui/Dialog'
 
 // Day-2 operations of a cluster: Hibernate / Wake a namespace (workloads to 0
 // and back, e.g. dev at night) and a debug container in a running pod.
@@ -15,13 +18,15 @@ export default function OpsPanel({ clusterId, hibernate: hibernateOn = true, deb
     const canHibernate = hibernateOn && can(user?.role, 'hibernate:manage', clusterId)
     const canDebug = debugOn && can(user?.role, 'debug:ephemeral', clusterId) && can(user?.role, 'terminal:access', clusterId)
     const [sleeping, setSleeping] = useState(null)
+    const [err, setErr] = useState(null)
+    const [ask, question] = useAsk()
     const [ns, setNs] = useState('')
     const [busy, setBusy] = useState(null)
     const [dbg, setDbg] = useState({ namespace: '', pod: '', target: '', image: 'busybox' })
     const [dbgOut, setDbgOut] = useState(null)
     const [scheds, setScheds] = useState([])
     const [sf, setSf] = useState({ namespace: '', sleep: '21:00', wake: '09:00', timezone: 'Asia/Kolkata', weekdays: true })
-    const loadScheds = useCallback(() => schedulesOn ? apiFetch('/api/delivery/hibernate-schedules').then(json).then(d => setScheds(d.schedules.filter(s => s.clusterId === clusterId))).catch(() => setScheds([])) : null, [clusterId, schedulesOn])
+    const loadScheds = useCallback(() => schedulesOn ? apiFetch('/api/delivery/hibernate-schedules').then(json).then(d => setScheds(d.schedules.filter(s => s.clusterId === clusterId))).catch(e => setErr(`the schedules: ${e.message}`)) : null, [clusterId, schedulesOn])
     useEffect(() => { loadScheds() }, [loadScheds])
     const addSched = async () => {
         try { await json(await apiFetch('/api/delivery/hibernate-schedules', { method: 'POST', body: JSON.stringify({ clusterId, namespace: sf.namespace, sleep: sf.sleep, wake: sf.wake, timezone: sf.timezone, days: sf.weekdays ? [1, 2, 3, 4, 5] : [0, 1, 2, 3, 4, 5, 6] }) })); toast({ title: 'Schedule saved', type: 'success' }); setSf(f => ({ ...f, namespace: '' })); loadScheds() }
@@ -29,7 +34,7 @@ export default function OpsPanel({ clusterId, hibernate: hibernateOn = true, deb
     }
     const delSched = async (s) => { try { await json(await apiFetch(`/api/delivery/hibernate-schedules/${s.id}`, { method: 'DELETE' })); loadScheds() } catch (e) { toast({ title: 'Not removed', message: e.message, type: 'error' }) } }
 
-    const load = useCallback(() => hibernateOn ? apiFetch(`/api/clusters/${clusterId}/hibernate`).then(json).then(d => setSleeping(d.namespaces)).catch(() => setSleeping([])) : setSleeping([]), [clusterId, hibernateOn])
+    const load = useCallback(() => hibernateOn ? apiFetch(`/api/clusters/${clusterId}/hibernate`).then(json).then(d => { setSleeping(d.namespaces); setErr(null) }).catch(e => { setSleeping(s => s || []); setErr(e.message) }) : setSleeping([]), [clusterId, hibernateOn])
     useEffect(() => { load() }, [load])
 
     // a change freeze: an admin may go ahead with a reason
@@ -37,14 +42,14 @@ export default function OpsPanel({ clusterId, hibernate: hibernateOn = true, deb
         let res = await apiFetch(url, { method: 'POST', body: JSON.stringify(body) })
         if (res.status === 423 && isAdmin) {
             const d = await res.json().catch(() => ({}))
-            const why = window.prompt(`${d.error}\n\nOverride as admin — why?`)
+            const why = (await ask(freezeQuestion(d.error)))?.reason
             if (!why) throw new Error('Not done — change freeze')
             res = await apiFetch(url, { method: 'POST', body: JSON.stringify({ ...body, overrideFreeze: why }) })
         }
         return json(res)
     }
     const act = async (kind, namespace) => {
-        if (kind === 'hibernate' && !window.confirm(`Scale every Deployment and StatefulSet in ${namespace} to 0? Wake brings them back.`)) return
+        if (kind === 'hibernate' && !await ask({ title: `Put ${namespace} to sleep?`, text: 'Every Deployment and StatefulSet in it is scaled to 0: its apps stop answering. Wake brings them back with the replicas they had; data in volumes stays.', confirm: 'Hibernate' })) return
         setBusy(`${kind}:${namespace}`)
         try { const d = await post(`/api/clusters/${clusterId}/${kind}`, { namespace }); toast({ title: kind === 'hibernate' ? 'Hibernated' : 'Awake', message: d.message, type: 'success' }); setNs(''); load() }
         catch (e) { toast({ title: 'Not done', message: e.message, type: 'error' }) } finally { setBusy(null) }
@@ -54,13 +59,15 @@ export default function OpsPanel({ clusterId, hibernate: hibernateOn = true, deb
         try { setDbgOut(await post(`/api/clusters/${clusterId}/debug`, { ...dbg, target: dbg.target || undefined })) }
         catch (e) { toast({ title: 'No debug container', message: e.message, type: 'error' }) } finally { setBusy(null) }
     }
-    if (!canHibernate && !canDebug && !sleeping?.length) return null
+    if (!canHibernate && !canDebug && !sleeping?.length && !(err && hibernateOn)) return null
 
     return (
         <div className="grid lg:grid-cols-2 gap-4">
-            <div className="kz-bay rounded-2xl p-4 sm:p-5 space-y-3">
+            {question}
+            {hibernateOn && <div className="kz-bay rounded-2xl p-4 sm:p-5 space-y-3">
                 <h3 className="flex items-center gap-2 text-sm font-semibold text-white"><Moon className="w-4 h-4 text-blue-300" /> Hibernate</h3>
                 <p className="text-[11px] text-slate-400">Scale a namespace's Deployments and StatefulSets to 0 (dev and test at night, a paused project) — each remembers its replicas for Wake.</p>
+                {err && <LoadError what="Could not read what is asleep" error={err} onRetry={() => { load(); loadScheds() }} />}
                 {sleeping === null ? <Loader2 className="w-4 h-4 animate-spin text-blue-400" /> : sleeping.length > 0 && (
                     <ul className="space-y-1.5">{sleeping.map(s => (
                         <li key={s.namespace} className="flex items-center gap-2 rounded-lg border border-white/[0.07] bg-white/[0.02] p-2 text-xs">
@@ -89,7 +96,7 @@ export default function OpsPanel({ clusterId, hibernate: hibernateOn = true, deb
                         <button onClick={() => act('hibernate', ns)} disabled={!ns || !!busy} className="kz-btn-primary !py-1.5 !text-xs">{busy?.startsWith('hibernate') ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Moon className="w-3.5 h-3.5" />} Hibernate</button>
                     </div>
                 )}
-            </div>
+            </div>}
             {canDebug && (
                 <div className="kz-bay rounded-2xl p-4 sm:p-5 space-y-3">
                     <h3 className="flex items-center gap-2 text-sm font-semibold text-white"><Bug className="w-4 h-4 text-blue-300" /> Debug a pod</h3>
@@ -104,7 +111,7 @@ export default function OpsPanel({ clusterId, hibernate: hibernateOn = true, deb
                     {dbgOut && (
                         <div className="rounded-lg border border-emerald-400/20 bg-emerald-500/[0.05] p-2.5 text-[11px] space-y-1.5">
                             <p className="text-emerald-100">{dbgOut.message} Open it from the cluster terminal:</p>
-                            <div className="flex items-center gap-2"><code className="flex-1 font-mono text-slate-200 break-all">{dbgOut.command}</code><button onClick={() => navigator.clipboard?.writeText(dbgOut.command)} aria-label="Copy command"><Copy className="w-3.5 h-3.5 text-slate-400" /></button></div>
+                            <div className="flex items-center gap-2"><code className="flex-1 font-mono text-slate-200 break-all">{dbgOut.command}</code><CopyButton text={dbgOut.command} ariaLabel="Copy command" /></div>
                         </div>
                     )}
                 </div>

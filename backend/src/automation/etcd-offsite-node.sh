@@ -30,7 +30,8 @@ export PATH=/usr/local/bin:/usr/local/sbin:/usr/sbin:/usr/bin:/sbin:/bin:$PATH
 
 MODE="${1:-}"
 BK=/var/lib/etcd-backup
-WORK="$BK/.offsite-tmp"
+# its own folder: a second upload, or a failed listing, must not remove the files of one that runs
+WORK="$BK/.offsite-tmp-$$"
 
 fail() { echo "OFFSITE_FAIL|$1|$(printf '%s' "$2" | tr '|\n' '/ ')"; rm -rf "$WORK"; exit 1; }
 
@@ -54,7 +55,8 @@ if [ "${KZ_QUICK:-0}" = "1" ]; then CURL=(curl -sS --connect-timeout 6 --max-tim
 else CURL=(curl -sS --retry 2 --connect-timeout 15); fi
 [ "${KZ_INSECURE:-0}" = "1" ] && CURL+=(-k)
 RESP=$(mktemp /tmp/kubeez-s3.XXXXXX)
-trap 'rm -f "$RESP"' EXIT
+trap 'rm -rf "$RESP" "$RESP.err" "$WORK"' EXIT
+find "$BK" -maxdepth 1 -name '.offsite-tmp*' -mmin +720 -exec rm -rf {} + 2>/dev/null   # left by a cut-off run
 
 # s3 <description> <curl args...> — run a request; on failure explain it and stop.
 # The body goes to $RESP, or to $S3_OUT when set (large downloads: not /tmp).

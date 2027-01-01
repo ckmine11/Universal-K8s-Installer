@@ -4,6 +4,7 @@ import { randomBytes } from 'crypto'
 import { DATA_DIR } from '../utils/paths.js'
 import { writeFileAtomicSync } from '../utils/atomicWrite.js'
 import { encrypt, decrypt } from '../utils/cryptoUtils.js'
+import { readStoreSync } from '../utils/readStore.js'
 import { PROVIDERS as GIT_PROVIDERS } from './gitPromote.js'
 
 // Delivery settings per workspace (orgId):
@@ -34,8 +35,16 @@ export function cleanRepoUrl(url) {
     return s
 }
 
+// A saved password goes only to the host it was entered for: pointing the entry at
+// another one needs the password again (else an edit could send it elsewhere).
+const hostOf = (v) => { const s = String(v || '').trim().toLowerCase(); try { return new URL(/^[a-z]+:\/\//.test(s) ? s.replace(/^oci:/, 'https:') : `https://${s}`).host } catch { return s } }
+function sameHost(saved, next, hasSecret, given, what) {
+    if (hasSecret && !given && hostOf(saved) !== hostOf(next)) bad(`The address now points to ${hostOf(next)} — enter the ${what} again (the saved one is only sent to ${hostOf(saved)})`)
+}
+
 class DeliveryStore {
-    _read() { try { return JSON.parse(fs.readFileSync(FILE, 'utf8')) } catch { return {} } }
+    // a damaged file is an error, never "no environments, no freezes": nothing would be protected any more
+    _read() { return readStoreSync(FILE) }
     _write(all) { fs.mkdirSync(DATA_DIR, { recursive: true }); writeFileAtomicSync(FILE, JSON.stringify(all, null, 2)) }
     _org(all, orgId) {
         const o = all[orgId || '_'] ||= {}
@@ -50,6 +59,9 @@ class DeliveryStore {
     /** The environment a namespace on a cluster belongs to (if any). */
     environmentAt(orgId, clusterId, namespace) { return this.environments(orgId).find(e => e.clusterId === clusterId && e.namespace === namespace) || null }
     saveEnvironment(orgId, input, { clusterIds, by } = {}) {
+        // an edit changes only what it names — a field left out (protected, a policy) stays as it is
+        const prev = input?.id ? this.environment(orgId, input.id) : null
+        if (prev) input = { ...prev, ...Object.fromEntries(Object.entries(input).filter(([, v]) => v !== undefined)) }
         const name = String(input?.name || '').trim().toLowerCase()
         if (!ENV_NAME.test(name)) throw bad('Name: lowercase letters, digits and dashes (e.g. prod, staging)')
         if (!clusterIds?.includes(input?.clusterId)) throw bad('Pick a cluster of this workspace')
@@ -95,6 +107,7 @@ class DeliveryStore {
             if (o.repos.some(r => r.name === name && r.id !== input.id)) throw bad(`There is already a repository called ${name}`)
             if (!cur && o.repos.length >= MAX.repos) throw bad(`A workspace can have up to ${MAX.repos} repositories`)
             // a password left empty on edit keeps the old one; clearPassword removes it
+            sameHost(cur?.url, url, !!cur?.password, input.password || input.clearPassword, 'password')
             const password = input.password ? encrypt(String(input.password).slice(0, 500)) : input.clearPassword ? null : cur?.password || null
             const repo = { id: cur?.id || id(), name, url, username, password, updatedAt: new Date().toISOString(), updatedBy: by || null }
             if (cur) Object.assign(cur, repo); else o.repos.push(repo)
@@ -156,6 +169,9 @@ class DeliveryStore {
             if (input.id && !cur) throw Object.assign(new Error('Git account not found'), { status: 404 })
             if (o.git.some(g => g.name === name && g.id !== input.id)) bad(`There is already a Git account called ${name}`)
             if (!cur && o.git.length >= 20) bad('Up to 20 Git accounts')
+            if (token && token.length < 20) bad(`Paste ${GIT_PROVIDERS[provider].tokenHint}`)
+            if (cur?.token && !token && (cur.provider || 'github') !== provider) bad(`Paste ${GIT_PROVIDERS[provider].tokenHint}`)
+            sameHost(cur?.apiUrl, api.toString(), !!cur?.token, token, 'token')
             const rec = { id: cur?.id || id(), name, provider, apiUrl: api.toString().replace(/\/+$/, ''), username, token: token ? encrypt(token.slice(0, 500)) : cur?.token || null, updatedAt: new Date().toISOString(), updatedBy: by || null }
             if (cur) Object.assign(cur, rec); else o.git.push(rec)
             return { id: rec.id, name, provider, apiUrl: rec.apiUrl, username, hasToken: !!rec.token }
@@ -180,6 +196,7 @@ class DeliveryStore {
             if (o.registries.some(r => r.name === c.name && r.id !== input.id)) bad(`There is already a registry called ${c.name}`)
             if (!cur && !input.password) bad('Give the registry password or access token')
             if (!cur && o.registries.length >= 30) bad('Up to 30 registries')
+            sameHost(cur?.server, c.server, !!cur?.password, input.password, 'password')
             const rec = { id: cur?.id || id(), ...c, password: input.password ? encrypt(String(input.password).slice(0, 2000)) : cur.password, updatedAt: new Date().toISOString(), updatedBy: by || null }
             if (cur) Object.assign(cur, rec); else o.registries.push(rec)
             return { id: rec.id, ...c, hasPassword: true }
@@ -248,6 +265,12 @@ class DeliveryStore {
         })
     }
     removeChatDeployRule(orgId, rid) { return this._edit(orgId, (o) => { const n = o.chatDeploy.length; o.chatDeploy = o.chatDeploy.filter(r => r.id !== rid); return n !== o.chatDeploy.length }) }
+
+    /** An alert channel was deleted: its chat may deploy nothing any more. */
+    removeChatDeployChannel(orgId, channelId) {
+        if (!this.chatDeployRules(orgId, channelId).length) return 0
+        return this._edit(orgId, (o) => { const n = o.chatDeploy.length; o.chatDeploy = o.chatDeploy.filter(r => r.channelId !== channelId); return n - o.chatDeploy.length })
+    }
 
     /**
      * Remove everything about clusters that are gone (isGone(clusterId) → true), in every

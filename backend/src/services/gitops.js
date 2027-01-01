@@ -68,7 +68,7 @@ function argoApp(a) {
     const namespaces = new Set([dest.namespace, ...resources.map(r => r.namespace)].filter(Boolean))
     return {
         id: `Application/${md.namespace}/${md.name}`, tool: 'argocd', kind: 'Application', namespace: md.namespace, name: md.name,
-        managed: md.labels?.[MANAGED_BY] === 'kubeez',
+        managed: md.labels?.[MANAGED_BY] === 'kubeez', deleting: !!md.deletionTimestamp,
         project: str(spec.project, 100) || 'default',
         source: { repo: cleanRepo(src.repoURL), path: str(src.path, 200), chart: str(src.chart, 120), revision: str(src.targetRevision, 80) || 'HEAD', count: spec.sources?.length || 1 },
         destination: { namespace: str(dest.namespace, 63), external, server: external ? cleanRepo(dest.server || dest.name) : null },
@@ -159,7 +159,7 @@ function fluxObj(o, kind, repos) {
     const namespaces = new Set([target, ...inv].filter(Boolean))
     return {
         id: `${kind}/${md.namespace}/${md.name}`, tool: 'flux', kind, namespace: md.namespace, name: md.name, project: null,
-        managed: kind === 'Kustomization' && md.labels?.[MANAGED_BY] === 'kubeez',
+        managed: kind === 'Kustomization' && md.labels?.[MANAGED_BY] === 'kubeez', deleting: !!md.deletionTimestamp,
         source: {
             repo: repo || (ref.kind ? `${ref.kind}/${refNs}/${ref.name}` : null),
             path: helm ? null : str(spec.path, 200), chart: helm ? str(chart.chart || ref.name, 120) : null,
@@ -186,20 +186,22 @@ export function parseGitops(out) {
     const s = sections(out)
     const tools = { argocd: { state: 'missing' }, flux: { state: 'missing' } }
     const lists = {}
+    const failed = (src, e) => { const t = tools[src.tool]; tools[src.tool] = t.state === 'ok' ? { ...t, partial: e.message || `The ${src.kind} list could not be read.` } : e }
     for (const src of SOURCES) {
         if (s[`${src.key}_ERR`] != null) {
             const e = listError(s[`${src.key}_ERR`], src.resource)
             // Flux: one of its kinds missing (e.g. no helm-controller) is not a Flux problem
-            if (!src.lookup && e.state !== 'missing' && tools[src.tool].state !== 'ok') tools[src.tool] = e
+            if (!src.lookup && e.state !== 'missing') failed(src, e)
             continue
         }
         if (s[src.key] == null) continue
         try { lists[src.key] = JSON.parse(s[src.key] || '{"items":[]}').items || [] } catch {
             lists[src.key] = []
-            if (!src.lookup) tools[src.tool] = { state: 'error', message: `The ${src.kind} list is too large or could not be read.` }
+            if (!src.lookup) failed(src, { state: 'error', message: `The ${src.kind} list is too large or could not be read.` })
             continue
         }
-        if (!src.lookup && tools[src.tool].state !== 'error') tools[src.tool] = { state: 'ok' }
+        // one list works, another does not: the tool is usable, the gap is said (partial)
+        if (!src.lookup) { const t = tools[src.tool]; tools[src.tool] = { state: 'ok', ...(t.partial || (t.state !== 'missing' && t.message) ? { partial: t.partial || t.message } : {}) } }
     }
     const repos = new Map((lists.GITREPO || []).map(r => [`${r.metadata?.namespace}/${r.metadata?.name}`, cleanRepo(r.spec?.url)]))
     const apps = [
@@ -248,7 +250,7 @@ const TOOL = { argocd: 'Argo CD', flux: 'Flux' }
 
 /** The problem an app has now (one per app, the worst), or null. */
 export function problemOf(app) {
-    if (app.suspended) return null
+    if (app.suspended || app.deleting) return null
     if (app.sync === 'Failed') return 'GitOpsSyncFailed'
     if (['Degraded', 'Missing'].includes(app.health)) return 'GitOpsDegraded'
     if (app.sync === 'OutOfSync' && !app.running) return 'GitOpsOutOfSync'
@@ -444,6 +446,14 @@ const ensureNamespace = async (ssh, ns) => {
     const r = await ssh.execCommand(`${KUBECTL} get namespace ${q(ns)} --request-timeout=20s >/dev/null 2>&1 || ${KUBECTL} create namespace ${q(ns)} --request-timeout=20s`, { timeoutMs: 45e3 })
     if (r.code) throw Object.assign(new Error(`Could not create namespace ${ns}: ${String(r.stderr || r.stdout || '').trim().slice(0, 300)}`), { status: 502 })
 }
+// who made an object with this name → null (none), 'kubeez' or 'other'. A cluster that
+// does not answer is an error, not "the name is free": the create would write over it
+async function ownerOf(ssh, ns, res, name) {
+    const r = await ssh.execCommand(`${KUBECTL} -n ${q(ns)} get ${res} ${q(name)} -o jsonpath='{.metadata.labels.app\\.kubernetes\\.io/managed-by}' --request-timeout=20s`)
+    if (!r.code) return String(r.stdout || '').trim() === 'kubeez' ? 'kubeez' : 'other'
+    if (String(r.stderr || '').trim() && !/not ?found/i.test(r.stderr)) throw Object.assign(new Error(`Could not check whether ${name} exists already: ${String(r.stderr).trim().slice(0, 300)}`), { status: 502 })
+    return null
+}
 const taken = (what, name, where) => Object.assign(new Error(`${what} called ${name} already exists${where} — open it in the list, remove it first, or pick another name.`), { status: 409 })
 /** Create an app KubeEZ manages (a name in use is refused). → { message, argoNamespace } */
 export async function createArgoApp(cluster, spec, { by, connect } = {}) {
@@ -452,10 +462,10 @@ export async function createArgoApp(cluster, spec, { by, connect } = {}) {
         const ns = String((await ssh.execCommand(ARGO_NS)).stdout || '').trim() || 'argocd'
         if (!NAMESPACE.test(ns)) throw Object.assign(new Error('Could not find where Argo CD runs'), { status: 409 })
         // an app with this name that KubeEZ did not create is not taken over
-        const cur = await ssh.execCommand(`${KUBECTL} -n ${q(ns)} get applications.argoproj.io ${q(spec.name)} -o jsonpath='{.metadata.labels.app\\.kubernetes\\.io/managed-by}' --request-timeout=20s 2>/dev/null`)
-        if (!cur.code && String(cur.stdout || '').trim() !== 'kubeez') throw Object.assign(new Error(`An Argo CD app called ${spec.name} already exists and was not created by KubeEZ — pick another name.`), { status: 409 })
+        const owner = await ownerOf(ssh, ns, 'applications.argoproj.io', spec.name)
+        if (owner === 'other') throw Object.assign(new Error(`An Argo CD app called ${spec.name} already exists and was not created by KubeEZ — pick another name.`), { status: 409 })
         // one made with KubeEZ is not silently replaced (someone else's app with the same name)
-        if (!cur.code) throw taken('An Argo CD app', spec.name, '')
+        if (owner) throw taken('An Argo CD app', spec.name, '')
         await ensureNamespace(ssh, spec.namespace)
         const r = await ssh.execCommand(`${KUBECTL} apply -f - --request-timeout=30s`, { stdin: JSON.stringify(argoAppManifests(spec, ns, by)), timeoutMs: 60e3 })
         if (r.code) throw Object.assign(new Error(`The cluster refused it: ${String(r.stderr || r.stdout || '').trim().slice(0, 300)}`), { status: 502 })
@@ -466,6 +476,20 @@ export async function createArgoApp(cluster, spec, { by, connect } = {}) {
 // wait until an object is gone — up to 55 s, so the answer fits the 90-second request deadline; exit 75 when it is still there
 const STILL_DELETING = 75
 const waitGone = (ns, ref) => `{ ${KUBECTL} -n ${q(ns)} wait --for=delete ${ref} --timeout=55s >/dev/null 2>&1 || exit ${STILL_DELETING}; }`
+// The tool needs longer than a request may wait: KubeEZ clears what is left once the app
+// is gone. Not "delete by name later" — the wait ends the moment the app goes.
+async function finishRemoval(cluster, connect, cmd, rounds = 20) {
+    for (let i = 0; i < rounds; i++) {
+        let code = null
+        try {
+            const ssh = await (connect || defaultConnect)(cluster)
+            try { code = (await ssh.execCommand(cmd, { timeoutMs: 85e3 })).code } finally { ssh.dispose?.() }
+        } catch { /* not reachable now: the next round */ }
+        if (code !== STILL_DELETING && code !== null) break
+        await new Promise(r => setTimeout(r, 2000).unref?.())
+    }
+    forgetGitops(cluster.id)
+}
 const refused = (r) => Object.assign(new Error(`The cluster refused it: ${String(r.stderr || r.stdout || '').trim().slice(0, 300)}`), { status: 502 })
 
 /**
@@ -487,9 +511,13 @@ export async function deleteArgoApp(cluster, app, { connect, cascade = true } = 
                 `${KUBECTL} -n ${n} delete ${res} --wait=false --request-timeout=30s`,
                 waitGone(app.namespace, `applications.argoproj.io/${app.name}`),
                 project].join(' && ')
-            : `${KUBECTL} -n ${n} delete ${res} --cascade=orphan --wait=false --request-timeout=30s && ${project}`
+            // (a removal with everything that was started before set the finalizer: taken off, or Argo CD deletes it all)
+            : `${KUBECTL} -n ${n} patch ${res} --type merge -p ${q(JSON.stringify({ metadata: { finalizers: null } }))} --request-timeout=30s && ${KUBECTL} -n ${n} delete ${res} --cascade=orphan --ignore-not-found --wait=false --request-timeout=30s && ${project}`
         const r = await ssh.execCommand(cmd, { timeoutMs: 85e3 })
-        if (r.code === STILL_DELETING) return { message: `Argo CD is still deleting what ${app.name} deployed — it finishes by itself; press Remove again later to clear its project.`, pending: true }
+        if (r.code === STILL_DELETING) {
+            finishRemoval(cluster, connect, `${waitGone(app.namespace, `applications.argoproj.io/${app.name}`)} && ${project}`)
+            return { message: `Argo CD is still deleting what ${app.name} deployed — it finishes by itself and then leaves this list.`, pending: true }
+        }
         if (r.code) throw refused(r)
         return { message: cascade ? `${app.name} and everything it deployed were removed from the cluster.` : `${app.name} removed from Argo CD. What it deployed is still running.` }
     } finally { ssh.dispose?.(); forgetGitops(cluster.id) }
@@ -556,9 +584,10 @@ export async function createFluxApp(cluster, spec, { by, connect } = {}) {
     try {
         // a Kustomization or GitRepository with this name that KubeEZ did not create is not taken over
         for (const [res, kind] of [['kustomizations.kustomize.toolkit.fluxcd.io', 'Kustomization'], ['gitrepositories.source.toolkit.fluxcd.io', 'GitRepository']]) {
-            const cur = await ssh.execCommand(`${KUBECTL} -n ${q(spec.namespace)} get ${res} ${q(spec.name)} -o jsonpath='{.metadata.labels.app\\.kubernetes\\.io/managed-by}' --request-timeout=20s 2>/dev/null`)
-            if (!cur.code && String(cur.stdout || '').trim() !== 'kubeez') throw Object.assign(new Error(`A Flux ${kind} called ${spec.name} already exists in ${spec.namespace} and was not created by KubeEZ — pick another name.`), { status: 409 })
-            if (!cur.code) throw taken(`A Flux ${kind}`, spec.name, ` in ${spec.namespace}`)
+            const owner = await ownerOf(ssh, spec.namespace, res, spec.name)
+            if (owner === 'other') throw Object.assign(new Error(`A Flux ${kind} called ${spec.name} already exists in ${spec.namespace} and was not created by KubeEZ — pick another name.`), { status: 409 })
+            // (a GitRepository of ours without its Kustomization is left over from a removal: reused)
+            if (owner && kind === 'Kustomization') throw taken(`A Flux ${kind}`, spec.name, ` in ${spec.namespace}`)
         }
         await ensureNamespace(ssh, spec.namespace)
         const r = await ssh.execCommand(`${KUBECTL} apply -f - --request-timeout=30s`, { stdin: JSON.stringify(fluxAppManifests(spec, by)), timeoutMs: 60e3 })
@@ -577,16 +606,20 @@ export async function deleteFluxApp(cluster, app, { connect, cascade = true } = 
     if (!app.managed) throw Object.assign(new Error('KubeEZ removes only the apps it created — remove this one with Flux.'), { status: 409 })
     const ssh = await (connect || defaultConnect)(cluster)
     const n = q(app.namespace), sa = q(fluxSa(app.name)), ks = `kustomizations.kustomize.toolkit.fluxcd.io ${q(app.name)}`
+    const rest = [`gitrepositories.source.toolkit.fluxcd.io ${q(app.name)}`, `rolebinding ${sa}`, `serviceaccount ${sa}`]
+        .map(x => `${KUBECTL} -n ${n} delete ${x} --ignore-not-found --request-timeout=30s`).join(' && ')
     try {
         const r = await ssh.execCommand([
-            ...(cascade ? [`${KUBECTL} -n ${n} patch ${ks} --type merge -p ${q(JSON.stringify({ spec: { prune: true, suspend: false } }))} --request-timeout=30s`] : []),
+            // prune decides what goes with it: on = everything it deployed, off = nothing
+            `${KUBECTL} -n ${n} patch ${ks} --type merge -p ${q(JSON.stringify({ spec: cascade ? { prune: true, suspend: false } : { prune: false } }))} --request-timeout=30s`,
             `${KUBECTL} -n ${n} delete ${ks} --wait=false --request-timeout=30s`,
             ...(cascade ? [waitGone(app.namespace, `kustomizations.kustomize.toolkit.fluxcd.io/${app.name}`)] : []),
-            `${KUBECTL} -n ${n} delete gitrepositories.source.toolkit.fluxcd.io ${q(app.name)} --ignore-not-found --request-timeout=30s`,
-            `${KUBECTL} -n ${n} delete rolebinding ${sa} --ignore-not-found --request-timeout=30s`,
-            `${KUBECTL} -n ${n} delete serviceaccount ${sa} --ignore-not-found --request-timeout=30s`
+            rest
         ].join(' && '), { timeoutMs: 85e3 })
-        if (r.code === STILL_DELETING) return { message: `Flux is still deleting what ${app.name} deployed — it finishes by itself; press Remove again later to clear the rest.`, pending: true }
+        if (r.code === STILL_DELETING) {
+            finishRemoval(cluster, connect, `${waitGone(app.namespace, `kustomizations.kustomize.toolkit.fluxcd.io/${app.name}`)} && ${rest}`)
+            return { message: `Flux is still deleting what ${app.name} deployed — it finishes by itself and then leaves this list.`, pending: true }
+        }
         if (r.code) throw refused(r)
         return { message: cascade ? `${app.name} and everything it deployed were removed from the cluster.` : `${app.name} removed from Flux. What it deployed is still running.` }
     } finally { ssh.dispose?.(); forgetGitops(cluster.id) }

@@ -200,6 +200,17 @@ test('temporary access: a member asking for a role is announced to the approvers
     assert.ok(await arrived('approval_request', /meena .*Operator.*30 minutes.*restart the payments deployment/))
 })
 
+test('what the scheduled checks report arrives too, and each can be switched off', async () => {
+    const { notifier } = await import('../src/services/notifier.js')
+    for (const type of ['auto_rollback', 'helm_drift', 'hibernate_schedule', 'cert_alert', 'cve_alert', 'ai_budget']) {
+        notifier.emit(ORG, { type, severity: 'warning', title: `check ${type}`, clusterId: cluster.id, clusterName: cluster.clusterName })
+        assert.ok(await arrived(type, new RegExp(`check ${type}`)))
+        notificationStore.saveRules(ORG, { events: { [type]: false } })
+        assert.equal((await notifier.notify(ORG, { type, severity: 'warning', title: `again ${type}` })).reason, 'event turned off')
+        notificationStore.saveRules(ORG, { events: { [type]: true } })
+    }
+})
+
 test('every alert type in the list was delivered at least once', () => {
     const seen = new Set(got.map(m => m.type))
     for (const type of Object.keys(EVENTS)) assert.ok(seen.has(type), `${type} (${EVENTS[type].label}) never arrived`)

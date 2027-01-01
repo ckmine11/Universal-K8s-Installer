@@ -15,7 +15,7 @@ import { customRoleId, roleStore } from './roleStore.js'
 import { authService } from './authService.js'
 import { auditLog } from './auditLog.js'
 import { scheduleOrg } from './namespaceAccess.js'
-import { deliveryStore } from './deliveryStore.js'
+import { deliveryStore, checkFreeze } from './deliveryStore.js'
 
 // the actions that can need a second person — and the route that does each
 export const PROTECTED_ACTIONS = {
@@ -47,7 +47,8 @@ const stable = (v) => Array.isArray(v) ? `[${v.map(stable).join(',')}]`
 export const requestHash = (method, path, body) => crypto.createHash('sha256').update(`${method.toUpperCase()} ${path}\n${stable(body || {})}`).digest('hex')
 const pathOf = (url) => String(url || '').split('?')[0]
 
-function summaryOf(action, cluster, path, body) {
+const summaryOf = (action, cluster, path, body) => describe(action, cluster, path, body) + (String(body?.overrideFreeze || '').trim() ? ` — during a change freeze: ${String(body.overrideFreeze).trim().slice(0, 100)}` : '')
+function describe(action, cluster, path, body) {
     const name = cluster?.clusterName || cluster?.id
     switch (action) {
         case 'cluster:upgrade': {
@@ -63,7 +64,7 @@ function summaryOf(action, cluster, path, body) {
         case 'ai:apply': return `Apply YAML on ${name} in namespace ${body?.namespace || 'default'}${body?.description ? `: ${String(body.description).slice(0, 80)}` : ''}`
         case 'app:deploy': { const rb = path.match(/\/apps\/([a-z0-9-]+)\/([a-z0-9-]+)\/rollback$/); return rb ? `Roll back Helm app ${rb[1]}/${rb[2]} on ${name} to revision ${body?.revision}` : `Deploy Helm app ${body?.namespace || ''}/${body?.release || ''} (${body?.chart || 'chart'}${body?.version ? ` ${body.version}` : ''}) on ${name}` }
         case 'app:uninstall': { const m = path.match(/\/apps\/([a-z0-9-]+)\/([a-z0-9-]+)$/); return `Uninstall Helm app ${m?.[1]}/${m?.[2]} on ${name}` }
-        case 'app:promote': return `Promote ${body?.release || 'an app'} into another environment (${name})`
+        case 'app:promote': { const env = (id) => deliveryStore.environment(cluster?.orgId, id)?.name; return `Promote ${body?.release || 'an app'} from ${env(body?.from) || 'one environment'} to ${env(body?.to) || 'another'} (${name})${Array.isArray(body?.keys) && body.keys.length ? `, taking over ${body.keys.slice(0, 5).join(', ')}` : ''}` }
         case 'rollout': return `${body?.action === 'promote-full' ? 'Promote fully' : body?.action === 'retry' ? 'Retry' : 'Promote'} rollout ${body?.namespace || ''}/${body?.name || ''} on ${name}`
         case 'hibernate': return `Hibernate namespace ${body?.namespace || ''} on ${name} (scale its workloads to 0)`
         case 'debug:ephemeral': return `Add a ${body?.image || 'busybox'} debug container to ${body?.namespace || ''}/${body?.pod || ''} on ${name}`
@@ -87,9 +88,9 @@ async function notify(r) {
         type: 'approval_request', severity: 'warning', key: `approval|${r.id}`,
         title: r.kind === 'action' ? `Approval needed: ${r.summary}` : `Temporary access requested: ${r.requestedBy.username} → ${r.roleName} on ${r.clusterName}`,
         text: r.kind === 'action'
-            ? `${r.requestedBy.username} wants to: ${r.summary}. Reason: "${r.reason}". A second admin must approve it in KubeEZ → Team & Roles → Approvals.`
-            : `${r.requestedBy.username} asks for ${r.roleName} on ${r.clusterName} for ${r.minutes} minutes: "${r.reason}". Approve or deny in KubeEZ → Team & Roles → Approvals.`,
-        clusterId: r.clusterId === '*' ? null : r.clusterId, clusterName: r.clusterName, link: '/users?tab=approvals'
+            ? `${r.requestedBy.username} wants to: ${r.summary}. Reason: "${r.reason}". A second admin must approve it in KubeEZ → Approvals.`
+            : `${r.requestedBy.username} asks for ${r.roleName} on ${r.clusterName} for ${r.minutes} minutes: "${r.reason}". Approve or deny in KubeEZ → Approvals.`,
+        clusterId: r.clusterId === '*' ? null : r.clusterId, clusterName: r.clusterName, link: '/approvals'
     })
 }
 
@@ -102,6 +103,12 @@ export function protectedTarget(orgId, action, clusterId, path, body) {
     if (!['app:deploy', 'app:uninstall', 'hibernate', 'rollout'].includes(action)) return false
     const ns = /\/apps\/([a-z0-9-]+)\/[a-z0-9-]+(\/rollback)?$/.exec(path)?.[1] || body?.namespace
     return !!(ns && deliveryStore.environmentAt(orgId, clusterId, ns)?.protected)
+}
+
+// What a change freeze stops: said before someone is asked to approve it, not after
+const FROZEN = {
+    'app:deploy': () => true, 'app:uninstall': () => true, 'app:promote': () => true, 'hibernate': () => true,
+    'gitops:sync': (b) => b?.action !== 'refresh', 'rollout': (b) => b?.action !== 'abort'
 }
 
 /**
@@ -121,15 +128,22 @@ export const requireApproval = (action, { always = null } = {}) => async (req, r
                 r.status === 'approved' && r.bodyHash === hash && Date.now() - new Date(r.decidedAt).getTime() < approvalStore.APPROVED_VALID_MS
             if (!ok) return res.status(403).json({ error: 'This approval does not match the request, was already used or has expired — ask again.', approvalRequired: true, action })
             approvalStore.update(id, { status: 'used', usedAt: new Date().toISOString() })
+            // refused before anything was done (a freeze, a job already running…): the approval was not used
+            res.once('finish', () => { if (res.statusCode >= 400 && res.statusCode < 500) try { approvalStore.update(id, { status: 'approved', usedAt: null }) } catch { /* stays used */ } })
             auditLog.record({ orgId: req.user.orgId, actor: req.user, ip: req.ip, action: 'approval.used', target: { clusterId: r.clusterId, clusterName: r.clusterName }, detail: `${r.summary} — approved by ${r.decidedBy?.username}` })
             return next()
         }
+        if (FROZEN[action]?.(req.body) && req.permissionCluster) {
+            try { checkFreeze(req.user, req.permissionCluster, req.body) } catch (e) { if (e.status === 423) return res.status(423).json({ error: e.message, code: e.code }); throw e }
+        }
         const clusterId = req.params.id
+        const approvers = approversOf(req.user.orgId).filter(u => u.id !== req.user.id && (!req.permissionCluster || canSeeCluster({ ...u, clusterAccess: u.clusterAccess || [] }, req.permissionCluster))).map(u => u.username)
         const existing = approvalStore.list(req.user.orgId).find(r => r.kind === 'action' && r.requestedBy.id === req.user.id && r.bodyHash === hash && ['pending', 'approved'].includes(r.status))
         res.status(428).json({
             error: `${PROTECTED_ACTIONS[action].label} needs a second admin's approval in this workspace.`,
             approvalRequired: true, action, actionLabel: PROTECTED_ACTIONS[action].label, clusterId,
             summary: summaryOf(action, req.permissionCluster, path, req.body),
+            approvers,   // who else can approve it — empty: nobody can yet
             existing: existing ? { id: existing.id, status: existing.status } : null
         })
     } catch (e) { next(e) }
@@ -180,13 +194,24 @@ export async function createRequest(user, input, clusters) {
     throw bad('kind must be "action" or "elevation"')
 }
 
-export function decide(approver, id, approve, comment = '') {
+/** clusters: the workspace's clusters — an approver decides only about clusters they may see */
+export function decide(approver, id, approve, comment = '', clusters = null) {
     const r = approvalStore.get(id)
     if (!r || r.orgId !== approver.orgId) throw bad('Request not found', 404)
     if (r.status !== 'pending') throw bad(`This request is already ${r.status}`)
     const member = { ...approver, clusterAccess: authService.getUserById(approver.id)?.clusterAccess || [] }
     if (!canOn(member, 'access:approve')) throw bad('You may not approve requests', 403)
     if (r.requestedBy.id === approver.id) throw bad('Someone else has to approve your own request — that is the point of a second person', 403)
+    if (clusters && r.clusterId && r.clusterId !== '*') {
+        const cluster = clusters.find(c => c.id === r.clusterId)
+        if (cluster && !canSeeCluster(member, cluster)) throw bad('Request not found', 404)
+        if (!cluster && approve) throw bad(`${r.clusterName || 'That cluster'} is no longer in KubeEZ — nothing to approve`, 409)
+    }
+    if (approve) {
+        const asker = authService.getUserById(r.requestedBy.id)
+        if (!asker || asker.orgId !== r.orgId || asker.isSuspended) throw bad(`${r.requestedBy.username} is no longer an active member of this workspace`, 409)
+        if (r.kind === 'elevation' && describeRole(r.orgId, r.role).missing) throw bad(`The role ${r.roleName} was deleted — deny this request; they can ask for another role`, 409)
+    }
     const now = new Date()
     const patch = { decidedBy: who(approver), decidedAt: now.toISOString(), comment: String(comment || '').trim().slice(0, 300) }
     if (!approve) patch.status = 'denied'
@@ -225,12 +250,14 @@ let sweeper = null
 export function startApprovalSweeper() {
     if (sweeper) return
     sweeper = setInterval(() => {
-        for (const r of approvalStore.sweep()) {
-            if (r.kind === 'elevation' && r.endedAt) {
+        try {
+            approvalStore.sweep()
+            // also those a page load noticed first
+            for (const r of approvalStore.takeExpired()) {
                 auditLog.record({ orgId: r.orgId, actor: null, action: 'elevation.expired', target: r.clusterId !== '*' ? { clusterId: r.clusterId, clusterName: r.clusterName } : null, detail: `${r.requestedBy.username}: ${r.roleName}` })
                 scheduleOrg(r.orgId)
             }
-        }
+        } catch (e) { console.error(`[Approvals] ${e.message}`) }
     }, 60 * 1000)
     sweeper.unref?.()
 }

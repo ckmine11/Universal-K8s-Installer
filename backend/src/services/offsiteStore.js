@@ -4,6 +4,7 @@ import crypto from 'crypto'
 import { encrypt, decrypt } from '../utils/cryptoUtils.js'
 import { DATA_DIR } from '../utils/paths.js'
 import { writeFileAtomicSync } from '../utils/atomicWrite.js'
+import { readStoreSync } from '../utils/readStore.js'
 
 // Offsite (S3 / MinIO) backup target — one per workspace (orgId).
 // Secrets (access/secret key, bundle encryption key) are stored encrypted.
@@ -15,7 +16,7 @@ export const PROVIDERS = ['aws', 'minio', 'other']
 
 class OffsiteStore {
     _read() {
-        try { return JSON.parse(fs.readFileSync(FILE, 'utf8')) } catch { return {} }
+        return readStoreSync(FILE)
     }
 
     _write(all) {

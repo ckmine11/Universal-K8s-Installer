@@ -91,7 +91,7 @@ export function navSections(user, approvalsWaiting = 0, { cluster = null, featur
                 isAdmin && { to: '/users', label: 'Team & Roles', icon: Users },
                 { to: '/approvals', label: 'Approvals', icon: UserCheck, badge: approvalsWaiting },
                 (isAdmin || can(role, 'alerts:manage')) && { to: '/alerts', label: 'Alerts', icon: Bell },
-                isAdmin && { to: '/settings', label: 'Settings', icon: Settings },
+                { to: '/settings', label: 'Settings', icon: Settings },
             ].filter(Boolean)
         },
         {

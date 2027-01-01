@@ -69,6 +69,8 @@ router.get('/license/status', requireAuth, async (req, res) => {
             activeClusters = clusters.filter(c => canAccessResource(req.user, c))
         } else {
             activeClusters = clusters
+            // the plan the license gives this workspace — the pages open their Pro parts by it
+            state.planCode = String(authService.getOrgPlan(req.user.orgId) || 'FREE').toUpperCase()
         }
 
         activeClustersCount = activeClusters.length
@@ -78,8 +80,9 @@ router.get('/license/status', requireAuth, async (req, res) => {
             return sum + masters + workers
         }, 0)
 
+        const { licenseKey: _key, ...shown } = state   // the key itself stays on the server
         res.json({
-            ...state,
+            ...shown,
             activeClustersCount,
             activeNodesCount
         })

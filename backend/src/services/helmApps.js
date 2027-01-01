@@ -35,8 +35,26 @@ const SECRET_KEY = /(pass(word|wd)?|secret|token|api[-_]?key|private[-_]?key|cre
 /** A copy of values with every secret-looking string replaced by the mask. */
 export function maskValues(v, key = '') {
     if (Array.isArray(v)) return v.map(x => maskValues(x, key))
-    if (v && typeof v === 'object') return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, maskValues(x, k)]))
+    if (v && typeof v === 'object') {
+        // env lists: { name: DB_PASSWORD, value: … } — the name says that the value is a secret
+        const named = [v.name, v.key].some(n => typeof n === 'string' && SECRET_KEY.test(n))
+        return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, named && k === 'value' && typeof x === 'string' && x ? MASK : maskValues(x, k)]))
+    }
     return typeof v === 'string' && v && SECRET_KEY.test(key) ? MASK : v
+}
+/** One value by its path (db.password) → the mask when its name says it is a secret. */
+export const maskValue = (path, v) => { const k = String(path).split('.').at(-1); return maskValues({ [k]: v })[k] }
+// which entry of a list an object is: its own name, not its position
+const ID_KEYS = ['name', 'key', 'id', 'username', 'user', 'host']
+function sameEntry(x, i, current, list) {
+    if (!Array.isArray(current)) return undefined
+    if (x && typeof x === 'object' && !Array.isArray(x)) {
+        const k = ID_KEYS.find(k => typeof x[k] === 'string' && x[k] !== MASK)
+        if (k && current.filter(c => c?.[k] === x[k]).length === 1) return current.find(c => c?.[k] === x[k])
+        if (k && current.some(c => c && typeof c === 'object' && k in c)) return undefined   // a new or renamed entry
+    }
+    // without a name only the position tells them apart — not when entries were added or removed
+    return list.length === current.length ? current[i] : undefined
 }
 /** Put the release's own value back wherever the mask came back unchanged. */
 export function restoreMasked(next, current, at = '') {
@@ -44,7 +62,7 @@ export function restoreMasked(next, current, at = '') {
         if (current === undefined || current === null) throw bad(`${at || 'A value'} is masked but the release has no value there — type the real value.`)
         return current
     }
-    if (Array.isArray(next)) return next.map((x, i) => restoreMasked(x, Array.isArray(current) ? current[i] : undefined, `${at}[${i}]`))
+    if (Array.isArray(next)) return next.map((x, i) => restoreMasked(x, sameEntry(x, i, current, next), `${at}[${i}]`))
     if (next && typeof next === 'object') return Object.fromEntries(Object.entries(next).map(([k, x]) => [k, restoreMasked(x, current && typeof current === 'object' ? current[k] : undefined, at ? `${at}.${k}` : k)]))
     return next
 }
@@ -77,11 +95,14 @@ const json = (r, what) => {
     try { return JSON.parse(String(r?.stdout || '').trim() || 'null') } catch { throw bad(`${what}: Helm did not answer with JSON`, 502) }
 }
 
+/** "web-1.2.3-4" → [, "web", "1.2.3-4"] (a version may have dashes of its own) */
+export const splitChart = (c) => /^(.+?)-(v?\d+\.\d+[\w.+-]*)$/.exec(c || '') || /^(.*)-(v?\d[\w.+-]*)$/.exec(c || '')
+
 /** Every release of the cluster → [{ name, namespace, revision, status, chart, version, appVersion, updated }] */
 export async function listReleases(cluster, { connect = defaultConnect } = {}) {
     const r = await run(connect, cluster, 'HELM list -A $ALL -o json --max 2000')
     return (json(r, 'Could not list the Helm releases') || []).map(x => {
-        const m = /^(.*)-(v?\d[\w.+-]*)$/.exec(x.chart || '')
+        const m = splitChart(x.chart)
         return { name: x.name, namespace: x.namespace, revision: Number(x.revision) || 0, status: x.status, chart: m ? m[1] : x.chart, version: m ? m[2] : null, appVersion: x.app_version || null, updated: x.updated || null }
     }).sort((a, b) => a.namespace.localeCompare(b.namespace) || a.name.localeCompare(b.name))
 }
@@ -108,17 +129,20 @@ export async function releaseDetail(cluster, namespace, name, { connect = defaul
     const r = await run(connect, cluster, `echo '==H=='; HELM history ${ref(namespace, name)} --max 30 -o json; echo; echo '==V=='; HELM get values ${ref(namespace, name)} -o json`)
     if (r?.code) throw helmError(r, `Could not read ${namespace}/${name}`)
     const [, h = '', v = ''] = String(r.stdout || '').split(/==H==|==V==/)
-    let history = [], values = {}
-    try { history = JSON.parse(h.trim() || '[]') } catch { }
-    try { values = JSON.parse(v.trim() || '{}') || {} } catch { }
+    let history, values
+    // values that cannot be read are an error: shown as "none", an upgrade would clear them
+    try { history = JSON.parse(h.trim() || '[]') || []; values = JSON.parse(v.trim() || 'null') || {} } catch { throw bad(`Could not read ${namespace}/${name}: Helm did not answer with JSON`, 502) }
     return {
         history: history.map(x => ({ revision: x.revision, updated: x.updated, status: x.status, chart: x.chart, appVersion: x.app_version || null, description: String(x.description || '').slice(0, 300) })).reverse(),
         values: maskValues(values)
     }
 }
 async function rawValues(cluster, namespace, name, connect) {
-    const r = await run(connect, cluster, `HELM get values ${ref(namespace, name)} -o json 2>/dev/null || echo '{}'`)
-    try { return JSON.parse(String(r?.stdout || '').trim() || '{}') || {} } catch { return {} }
+    const r = await run(connect, cluster, `HELM get values ${ref(namespace, name)} -o json`)
+    // only "no such release" means no values. Any other failure stops here: taken as
+    // "no values", the deploy that follows would reset every setting of the app
+    if (r?.code) { if (/release: not found/i.test(`${r.stderr || ''}${r.stdout || ''}`)) return {}; throw helmError(r, `Could not read the values of ${namespace}/${name}`) }
+    return json(r, `Could not read the values of ${namespace}/${name}`) || {}
 }
 
 // ── install / upgrade ──
@@ -136,7 +160,7 @@ export function cleanDeploy(body, repo) {
     // how long Helm waits for the pods (minutes): 10 by default, 1–30
     const timeout = b.timeout == null || b.timeout === '' ? 10 : Number(b.timeout)
     if (!Number.isInteger(timeout) || timeout < 1 || timeout > 30) throw bad('Wait time: 1 to 30 minutes')
-    return { release: b.release, namespace: b.namespace, chart: b.chart, version: b.version || null, repo, valuesText: b.values ?? '', timeout }
+    return { release: b.release, namespace: b.namespace, chart: b.chart, version: b.version || null, repo, valuesText: b.values ?? null, timeout }
 }
 function chartArgs({ chart, version, repo }) {
     const oci = repo.url.startsWith('oci://')
@@ -152,8 +176,9 @@ const upgradeCmd = (d, extra) => `HELM upgrade --install ${q(d.release)} ${chart
 
 /** The final values: typed values with masked parts taken from the release. */
 async function finalValues(cluster, d, connect) {
-    const typed = parseValues(d.valuesText)
+    const typed = d.valuesText == null ? null : parseValues(d.valuesText)
     const current = await rawValues(cluster, d.namespace, d.release, connect)
+    if (!typed) return current   // no values sent: the release keeps its own
     return restoreMasked(typed, current)
 }
 
@@ -247,6 +272,8 @@ const JOB_TTL = 60 * 60e3
 function sweep() { for (const [k, j] of jobs) if (j.status !== 'running' && Date.now() - Date.parse(j.finishedAt) > JOB_TTL) jobs.delete(k) }
 export const jobView = (j) => j && ({ id: j.id, clusterId: j.clusterId, action: j.action, release: j.release, namespace: j.namespace, status: j.status, by: j.by, startedAt: j.startedAt, finishedAt: j.finishedAt || null, error: j.error || null, output: j.output || null, warnings: j.warnings || [], cve: j.cve || null, signatures: j.signatures || null, diagnosis: j.diagnosis || null })
 export const findJob = (jobId) => jobs.get(jobId) || null
+/** What runs on a cluster now (the page follows it again after a reload). */
+export const runningJobs = (clusterId) => [...jobs.values()].filter(j => j.status === 'running' && j.clusterId === clusterId)
 export const runningFor = (clusterId, namespace, release) => [...jobs.values()].find(j => j.status === 'running' && j.clusterId === clusterId && j.namespace === namespace && j.release === release) || null
 
 function startJob(cluster, { action, release, namespace, by }, work) {

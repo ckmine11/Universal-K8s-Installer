@@ -1,9 +1,10 @@
 import { useState, useEffect } from 'react'
 import EtcdBackupPanel from '../EtcdBackupPanel'
 import VolumeBackupPanel from '../VolumeBackupPanel'
+import { cronText } from './cronText'
 import {
     ShieldCheck, Database, Cloud, HardDrive, LifeBuoy, ChevronRight, CheckCircle2,
-    AlertTriangle, XCircle, Loader2, Sparkles
+    AlertTriangle, XCircle, Loader2, Sparkles, HelpCircle
 } from 'lucide-react'
 
 const DAY = 24 * 60 * 60 * 1000
@@ -12,7 +13,8 @@ const ago = (iso) => {
     const h = (Date.now() - new Date(iso).getTime()) / 3600e3
     if (h < 1) return 'just now'
     if (h < 24) return `${Math.round(h)} h ago`
-    return `${Math.round(h / 24)} days ago`
+    const d = Math.round(h / 24)
+    return d === 1 ? 'yesterday' : `${d} days ago`
 }
 
 // state → look
@@ -21,19 +23,20 @@ const TONE = {
     warn: { Icon: AlertTriangle, cls: 'text-amber-300', ring: 'border-amber-500/25 bg-amber-500/[0.05]', glow: 'from-amber-500/20' },
     bad: { Icon: XCircle, cls: 'text-red-300', ring: 'border-red-500/25 bg-red-500/[0.05]', glow: 'from-red-500/20' },
     off: { Icon: AlertTriangle, cls: 'text-slate-400', ring: 'border-white/10 bg-white/[0.02]', glow: 'from-white/5' },
+    unknown: { Icon: HelpCircle, cls: 'text-slate-300', ring: 'border-white/15 bg-white/[0.02]', glow: 'from-white/5' },   // could not be looked at: neither good nor bad
     load: { Icon: Loader2, cls: 'text-slate-500', ring: 'border-white/10 bg-white/[0.02]', glow: 'from-white/5' }
 }
 const POINTS = { good: 25, warn: 12, bad: 0, off: 0 }
 
 // Everything the overview knows, from what the two panels loaded
-function assess(etcd, vol) {
+export function assess(etcd, vol) {
     const tiles = []
     const recs = []
 
     // 1. Cluster state (etcd)
     if (!etcd) tiles.push({ key: 'etcd', title: 'Cluster state', Icon: Database, tone: 'load', line: 'Checking…', tab: 'state' })
     else if (etcd.locked) tiles.push({ key: 'etcd', title: 'Cluster state', Icon: Database, tone: 'off', line: 'Pro feature', tab: 'state' })
-    else if (etcd.error) tiles.push({ key: 'etcd', title: 'Cluster state', Icon: Database, tone: 'bad', line: 'Control-plane unreachable', tab: 'state' })
+    else if (etcd.error) tiles.push({ key: 'etcd', title: 'Cluster state', Icon: Database, tone: 'unknown', line: 'Could not be checked', sub: 'The control-plane did not answer', tab: 'state' })
     else {
         const latest = (etcd.backups || [])[0]
         const age = latest ? (Date.now() - new Date(latest.created).getTime()) / DAY : Infinity
@@ -66,18 +69,20 @@ function assess(etcd, vol) {
             line: drTone === 'good' ? 'Ready — rebuild from offsite' : drTone === 'warn' ? 'Only while this cluster lives' : 'Not possible yet',
             sub: drTone === 'bad' ? 'Needs offsite copies' : 'Certificates + etcd in every bundle' })
     } else if (etcd) {
-        tiles.push({ key: 'offsite', title: 'Offsite copy', Icon: Cloud, tone: etcd.locked ? 'off' : 'load', line: etcd.locked ? 'Pro feature' : '—', tab: 'offsite' })
-        tiles.push({ key: 'dr', title: 'Disaster recovery', Icon: LifeBuoy, tone: etcd.locked ? 'off' : 'load', line: etcd.locked ? 'Pro feature' : '—', tab: 'offsite' })
+        tiles.push({ key: 'offsite', title: 'Offsite copy', Icon: Cloud, tone: etcd.locked ? 'off' : 'unknown', line: etcd.locked ? 'Pro feature' : 'Could not be checked', tab: 'offsite' })
+        tiles.push({ key: 'dr', title: 'Disaster recovery', Icon: LifeBuoy, tone: etcd.locked ? 'off' : 'unknown', line: etcd.locked ? 'Pro feature' : 'Could not be checked', tab: 'offsite' })
     }
 
     // 3. Volume data
     if (!vol) tiles.push({ key: 'vol', title: 'Volume data', Icon: HardDrive, tone: 'load', line: 'Checking…', tab: 'volumes' })
     else if (vol.locked) tiles.push({ key: 'vol', title: 'Volume data', Icon: HardDrive, tone: 'off', line: 'Pro feature', tab: 'volumes' })
+    else if (vol.error) tiles.push({ key: 'vol', title: 'Volume data', Icon: HardDrive, tone: 'unknown', line: 'Could not be checked', sub: 'The cluster did not answer', tab: 'volumes' })
     else if (!vol.config?.configured) {
         tiles.push({ key: 'vol', title: 'Volume data', Icon: HardDrive, tone: 'off', line: 'Not set up', sub: 'Databases & uploads are not backed up', tab: 'volumes' })
         recs.push({ tone: 'warn', text: 'Files inside persistent volumes (databases, uploads) are not backed up — set up Volume Backups.', action: 'Set up', tab: 'volumes' })
     } else if (!vol.installed) {
-        tiles.push({ key: 'vol', title: 'Volume data', Icon: HardDrive, tone: 'bad', line: 'Velero not installed', tab: 'volumes' })
+        tiles.push({ key: 'vol', title: 'Volume data', Icon: HardDrive, tone: vol.runningJob ? 'warn' : 'bad', line: vol.runningJob ? 'Velero is being installed' : 'Velero not installed', tab: 'volumes' })
+        if (!vol.runningJob) recs.push({ tone: 'bad', text: 'Storage for volume backups is chosen, but Velero is not installed — nothing is backed up.', action: 'Install', tab: 'volumes' })
     } else {
         const ok = (vol.backups || []).find(b => b.phase === 'Completed')
         const storageOk = vol.storage?.phase === 'Available'
@@ -85,7 +90,7 @@ function assess(etcd, vol) {
         const tone = !storageOk || vol.staleOffsite ? 'bad' : age <= 7 && vol.schedule ? 'good' : 'warn'
         tiles.push({ key: 'vol', title: 'Volume data', Icon: HardDrive, tone, tab: 'volumes',
             line: !storageOk ? 'Storage unavailable' : ok ? `Last backup ${ago(ok.started)}` : 'No backup yet',
-            sub: vol.schedule ? `Automatic: ${vol.schedule.cron}` : 'Automatic backups off' })
+            sub: vol.schedule && !vol.schedule.paused ? `Automatic: ${cronText(vol.schedule.cron)}` : 'Automatic backups off' })
         if (vol.staleOffsite) recs.push({ tone: 'bad', text: 'The offsite storage keys changed — Velero still uses the old ones. Apply the new settings.', action: 'Fix now', tab: 'volumes' })
         else if (!storageOk) recs.push({ tone: 'bad', text: `Velero cannot use its storage: ${vol.storage?.message || 'unavailable'}`, action: 'Open', tab: 'volumes' })
         if (storageOk && !vol.schedule) recs.push({ tone: 'warn', text: 'Volume backups run only when you click — turn on automatic daily backups.', action: 'Turn on', tab: 'volumes' })
@@ -94,17 +99,18 @@ function assess(etcd, vol) {
     // keep tile order stable
     const order = ['etcd', 'offsite', 'vol', 'dr']
     tiles.sort((a, b) => order.indexOf(a.key) - order.indexOf(b.key))
-    const scored = tiles.filter(t => t.tone !== 'load')
-    const score = scored.length === 4 ? scored.reduce((n, t) => n + POINTS[t.tone], 0) : null
+    // a check that could not be made gives no score — not a low one
+    const loading = tiles.length < 4 || tiles.some(t => t.tone === 'load')
+    const score = loading || tiles.some(t => t.tone === 'unknown') ? null : tiles.reduce((n, t) => n + POINTS[t.tone], 0)
     recs.sort((a, b) => (a.tone === 'bad' ? 0 : 1) - (b.tone === 'bad' ? 0 : 1))
-    return { tiles, recs, score }
+    return { tiles, recs, score, loading }
 }
 
-function ScoreRing({ score }) {
+function ScoreRing({ score, loading }) {
     const r = 46, c = 2 * Math.PI * r
     const pct = score ?? 0
     const color = score == null ? '#475569' : score >= 80 ? '#34d399' : score >= 50 ? '#fbbf24' : '#f87171'
-    const label = score == null ? 'Checking' : score >= 80 ? 'Well protected' : score >= 50 ? 'Partly protected' : 'At risk'
+    const label = score == null ? (loading ? 'Checking' : 'Not all checked') : score >= 80 ? 'Well protected' : score >= 50 ? 'Partly protected' : 'At risk'
     return (
         <div className="relative w-36 h-36 shrink-0">
             <svg viewBox="0 0 110 110" className="w-full h-full -rotate-90">
@@ -114,7 +120,7 @@ function ScoreRing({ score }) {
                     style={{ transition: 'stroke-dashoffset 1s ease, stroke 0.5s', filter: `drop-shadow(0 0 6px ${color}66)` }} />
             </svg>
             <div className="absolute inset-0 flex flex-col items-center justify-center">
-                {score == null ? <Loader2 className="w-6 h-6 animate-spin text-slate-500" /> : <span className="text-4xl font-black text-white tabular-nums">{score}</span>}
+                {score == null ? !loading ? <HelpCircle className="w-7 h-7 text-slate-400" /> : <Loader2 className="w-6 h-6 animate-spin text-slate-500" /> : <span className="text-4xl font-black text-white tabular-nums">{score}</span>}
                 <span className="text-[9px] font-black uppercase tracking-widest mt-0.5" style={{ color }}>{label}</span>
             </div>
         </div>
@@ -147,7 +153,7 @@ function ImportedBackups({ clusterId, clusterName, canManage, provider }) {
                     <p className="font-bold text-white">Cluster state (etcd)</p>
                     {CLOUD.has(provider)
                         ? <p className="mt-1 text-slate-400">The provider runs this cluster's control plane and backs up its etcd. KubeEZ protects what is <b className="text-slate-200">inside</b> the cluster: your workloads and their volumes, below (Velero).</p>
-                        : <p className="mt-1 text-slate-400">This on-prem cluster is connected without SSH, so KubeEZ cannot take etcd snapshots on its control-plane. Volume backups (below) work. SSH for etcd snapshots and upgrades comes with the next KubeEZ update.</p>}
+                        : <p className="mt-1 text-slate-400">This on-prem cluster is connected without SSH, so KubeEZ cannot take etcd snapshots on its control-plane. Volume backups (below) work. For etcd snapshots and upgrades, add SSH in this cluster's connection settings.</p>}
                 </div>
             </div>
             <VolumeBackupPanel clusterId={clusterId} clusterName={clusterName} canManage={canManage} onData={() => { }} />
@@ -162,7 +168,7 @@ function InstalledBackups({ clusterId, clusterName, masterIp, canManage, explore
         const s = new URLSearchParams(window.location.search).get('section')
         return TABS.some(t => t.key === s) ? s : 'state'
     })
-    const { tiles, recs, score } = assess(etcd, vol)
+    const { tiles, recs, score, loading } = assess(etcd, vol)
     const toneOf = (tab) => tiles.filter(t => t.tab === tab).map(t => t.tone)
 
     // keep the section in the address (refresh / share keeps it)
@@ -180,7 +186,7 @@ function InstalledBackups({ clusterId, clusterName, masterIp, canManage, explore
             <div className="kz-bay rounded-2xl p-4 sm:p-6 relative overflow-hidden">
                 <div className="relative flex flex-col lg:flex-row gap-6">
                     <div className="flex items-center gap-5 lg:w-80 shrink-0">
-                        <ScoreRing score={score} />
+                        <ScoreRing score={score} loading={loading} />
                         <div>
                             <div className="flex items-center gap-2 text-white font-black text-lg"><ShieldCheck className="w-5 h-5 text-emerald-400" /> Protection</div>
                             <p className="text-xs text-slate-400 mt-1 leading-relaxed">Cluster state, offsite copies, volume data and disaster recovery — checked live.</p>
@@ -215,11 +221,11 @@ function InstalledBackups({ clusterId, clusterName, masterIp, canManage, explore
                         <p className="flex items-center gap-1.5 text-[10px] font-black uppercase tracking-wider text-slate-500 mb-2"><Sparkles className="w-3.5 h-3.5 text-amber-400" /> What to do next</p>
                         <div className="space-y-1.5">
                             {recs.slice(0, 4).map((r, i) => (
-                                <div key={i} className="flex items-center justify-between gap-3 rounded-lg bg-white/[0.02] border border-white/5 px-3 py-2">
+                                <div key={i} className="flex flex-col sm:flex-row sm:items-center justify-between gap-1.5 sm:gap-3 rounded-lg bg-white/[0.02] border border-white/5 px-3 py-2">
                                     <span className="flex items-start gap-2 text-xs text-slate-300 min-w-0">
                                         <span className={`mt-1 w-1.5 h-1.5 rounded-full shrink-0 ${r.tone === 'bad' ? 'bg-red-400' : 'bg-amber-400'}`} /> {r.text}
                                     </span>
-                                    <button onClick={() => go(r.tab)} className="flex items-center gap-0.5 text-[11px] font-bold text-blue-300 hover:text-blue-200 shrink-0">
+                                    <button onClick={() => go(r.tab)} className="self-end sm:self-auto flex items-center gap-0.5 text-[11px] font-bold text-blue-300 hover:text-blue-200 shrink-0">
                                         {r.action} <ChevronRight className="w-3.5 h-3.5" />
                                     </button>
                                 </div>

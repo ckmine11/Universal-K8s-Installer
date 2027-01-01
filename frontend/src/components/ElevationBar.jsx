@@ -5,19 +5,21 @@ import { apiFetch, useAuth } from '../context/AuthContext'
 import { useToast } from './ToastProvider'
 import useBackdropClose from './ui/useBackdropClose'
 import { whenVisible } from '../utils/whenVisible'
+import { useList } from '../utils/useList'
+import LoadError from './ui/LoadError'
 
 // Temporary access on this cluster (members, not admins): ask for a role for
 // some minutes; see it waiting / active with its end; end it early.
 function RequestDialog({ clusterId, clusterName, onClose, onSent }) {
-    const backdrop = useBackdropClose(onClose)
     const { toast } = useToast()
-    const [opts, setOpts] = useState(null)
-    const [role, setRole] = useState('operator')
+    const { data: opts, error: optsError, loading, reload } = useList('/api/approvals/options')
+    const [picked, setRole] = useState('')
     const [minutes, setMinutes] = useState(60)
     const [reason, setReason] = useState('')
     const [busy, setBusy] = useState(false)
     const [error, setError] = useState('')
-    useEffect(() => { apiFetch('/api/approvals/options').then(r => r.ok ? r.json() : null).then(setOpts).catch(() => { }) }, [])
+    const role = picked || (opts?.roles || []).find(r => r.key === 'operator')?.key || opts?.roles?.[0]?.key || ''
+    const backdrop = useBackdropClose(onClose, { keepOpen: () => busy || !!reason.trim() })
     const send = async (e) => {
         e.preventDefault(); setBusy(true); setError('')
         try {
@@ -39,7 +41,7 @@ function RequestDialog({ clusterId, clusterName, onClose, onSent }) {
                     </div>
                     <button type="button" onClick={onClose} className="p-1.5 rounded-lg text-slate-500 hover:text-white hover:bg-white/5" aria-label="Close"><X className="w-4 h-4" /></button>
                 </div>
-                {!opts ? <Loader2 className="w-5 h-5 animate-spin text-slate-500" /> : !opts.allowed ? <p className="text-sm text-slate-300">Temporary access is part of Pro.</p> : (<>
+                {optsError && !opts ? <LoadError what="Could not load the roles" error={optsError} onRetry={reload} busy={loading} /> : !opts ? <Loader2 className="w-5 h-5 animate-spin text-slate-500" /> : !opts.allowed ? <p className="text-sm text-slate-300">Temporary access is part of Pro.</p> : (<>
                     <div>
                         <label className="kz-label" htmlFor="el-role">Role on this cluster</label>
                         <select id="el-role" className="kz-input" value={role} onChange={e => setRole(e.target.value)}>

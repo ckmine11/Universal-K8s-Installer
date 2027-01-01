@@ -24,6 +24,7 @@ const readTool = (file) => readFileSync(join(__dirname, '../automation', file), 
 // Version = hash of the scripts + retention, so nodes update whenever they change.
 const TOOL_VERSION = `r${ETCD_RETENTION_DAYS}-` + createHash('sha256')
     .update(Object.values(NODE_TOOLS).map(readTool).join('\0')).digest('hex').slice(0, 12)
+const RESTORE_LOG = `${BK_DIR}/last-restore.log`
 const SCRIPT = (f) => join(__dirname, '../automation', f)
 
 const b64 = (s) => Buffer.from(s, 'utf8').toString('base64')
@@ -65,6 +66,9 @@ function memberResult(text) {
 }
 
 class EtcdBackupService {
+    resultWaitMs = 20 * 60 * 1000
+    resultPollMs = 5000
+
     firstMaster(cluster) {
         const m = cluster.masterNodes?.[0]
         if (!m) throw new Error('No master node found for this cluster')
@@ -93,14 +97,14 @@ class EtcdBackupService {
     }
 
     /** List etcd snapshots on the primary control-plane (and apply retention). */
-    async listBackups(cluster) {
+    async listBackups(cluster, { prune = true } = {}) {
         const master = this.firstMaster(cluster)
         const ssh = await automationEngine.connectSSH(master)
         try {
             // Retention is best-effort — listing must work even if it fails
             try {
                 await this.ensureTool(ssh)
-                await run(ssh, `sudo RETENTION_DAYS=${ETCD_RETENTION_DAYS} ${NODE_SCRIPT} prune`)
+                if (prune) await run(ssh, `sudo RETENTION_DAYS=${ETCD_RETENTION_DAYS} ${NODE_SCRIPT} prune`)
             } catch (e) {
                 console.warn('[etcd] retention skipped:', e.message)
             }
@@ -108,6 +112,8 @@ class EtcdBackupService {
             // "name|size|mtimeEpoch|verified" per snapshot; verified = has a checksum
             const r = await run(ssh,
                 `sudo bash -c 'for f in ${BK_DIR}/*.db; do [ -e "$f" ] || continue; echo "$(basename "$f")|$(stat -c %s "$f")|$(stat -c %Y "$f")|$([ -f "$f.sha256" ] && echo 1)"; done'`)
+            // "could not look" is not "no snapshots"
+            if (!r.ok) throw new Error(`Could not list the snapshots on ${master.ip}: ${(r.err || r.out || 'no answer').slice(0, 300)}`)
             const backups = (r.out || '')
                 .split('\n')
                 .map(l => l.trim())
@@ -235,6 +241,32 @@ class EtcdBackupService {
     }
 
     /**
+     * How the restore on the node ended → { text, unknown }. The control-plane
+     * restart can cut the connection while the script goes on: then a new
+     * connection is made until the log has a RESULT or the script is gone.
+     */
+    async _restoreResult(ssh, master, filename, onLog) {
+        const cmd = `sudo cat ${RESTORE_LOG} 2>/dev/null; echo; echo "@@RUNNING=$(pgrep -f '[k]ubeez-[^ ]*[.]sh.*${filename}' 2>/dev/null | wc -l)"`
+        const until = Date.now() + this.resultWaitMs
+        let conn = ssh, text = '', told = false
+        try {
+            for (;;) {
+                const r = conn ? await run(conn, cmd, { timeoutMs: 60e3 }) : { out: '' }
+                const m = /@@RUNNING=\s*(\d+)/.exec(r.out)
+                if (m) {
+                    text = r.out.slice(0, r.out.lastIndexOf('@@RUNNING')).trim()
+                    if (/RESULT=(OK|FAILED)/.test(text) || m[1] === '0') return { text, unknown: false }
+                }
+                if (Date.now() >= until) return { text, unknown: true }
+                if (!told) { told = true; onLog('info', '[etcd-restore] The connection was cut — the restore goes on on the node; waiting for its result…') }
+                await new Promise(res => setTimeout(res, this.resultPollMs))
+                if (conn && conn !== ssh) conn.dispose?.()
+                conn = await automationEngine.connectSSH(master).catch(() => null)
+            }
+        } finally { if (conn && conn !== ssh) conn.dispose?.() }
+    }
+
+    /**
      * Restore etcd from a snapshot. Single control-plane: etcd-restore.sh does
      * everything (checks, safety snapshot, automatic rollback). HA: the other
      * control-planes are stopped first, the first one is restored as a single
@@ -251,6 +283,11 @@ class EtcdBackupService {
         const ssh = await automationEngine.connectSSH(master)
         try {
             await this.ensureTool(ssh)
+
+            // The result is read from the log on the node — one left by an earlier
+            // restore must never be taken for this one
+            const fresh = await run(ssh, `sudo rm -f ${RESTORE_LOG}`)
+            if (!fresh.ok) throw new Error(`The control-plane cannot be written to (${fresh.err || fresh.out || 'no answer'}). Nothing was changed.`)
 
             // ── HA: everything that can fail is checked BEFORE anything stops ──
             const members = []
@@ -300,18 +337,18 @@ class EtcdBackupService {
                 scriptError = e
             }
 
-            // Read the full log back from the node (survives stream drops)
-            let logText = ''
-            try {
-                const r = await ssh.execCommand(`sudo cat ${BK_DIR}/last-restore.log 2>/dev/null`)
-                logText = (r.stdout || '').trim()
-            } catch { /* ignore */ }
+            // Read the full log back from the node (survives stream drops), and
+            // wait for a restore that still runs there
+            const { text: logText, unknown } = await this._restoreResult(ssh, master, filename, onLog)
             for (const line of logText.split('\n')) {
                 if (!line.trim() || /RESULT=|STEP=/.test(line) || seen.has(line.trim())) continue
                 onLog(/❌|error|fail/i.test(line) ? 'warning' : 'info', line)
             }
             safetySnapshot = safetySnapshot || logText.match(/SAFETY_SNAPSHOT=(\S+)/)?.[1] || null
 
+            if (unknown) {
+                throw Object.assign(new Error(`KubeEZ lost the connection to ${master.ip} during the restore and could not learn how it ended.${ha ? ' The other control-planes stay stopped, so two versions of the cluster cannot run side by side.' : ''} Check ${RESTORE_LOG} on that node; when it says RESULT=OK${ha ? ', restore the same snapshot again to re-join the others' : ' the cluster runs on the restored data'}.`), { result: { safetySnapshot } })
+            }
             if (!/RESULT=OK/.test(logText)) {
                 if (ha) {
                     // The first control-plane runs on its old data again (rolled

@@ -3,6 +3,7 @@ import path from 'path'
 import { encrypt, decrypt } from '../utils/cryptoUtils.js'
 import { DATA_DIR } from '../utils/paths.js'
 import { writeFileAtomicSync } from '../utils/atomicWrite.js'
+import { readStoreSync } from '../utils/readStore.js'
 import { offsiteStore } from './offsiteStore.js'
 
 // Where Velero (volume backups) stores its backups — one setting per cluster.
@@ -13,7 +14,7 @@ const FILE = path.join(DATA_DIR, 'volume-backups.json')
 
 class VolumeBackupStore {
     _read() {
-        try { return JSON.parse(fs.readFileSync(FILE, 'utf8')) } catch { return {} }
+        return readStoreSync(FILE)
     }
 
     _write(all) {
